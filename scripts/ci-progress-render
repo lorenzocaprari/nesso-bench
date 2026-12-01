@@ -1,0 +1,803 @@
+#!/usr/bin/env python3
+"""Render a development-only CI progress page for one nesso release.
+
+    scripts/ci-progress-render 0.3.1=results/ci-baseline/0.3.1
+    scripts/ci-progress-render NEW=DIR 0.3.1=results/ci-baseline/0.3.1 [--out PATH] [--check]
+
+Each VERSION=DIR is a folder of committed CI reports for one nesso release,
+laid out like results/ci-baseline/0.3.1/. The first pair is the page's
+release; the others are older columns, in the order given. Every part is
+optional: a missing report is shown as "not yet measured", never as a number.
+
+- real-log-bench/real-log.json: nesso's real-log bench (index and query time,
+  lines/s, peak RSS, corpus size against the raw log);
+- eval-retrieval/*.json: retrieval quality, and margins against the other
+  engines in the same report;
+- eval-retrieval-measure/measure-*.json: nesso, BM25, and grep timed in one job;
+- one scorecard-smoke-*/ folder (machine.json, status.json, raw/<suite>/):
+  margins against the keyword engines in that job, and timing ratios to them.
+
+The page is development-only: hosted runners are too noisy to publish timings.
+A timing ratio appears only between engines timed in one job, and only when
+every report of that job recorded the same CPU. Timings from different jobs or
+releases are never divided by each other. Quality scores are deterministic, so
+releases are compared on them, with a paired bootstrap interval when the query
+ids match. Margins reuse scripts/eval-retrieval-compare; timing ratios reuse
+scripts/scorecard-ratios.
+
+Writes docs/progress/<VERSION>.md by default (--out to change it). Refuses to
+write under docs/results/ or results/, which hold published results and raw
+reports. --check writes nothing and exits 1 when the file differs from a fresh
+render. The output is deterministic for a given input. Exits 2 on a bad
+argument, a missing folder, or malformed JSON.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.machinery
+import importlib.util
+import json
+import re
+import shlex
+import sys
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parent.parent
+COMMAND = "scripts/ci-progress-render"
+BASELINE = "0.3.1"
+NOT_YET = "not yet measured"
+VERSION = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+_-]{0,80}\Z")
+EVAL_ORDER = ("all_2k", "formats", "needle", "needle_thunderbird")
+IN_JOB = ("grep", "ripgrep", "opensearch", "xerj")
+
+
+def _script(name: str) -> Any:
+    path = Path(__file__).resolve().parent / name
+    loader = importlib.machinery.SourceFileLoader(name.replace("-", "_"), str(path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    if spec is None:
+        raise RuntimeError(f"cannot load scripts/{name}")
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+trend = _script("scorecard-trend")
+compare = trend.compare
+ratios = trend.ratios
+results_render = _script("eval-results-render")
+table = results_render.table
+MIB = results_render.MIB
+
+
+class Failure(Exception):
+    """An input the page cannot be rendered from."""
+
+
+# ---- inputs ----------------------------------------------------------------
+
+
+class Release:
+    def __init__(self, version: str, given: str) -> None:
+        self.version = version
+        self.given = given.rstrip("/") or "."
+        self.path = Path(given)
+        if not self.path.is_dir():
+            raise Failure(f"{version}: {given} is not a directory")
+        self.inputs: list[str] = []
+        self.real_log = self.read(Path("real-log-bench") / "real-log.json")
+        self.evals: dict[str, dict[str, Any]] = {}
+        evals = self.path / "eval-retrieval"
+        names = sorted(path.stem for path in evals.glob("*.json")) if evals.is_dir() else []
+        for name in ordered_evals(names):
+            self.evals[name] = self.read(Path("eval-retrieval") / f"{name}.json")
+        self.measures: dict[str, dict[str, Any]] = {}
+        measures = self.path / "eval-retrieval-measure"
+        for path in sorted(measures.glob("measure-*.json"), key=lambda path: path.stem) if measures.is_dir() else []:
+            self.measures[path.stem] = self.read(Path("eval-retrieval-measure") / path.name)
+        found = sorted(path for path in self.path.glob("scorecard-smoke-*") if (path / "status.json").is_file())
+        if len(found) > 1:
+            raise Failure(f"{version}: more than one scorecard-smoke-* folder in {given}: " + ", ".join(path.name for path in found))
+        self.scorecard = found[0] if found else None
+        self.machine = self.read(Path(found[0].name) / "machine.json") if found else None
+        if found:
+            self.read(Path(found[0].name) / "status.json")
+        self.readme = (self.path / "README.md").is_file()
+
+    def show(self, relative: Path | str) -> str:
+        return f"{self.given}/{Path(relative).as_posix()}"
+
+    def read(self, relative: Path) -> Any:
+        path = self.path / relative
+        if not path.is_file():
+            return None
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except OSError as exc:
+            raise Failure(f"cannot read {self.show(relative)}: {exc}") from exc
+        except json.JSONDecodeError as exc:
+            raise Failure(f"malformed JSON in {self.show(relative)}: {exc}") from exc
+        if not isinstance(payload, dict):
+            raise Failure(f"{self.show(relative)} is not a JSON object")
+        self.inputs.append(self.show(relative))
+        return payload
+
+    def suites(self) -> list[str]:
+        if self.scorecard is None:
+            return []
+        return trend.ordered(trend.suites_under(self.scorecard))
+
+    def suite_report(self, suite: str, engine: str) -> Any:
+        if self.scorecard is None:
+            return None
+        return self.read(Path(self.scorecard.name) / "raw" / suite / f"{engine}.json")
+
+    def link(self, relative: str = "") -> str | None:
+        """A link from docs/progress/ when DIR was given relative to the repository root."""
+        if self.path.is_absolute():
+            return None
+        path = self.given if not relative else f"{self.given}/{relative}"
+        return f"../../{path}"
+
+
+def ordered_evals(names: list[str]) -> list[str]:
+    rank = EVAL_ORDER
+    return sorted(set(names), key=lambda name: (rank.index(name) if name in rank else len(rank), name))
+
+
+# ---- formatting ------------------------------------------------------------
+
+
+def num(value: Any) -> float | None:
+    return ratios.number(value)
+
+
+def fixed(value: Any, digits: int = 2, unit: str = "") -> str:
+    value = num(value)
+    if value is None:
+        return "—"
+    return f"{value:.{digits}f}{unit}"
+
+
+def mib(value: Any) -> str:
+    value = num(value)
+    return "—" if value is None else f"{value / MIB:.1f}"
+
+
+def times(value: float | None) -> str:
+    return "—" if value is None else f"{value:.2f}x"
+
+
+def over(ours: Any, theirs: Any) -> float | None:
+    ours, theirs = num(ours), num(theirs)
+    if ours is None or theirs is None or theirs <= 0:
+        return None
+    return ours / theirs
+
+
+def text(value: Any) -> str:
+    return trend.text(value)
+
+
+def code(value: Any) -> str:
+    return "—" if value is None else f"`{text(value)}`"
+
+
+def score(value: Any) -> str:
+    return fixed(value, 3)
+
+
+def signed(value: float | None) -> str:
+    return "—" if value is None else f"{value:+.3f}"
+
+
+def interval_text(interval: tuple[float, float] | None) -> str:
+    return "—" if interval is None else f"{interval[0]:+.3f} to {interval[1]:+.3f}"
+
+
+# ---- sources ---------------------------------------------------------------
+
+
+def sources_section(releases: list[Release]) -> list[str]:
+    rows = []
+    for release in releases:
+        if release.real_log is not None:
+            report = release.real_log
+            rows.append([release.version, "`real-log-bench/`", "nesso real-log bench", text(report.get("cpuModel")), text(report.get("nproc")), "not recorded in the report"])
+        if release.evals:
+            versions = sorted({str((report.get("nesso") or {}).get("version")) for report in release.evals.values() if (report.get("nesso") or {}).get("version")})
+            unversioned = [name for name, report in release.evals.items() if not (report.get("nesso") or {}).get("version")]
+            nesso = ", ".join(versions) if versions else "not recorded"
+            if versions and unversioned:
+                nesso += " (" + ", ".join(f"`{name}.json`" for name in unversioned) + " not recorded)"
+            rows.append([release.version, "`eval-retrieval/`", "nesso eval retrieval, quality only", "not recorded (quality only)", "—", nesso])
+        if release.measures:
+            measures = [report.get("measure") or {} for report in release.measures.values()]
+            cpus = sorted({str(measure.get("cpuModel")) for measure in measures if measure.get("cpuModel")})
+            nprocs = sorted({str(measure.get("nproc")) for measure in measures if measure.get("nproc") is not None})
+            versions = sorted({str((measure.get("tool") or {}).get("nesso")) for measure in measures if (measure.get("tool") or {}).get("nesso")})
+            repeats = sorted({str(measure.get("repeat")) for measure in measures if measure.get("repeat") is not None})
+            what = "nesso eval retrieval `--measure`" + (f", {', '.join(repeats)} repeats" if repeats else "")
+            rows.append([release.version, "`eval-retrieval-measure/`", what, text(", ".join(cpus) or None), text(", ".join(nprocs) or None), text(", ".join(versions) or None)])
+        if release.scorecard is not None:
+            machine = release.machine or {}
+            repeats = sorted({str(measure.get("repeat")) for suite in release.suites() for report in [release.suite_report(suite, "nesso")] if isinstance(report, dict) for measure in [report.get("measure") or {}] if measure.get("repeat") is not None})
+            what = "nesso-bench Scorecard smoke" + (f", `--repeat {', '.join(repeats)}`" if repeats else "")
+            nesso = text(machine.get("nessoVersion"))
+            if machine.get("nessoSource"):
+                nesso += f" ({text(machine.get('nessoSource'))}"
+                nesso += f", binary sha256 `{text(machine.get('nessoBinarySha256'))}`)" if machine.get("nessoBinarySha256") else ")"
+            rows.append([release.version, f"`{release.scorecard.name}/`", what, text(machine.get("cpuModel")), text(machine.get("nproc")), nesso])
+    lines = ["## Sources", ""]
+    if rows:
+        lines += [*table(["release", "folder", "what", "CPU", "CPUs", "nesso"], rows), ""]
+    else:
+        lines += ["No report for any release on this page.", ""]
+    notes = []
+    for release in releases:
+        link = release.link("README.md") if release.readme else None
+        if link:
+            notes.append(f"[{release.version}]({link})")
+    if notes:
+        lines += [
+            "Run ids, workflow commits, artifacts, and caveats are in each release folder's README: " + ", ".join(notes) + ". "
+            "Each folder ran on its own runner, so timings are not comparable across folders, runners, or days.",
+            "",
+        ]
+    return lines
+
+
+# ---- real-log bench --------------------------------------------------------
+
+
+REAL_LOG_ROWS: list[tuple[str, str, str | None, str]] = [
+    ("index wall time (s)", "index", None, "wall"),
+    ("index lines/s", "index", None, "lps"),
+    ("index peak RSS (MiB)", "index", None, "rss"),
+    ("`search` auto wall time (s)", "search", "auto", "wall"),
+    ("`search` auto peak RSS (MiB)", "search", "auto", "rss"),
+    ("`search` dense wall time (s)", "search", "dense", "wall"),
+    ("`search` dense peak RSS (MiB)", "search", "dense", "rss"),
+    ("`grep` wall time (s)", "grep", None, "wall"),
+    ("`grep` peak RSS (MiB)", "grep", None, "rss"),
+]
+
+
+def real_log_cases(report: Any) -> dict[tuple[str, str], dict[str, Any]]:
+    found: dict[tuple[str, str], dict[str, Any]] = {}
+    for case in (report or {}).get("cases") or []:
+        if isinstance(case, dict) and isinstance(case.get("corpus"), str):
+            found[(case["corpus"], str(case.get("threads")))] = case
+    return found
+
+
+def command_of(case: dict[str, Any], name: str, mode: str | None) -> dict[str, Any] | None:
+    for command in case.get("commands") or []:
+        if isinstance(command, dict) and command.get("name") == name and command.get("mode") == mode:
+            return command
+    return None
+
+
+def real_log_cell(case: dict[str, Any] | None, name: str | None, mode: str | None, kind: str) -> str:
+    if case is None:
+        return NOT_YET
+    if kind == "query":
+        return code(case.get("query"))
+    if kind == "lines":
+        value = num(case.get("lines"))
+        return "—" if value is None else f"{value:,.0f}"
+    if kind == "log":
+        return mib(case.get("inputBytes"))
+    if kind == "corpus":
+        return mib(case.get("corpusBytes"))
+    if kind == "ratio":
+        return times(over(case.get("corpusBytes"), case.get("inputBytes")))
+    command = command_of(case, name or "", mode)
+    if command is None:
+        return "—"
+    if command.get("ok") is False:
+        return f"failed (exit {text(command.get('exitCode'))})"
+    if kind == "wall":
+        return fixed(command.get("wallSeconds"))
+    if kind == "rss":
+        return mib(command.get("peakRssBytes"))
+    value = num(command.get("linesPerSecond"))
+    return "—" if value is None else f"{value:,.0f}"
+
+
+def real_log_section(releases: list[Release]) -> list[str]:
+    lines = [
+        "## Real-log bench",
+        "",
+        "From `real-log-bench/real-log.json`, nesso's nightly real-log bench: each case indexes one corpus, then runs "
+        "`search` and `grep` with the recorded query. One run per case. MiB is 2^20 bytes. Corpus ÷ raw log is the report's "
+        "`corpusBytes` over `inputBytes`; lines/s is its `linesPerSecond`. `grep` is the command the report names `grep`, shown as "
+        "recorded. Timings are from the runner under [Sources](#sources) and are not divided across releases.",
+        "",
+    ]
+    cases = {release.version: real_log_cases(release.real_log) for release in releases}
+    corpora: list[str] = []
+    threads: list[str] = []
+    for release in releases:
+        for corpus, thread in cases[release.version]:
+            if corpus not in corpora:
+                corpora.append(corpus)
+            if thread not in threads:
+                threads.append(thread)
+    threads.sort(key=lambda value: (0, int(value)) if value.isdigit() else (1, value))
+    if not corpora:
+        lines += [f"{NOT_YET.capitalize()} for every release on this page.", ""]
+        return lines
+    rows_spec: list[tuple[str, str | None, str | None, str]] = [
+        ("query", None, None, "query"),
+        ("input lines", None, None, "lines"),
+        ("raw log (MiB)", None, None, "log"),
+        ("corpus (MiB)", None, None, "corpus"),
+        ("corpus ÷ raw log", None, None, "ratio"),
+        *REAL_LOG_ROWS,
+    ]
+    columns = [(release, thread) for release in releases for thread in threads]
+    headers = ["measure", *[f"{release.version}, {thread} thread{'s' if thread != '1' else ''}" for release, thread in columns]]
+    for corpus in corpora:
+        rows = []
+        for label, name, mode, kind in rows_spec:
+            row = [label]
+            for release, thread in columns:
+                case = cases[release.version].get((corpus, thread))
+                row.append(real_log_cell(case, name, mode, kind))
+            rows.append(row)
+        lines += [f"### {text(corpus)}", "", *table(headers, rows), ""]
+    measured_on = []
+    for release in releases:
+        report = release.real_log
+        if report is not None:
+            measured_on.append(f"{release.version}: {text(report.get('cpuModel'))}, {text(report.get('nproc'))} CPUs")
+    if measured_on:
+        lines += ["Measured on " + "; ".join(measured_on) + ".", ""]
+    return lines
+
+
+# ---- retrieval quality -----------------------------------------------------
+
+
+def quality_rows(report: dict[str, Any]) -> list[tuple[str, str]]:
+    """(ranker, class): every ranker overall, then each class of nesso's headline mode, on system overall."""
+    flat = compare.flatten(report)
+    headline = compare.headline_nesso_mode(flat)
+    rankers: list[str] = []
+    classes: list[str] = []
+    for system, ranker, class_name, _bucket in compare.iter_buckets(report):
+        if system != "overall":
+            continue
+        if ranker not in rankers:
+            rankers.append(ranker)
+        if ranker == headline and class_name != "overall" and class_name not in classes:
+            classes.append(class_name)
+    rows = [(ranker, "overall") for ranker in rankers if ("overall", ranker, "overall", "mrr") in flat]
+    rows += [(headline, class_name) for class_name in classes if headline is not None]
+    return rows
+
+
+def ranker_name(ranker: str) -> str:
+    return f"nesso/{ranker}" if ranker in compare.NESSO_MODES else ranker
+
+
+def class_keys(scores: dict[tuple[str, str], tuple[str, float]], class_name: str) -> set[tuple[str, str]]:
+    return {key for key, (cls, _score) in scores.items() if class_name == "overall" or cls == class_name}
+
+
+def change(name: str, ranker: str, class_name: str, new: Release, old: Release) -> list[str]:
+    current, previous = new.evals.get(name), old.evals.get(name)
+    if current is None or previous is None:
+        return [NOT_YET, "—", "—"]
+    if not compare.comparable(current, previous):
+        return ["not comparable", "—", "—"]
+    now = compare.flatten(current).get(("overall", ranker, class_name, "mrr"))
+    then = compare.flatten(previous).get(("overall", ranker, class_name, "mrr"))
+    if now is None or then is None:
+        return ["—", "—", "—"]
+    ours = compare.query_scores(current).get(("overall", ranker), {})
+    theirs = compare.query_scores(previous).get(("overall", ranker), {})
+    if not ours or class_keys(ours, class_name) != class_keys(theirs, class_name):
+        return [signed(now - then), "query set changed", "—"]
+    interval = compare.bootstrap_interval(
+        compare.paired_differences(ours, theirs, class_name), f"progress/{name}/{ranker}/{class_name}/{new.version}/{old.version}"
+    )
+    return [signed(now - then), interval_text(interval), compare.verdict(interval)]
+
+
+def quality_section(releases: list[Release]) -> list[str]:
+    lines = [
+        "## Retrieval quality",
+        "",
+        "From `eval-retrieval/*.json`: overall scores per ranker, then nesso's headline mode per query class, pooled over every "
+        "system in the report. Quality is deterministic, so releases are compared on it.",
+    ]
+    if len(releases) > 1:
+        lines[-1] += (
+            f" Δ MRR is {releases[0].version} minus the older release on the same ranker and class, with a 95% paired bootstrap "
+            "interval and a verdict (`win`, `loss`, `tie`) when both reports scored the same query ids."
+        )
+    lines.append("")
+    names = ordered_evals([name for release in releases for name in release.evals])
+    if not names:
+        lines += [f"{NOT_YET.capitalize()} for every release on this page.", ""]
+        return lines
+    for name in names:
+        first = next(release.evals[name] for release in releases if name in release.evals)
+        third, third_label = ("precision_at_10", "p@10") if first.get("kind") == "needle" else ("recall_at_10", "recall@10")
+        keys: list[tuple[str, str]] = []
+        for release in releases:
+            for key in quality_rows(release.evals[name]) if name in release.evals else []:
+                if key not in keys:
+                    keys.append(key)
+        headers = ["ranker", "class", "n"]
+        for release in releases:
+            headers += [f"{release.version} MRR", f"{release.version} nDCG@10", f"{release.version} {third_label}"]
+        for old in releases[1:]:
+            headers += [f"Δ MRR vs {old.version}", "95% interval", "verdict"]
+        rows = []
+        for ranker, class_name in keys:
+            count = None
+            row = [ranker_name(ranker), class_name]
+            cells: list[str] = []
+            for release in releases:
+                report = release.evals.get(name)
+                if report is None:
+                    cells += [NOT_YET, "—", "—"]
+                    continue
+                flat = compare.flatten(report)
+                if count is None:
+                    count = compare.query_counts(report).get(("overall", ranker, class_name))
+                cells += [score(flat.get(("overall", ranker, class_name, metric))) for metric in ("mrr", "ndcg_at_10", third)]
+            for old in releases[1:]:
+                cells += change(name, ranker, class_name, releases[0], old)
+            rows.append([*row, text(count), *cells])
+        lines += [f"### {text(name)}", "", f"`eval-retrieval/{text(name)}.json`.", "", *table(headers, rows), ""]
+    return lines
+
+
+# ---- margins ---------------------------------------------------------------
+
+
+def engines_in(report: Any) -> set[str]:
+    found = set()
+    for _system, ranker, _class, _bucket in compare.iter_buckets(report or {}):
+        if ranker not in compare.NESSO_MODES:
+            found.add(ranker)
+    return found
+
+
+def margin_table(report: dict[str, Any], references: list[dict[str, Any]]) -> tuple[list[str], bool]:
+    result = compare.margin_report(report, references)
+    rows = []
+    unstable = False
+    for row in result.get("rows") or []:
+        other = text(row.get("bestOther"))
+        if row.get("unstable"):
+            other += " †"
+            unstable = True
+        interval = None if row.get("ciLow") is None else (row["ciLow"], row["ciHigh"])
+        rows.append([
+            text(row.get("system")),
+            text(row.get("class")),
+            text(row.get("n")),
+            score(row.get("nessoMrr")),
+            other,
+            score(row.get("otherMrr")),
+            signed(row.get("margin")),
+            interval_text(interval),
+            text(row.get("verdict")),
+        ])
+    headline = result.get("nesso")
+    headers = ["system", "class", "n", f"nesso/{headline or '?'} MRR", "best other", "its MRR", "margin", "95% interval", "verdict"]
+    return (table(headers, rows) if rows else ["No nesso rows in this report."]), unstable
+
+
+def margins_section(releases: list[Release]) -> list[str]:
+    lines = [
+        "## Competitor quality margins",
+        "",
+        "nesso's headline mode against the best other engine by MRR on the same queries, per system and class: the margin is "
+        "nesso's MRR minus that engine's, with a 95% paired bootstrap interval and a verdict from nesso's side (`win`, `loss`, "
+        "`tie`), as `scripts/eval-retrieval-compare --margins` computes it. Rivals come only from the release's own CI reports: "
+        "the other engines in the same eval report, and the engines that ran in the same Scorecard smoke job.",
+        "",
+    ]
+    any_unstable = False
+    for release in releases:
+        lines += [f"### {release.version}", ""]
+        seen: set[str] = set()
+        blocks = 0
+        for name, report in release.evals.items():
+            rivals = sorted(engines_in(report))
+            seen.update(rivals)
+            body, unstable = margin_table(report, [])
+            any_unstable = any_unstable or unstable
+            lines += [f"#### `eval-retrieval/{text(name)}.json`", "", "Rivals in the same report: " + (", ".join(rivals) or "none") + ".", "", *body, ""]
+            blocks += 1
+        for suite in release.suites():
+            current = release.suite_report(suite, "nesso")
+            if not isinstance(current, dict):
+                continue
+            assert release.scorecard is not None
+            paths = trend.quality_paths([release.scorecard], suite)
+            references = [release.suite_report(suite, path.stem) for path in paths]
+            references = [reference for reference in references if isinstance(reference, dict)]
+            rivals = sorted(set().union(engines_in(current), *(engines_in(reference) for reference in references)))
+            seen.update(rivals)
+            body, unstable = margin_table(current, references)
+            any_unstable = any_unstable or unstable
+            lines += [
+                f"#### `{release.scorecard.name}/raw/{text(suite)}/`",
+                "",
+                "Rivals in the same job: " + (", ".join(rivals) or "none") + ".",
+                "",
+                *body,
+                "",
+            ]
+            blocks += 1
+        if not blocks:
+            lines += [f"{NOT_YET.capitalize()}: no eval-retrieval or Scorecard smoke report for {release.version}.", ""]
+            continue
+        missing = [engine for engine in trend.EMBEDDINGS if engine not in seen]
+        if missing:
+            lines += [f"Not in {release.version}'s CI snapshot, so not rivals here: " + ", ".join(missing) + ".", ""]
+    if any_unstable:
+        lines += [results_render.UNSTABLE_NOTE, ""]
+    return lines
+
+
+# ---- in-job speed ratios ---------------------------------------------------
+
+
+MEASURE_ROWS: list[tuple[str, str, bool, str]] = [
+    ("Index wall time (s)", "indexWallSeconds", False, "s"),
+    ("Index peak RSS (MiB)", "indexPeakRssBytes", False, "mib"),
+    ("Queries total wall time (s)", "queryWallSeconds", True, "s"),
+    ("Query latency, median (s)", "queryLatencyMedianSeconds", True, "s"),
+    ("Query peak RSS (MiB)", "queryPeakRssBytes", True, "mib"),
+    ("Cold time to first result (s)", "timeToFirstResultSeconds", False, "s"),
+]
+
+
+def measure_value(entry: dict[str, Any] | None, field: str, per_mode: bool, mode: str | None) -> Any:
+    if entry is None:
+        return None
+    if per_mode and isinstance(entry.get("modes"), list):
+        for row in entry["modes"]:
+            if isinstance(row, dict) and row.get("mode") == mode:
+                return row.get(field)
+        return None
+    return entry.get(field)
+
+
+def nesso_mode(entry: dict[str, Any] | None) -> str | None:
+    modes = [row.get("mode") for row in (entry or {}).get("modes") or [] if isinstance(row, dict)]
+    if "auto" in modes:
+        return "auto"
+    return modes[0] if modes and isinstance(modes[0], str) else None
+
+
+def measure_tables(name: str, report: dict[str, Any]) -> list[str]:
+    measure = report.get("measure") or {}
+    lines = [f"#### `eval-retrieval-measure/{text(name)}.json`", ""]
+    datasets = [dataset for dataset in measure.get("datasets") or [] if isinstance(dataset, dict)]
+    if not datasets:
+        return [*lines, "No measured dataset in this report.", ""]
+    first_nesso = next((entry for dataset in datasets for entry in dataset.get("engines") or [] if isinstance(entry, dict) and entry.get("engine") == "nesso"), None)
+    mode = nesso_mode(first_nesso)
+    lines += [
+        f"nesso mode `{text(mode)}`, NESSO_THREADS={text(measure.get('threads'))}, {text(measure.get('repeat'))} repeats (median), "
+        f"{text(measure.get('nproc'))} CPUs, {text(measure.get('cpuModel'))}.",
+        "",
+    ]
+    for dataset in datasets:
+        engines = {entry.get("engine"): entry for entry in dataset.get("engines") or [] if isinstance(entry, dict) and entry.get("status") == "ok"}
+        nesso, bm25, grep = engines.get("nesso"), engines.get("bm25"), engines.get("grep")
+        rows = []
+        for label, field, per_mode, unit in MEASURE_ROWS:
+            values = [measure_value(entry, field, per_mode, mode) for entry in (nesso, bm25, grep)]
+            show = mib if unit == "mib" else fixed
+            rows.append([label, *[show(value) for value in values], times(over(values[0], values[1])), times(over(values[0], values[2]))])
+        log_lines = num(dataset.get("logLines"))
+        size = f"{text(dataset.get('name'))}: {'—' if log_lines is None else f'{log_lines:,.0f}'} lines, {mib(dataset.get('logBytes'))} MiB of log"
+        lines += [f"{size}.", "", *table(["phase", "nesso", "BM25", "grep", "nesso ÷ BM25", "nesso ÷ grep"], rows), ""]
+    return lines
+
+
+def scorecard_ratio_table(release: Release) -> list[str]:
+    assert release.scorecard is not None
+    rows = []
+    cpus: list[str | None] = []
+    untimed = []
+    repeats = set()
+    for suite in release.suites():
+        reports = {engine: release.suite_report(suite, engine) for engine in ("nesso", "bm25", "ripgrep", "opensearch", "xerj")}
+        nesso = ratios.measured(reports["nesso"])
+        if not nesso:
+            untimed.append(suite)
+            continue
+        for report in reports.values():
+            if isinstance(report, dict) and isinstance(report.get("measure"), dict):
+                cpus.append(ratios.cpu_of(report))
+                if report["measure"].get("repeat") is not None:
+                    repeats.add(str(report["measure"]["repeat"]))
+        index = ratios.index_ratio(nesso, ratios.measured(reports["bm25"]))
+        row = [text(suite), times(index[2] if index else None)]
+        for engine in IN_JOB:
+            other = nesso if engine == "grep" else ratios.measured(reports[engine])
+            row.append(times(ratios.query_ratio(nesso, other, engine, "auto")))
+        rows.append(row)
+    distinct = {cpu for cpu in cpus if cpu}
+    same_cpu = bool(cpus) and all(cpu is not None for cpu in cpus) and len(distinct) == 1
+    lines = [f"#### `{release.scorecard.name}/`", ""]
+    if not rows:
+        return [*lines, "No timed suite in this folder.", ""]
+    if same_cpu:
+        sample = "one sample" if repeats == {"1"} else f"{', '.join(sorted(repeats))} repeats"
+        lines += [f"One job on {text(next(iter(distinct)))}, {sample} per figure.", ""]
+    else:
+        rows = [[row[0], *["withheld: CPUs differ"] * (len(row) - 1)] for row in rows]
+        lines += ["The reports in this folder recorded different CPUs (or none), so no ratio is shown: " + (", ".join(sorted(distinct)) or "none recorded") + ".", ""]
+    lines += [*table(["suite", "index ÷ bm25", *[f"p50 ÷ {engine}" for engine in IN_JOB]], rows), ""]
+    if untimed:
+        lines += ["No timings in: " + ", ".join(untimed) + ".", ""]
+    return lines
+
+
+def ratios_section(releases: list[Release]) -> list[str]:
+    lines = [
+        "## In-job speed ratios",
+        "",
+        "Ratios between engines timed in one job on one runner. Above 1x, nesso took longer or used more memory. Absolute times are shown only beside "
+        "their own job's ratios and are not comparable across jobs, runners, days, or releases.",
+        "",
+        "- **Eval retrieval measure:** nesso, BM25, and grep in one job. A dash means the engine has no such phase (grep "
+        "builds no index) or no value.",
+        "- **Scorecard smoke:** index ÷ bm25 is nesso's index wall time over bm25's, each summed over the datasets both finished; "
+        "p50 ÷ an engine is the median over those datasets of nesso's query p50 (mode `auto`) over that engine's, as "
+        "`scripts/scorecard-ratios` computes them. grep ran inside each nesso run. Shown only when every report in the job "
+        "recorded the same CPU.",
+        "",
+    ]
+    for release in releases:
+        lines += [f"### {release.version}", ""]
+        if not release.measures and release.scorecard is None:
+            lines += [f"{NOT_YET.capitalize()}: no eval-retrieval measure or Scorecard smoke report for {release.version}.", ""]
+            continue
+        for name, report in release.measures.items():
+            lines += measure_tables(name, report)
+        if release.scorecard is not None:
+            lines += scorecard_ratio_table(release)
+    return lines
+
+
+# ---- not yet measured ------------------------------------------------------
+
+
+def missing_section(releases: list[Release]) -> list[str]:
+    evals = ordered_evals([name for release in releases for name in release.evals])
+    measures = sorted({name for release in releases for name in release.measures})
+    rows = []
+    for release in releases:
+        gaps = []
+        if release.real_log is None:
+            gaps.append("`real-log-bench/real-log.json`")
+        gaps += [f"`eval-retrieval/{name}.json`" for name in evals if name not in release.evals]
+        if not release.evals and not evals:
+            gaps.append("`eval-retrieval/`")
+        gaps += [f"`eval-retrieval-measure/{name}.json`" for name in measures if name not in release.measures]
+        if not release.measures and not measures:
+            gaps.append("`eval-retrieval-measure/`")
+        if release.scorecard is None:
+            gaps.append("`scorecard-smoke-*/`")
+        rows.append([release.version, ", ".join(gaps) if gaps else "none"])
+    return [
+        "## Not yet measured",
+        "",
+        "Reports a release on this page has no committed file for. Their cells say \"not yet measured\".",
+        "",
+        *table(["release", "missing reports"], rows),
+        "",
+    ]
+
+
+# ---- page ------------------------------------------------------------------
+
+
+def render(releases: list[Release]) -> str:
+    page = releases[0]
+    others = [release.version for release in releases[1:]]
+    beside = f" beside {', '.join(others)}" if others else ""
+    lines = [
+        f"# nesso {page.version} CI progress (development-only)",
+        "",
+        "**Development-only. Do not publish or quote as a benchmark result.** Every figure on this page comes from shared "
+        "GitHub-hosted runners, which are too noisy to publish timings ([results policy](../../README.md#results-policy)). "
+        "Published results come only from the fixed benchmark machine ([CONTRIBUTING.md](../../CONTRIBUTING.md)).",
+        "",
+        f"This page shows nesso {page.version}{beside}, rendered by `{COMMAND}` from the committed CI reports listed at the end. "
+        "A figure that no committed report holds is shown as \"not yet measured\". Timings from different jobs, runners, or "
+        "releases are never divided by each other: a ratio appears only between engines timed in one job. Retrieval quality "
+        "is deterministic, so it is compared across releases.",
+        "",
+    ]
+    lines += sources_section(releases)
+    lines += real_log_section(releases)
+    lines += quality_section(releases)
+    lines += margins_section(releases)
+    lines += ratios_section(releases)
+    lines += missing_section(releases)
+    command = shlex.join([COMMAND, *[f"{release.version}={release.given}" for release in releases]])
+    inputs = sorted({path for release in releases for path in release.inputs})
+    lines += [
+        "## How this page is made",
+        "",
+        "Rendered by:",
+        "",
+        "```bash",
+        command,
+        "```",
+        "",
+        "Inputs:",
+        "",
+        *[f"- `{path}`" for path in inputs],
+    ]
+    return "\n".join(line.rstrip() for line in lines).rstrip() + "\n"
+
+
+def pair(value: str) -> tuple[str, str]:
+    version, sep, directory = value.partition("=")
+    if not sep or not directory or not VERSION.fullmatch(version):
+        raise argparse.ArgumentTypeError(f"expected VERSION=DIR, got {value!r}")
+    return version, directory
+
+
+def reserved(out: Path) -> bool:
+    try:
+        parts = out.resolve().relative_to(ROOT).parts
+    except ValueError:
+        return False
+    return parts[:2] == ("docs", "results") or parts[:1] == ("results",)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("releases", nargs="+", type=pair, metavar="VERSION=DIR", help="release and its CI report folder; the first is the page's release")
+    parser.add_argument("--out", type=Path, default=None, help="Markdown path (default docs/progress/<first VERSION>.md)")
+    parser.add_argument("--check", action="store_true", help="write nothing; exit 1 when the page differs from a fresh render")
+    args = parser.parse_args(argv)
+    versions = [version for version, _directory in args.releases]
+    if len(set(versions)) != len(versions):
+        print("error: a VERSION is given twice", file=sys.stderr)
+        return 2
+    out = args.out or ROOT / "docs" / "progress" / f"{versions[0]}.md"
+    if reserved(out):
+        print(f"error: {out} is reserved for published results and raw reports; CI progress pages go in docs/progress/", file=sys.stderr)
+        return 2
+    if BASELINE not in versions:
+        print(f"note: no {BASELINE}= column; the page shows only the releases given", file=sys.stderr)
+    try:
+        page = render([Release(version, directory) for version, directory in args.releases])
+    except Failure as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    data = page.encode("utf-8")
+    if args.check:
+        current = out.read_bytes() if out.is_file() else None
+        if current != data:
+            print(f"{out} is stale: run the same command without --check", file=sys.stderr)
+            return 1
+        print(f"{out} is up to date")
+        return 0
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes(data)
+    print(f"wrote {out}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
