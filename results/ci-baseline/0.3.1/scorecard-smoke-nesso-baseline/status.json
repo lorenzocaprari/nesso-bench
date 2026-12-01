@@ -1,0 +1,387 @@
+{
+  "finishedAt": "2026-11-29T23:13:27Z",
+  "merges": [
+    {
+      "inputs": 5,
+      "merged": "merged/2k.json",
+      "suite": "2k"
+    },
+    {
+      "inputs": 5,
+      "merged": "merged/formats.json",
+      "suite": "formats"
+    },
+    {
+      "inputs": 5,
+      "merged": "merged/json.json",
+      "suite": "json"
+    },
+    {
+      "inputs": 5,
+      "merged": "merged/bundle.json",
+      "suite": "bundle"
+    },
+    {
+      "inputs": 5,
+      "merged": "merged/bgl-needle-100k.json",
+      "suite": "bgl-needle-100k"
+    }
+  ],
+  "runs": [
+    {
+      "engines": [
+        "nesso",
+        "grep"
+      ],
+      "exitCode": 0,
+      "fp32": false,
+      "group": "nesso",
+      "merged": true,
+      "outcome": "ok",
+      "report": "raw/2k/nesso.json",
+      "suite": "2k",
+      "threads": null,
+      "wallSeconds": 591.0
+    },
+    {
+      "engines": [
+        "ripgrep"
+      ],
+      "exitCode": 0,
+      "fp32": false,
+      "group": "ripgrep",
+      "merged": true,
+      "outcome": "ok",
+      "report": "raw/2k/ripgrep.json",
+      "suite": "2k",
+      "threads": null,
+      "wallSeconds": 5.2
+    },
+    {
+      "engines": [
+        "bm25"
+      ],
+      "exitCode": 0,
+      "fp32": false,
+      "group": "bm25",
+      "merged": true,
+      "outcome": "ok",
+      "report": "raw/2k/bm25.json",
+      "suite": "2k",
+      "threads": null,
+      "wallSeconds": 2.6
+    },
+    {
+      "engines": [
+        "opensearch"
+      ],
+      "exitCode": 0,
+      "fp32": false,
+      "group": "opensearch",
+      "merged": true,
+      "outcome": "ok",
+      "report": "raw/2k/opensearch.json",
+      "suite": "2k",
+      "threads": null,
+      "wallSeconds": 286.5
+    },
+    {
+      "engines": [
+        "xerj"
+      ],
+      "exitCode": 0,
+      "fp32": false,
+      "group": "xerj",
+      "merged": true,
+      "outcome": "ok",
+      "report": "raw/2k/xerj.json",
+      "suite": "2k",
+      "threads": null,
+      "wallSeconds": 8.8
+    },
+    {
+      "engines": [
+        "nesso",
+        "grep"
+      ],
+      "exitCode": 0,
+      "fp32": false,
+      "group": "nesso",
+      "merged": true,
+      "outcome": "ok",
+      "report": "raw/formats/nesso.json",
+      "suite": "formats",
+      "threads": null,
+      "wallSeconds": 140.8
+    },
+    {
+      "engines": [
+        "ripgrep"
+      ],
+      "exitCode": 0,
+      "fp32": false,
+      "group": "ripgrep",
+      "merged": true,
+      "outcome": "ok",
+      "report": "raw/formats/ripgrep.json",
+      "suite": "formats",
+      "threads": null,
+      "wallSeconds": 1.6
+    },
+    {
+      "engines": [
+        "bm25"
+      ],
+      "exitCode": 0,
+      "fp32": false,
+      "group": "bm25",
+      "merged": true,
+      "outcome": "ok",
+      "report": "raw/formats/bm25.json",
+      "suite": "formats",
+      "threads": null,
+      "wallSeconds": 1.1
+    },
+    {
+      "engines": [
+        "opensearch"
+      ],
+      "exitCode": 0,
+      "fp32": false,
+      "group": "opensearch",
+      "merged": true,
+      "outcome": "ok",
+      "report": "raw/formats/opensearch.json",
+      "suite": "formats",
+      "threads": null,
+      "wallSeconds": 145.4
+    },
+    {
+      "engines": [
+        "xerj"
+      ],
+      "exitCode": 0,
+      "fp32": false,
+      "group": "xerj",
+      "merged": true,
+      "outcome": "ok",
+      "report": "raw/formats/xerj.json",
+      "suite": "formats",
+      "threads": null,
+      "wallSeconds": 4.3
+    },
+    {
+      "engines": [
+        "nesso",
+        "grep"
+      ],
+      "exitCode": 0,
+      "fp32": false,
+      "group": "nesso",
+      "merged": true,
+      "outcome": "ok",
+      "report": "raw/json/nesso.json",
+      "suite": "json",
+      "threads": null,
+      "wallSeconds": 94.8
+    },
+    {
+      "engines": [
+        "ripgrep"
+      ],
+      "exitCode": 0,
+      "fp32": false,
+      "group": "ripgrep",
+      "merged": true,
+      "outcome": "ok",
+      "report": "raw/json/ripgrep.json",
+      "suite": "json",
+      "threads": null,
+      "wallSeconds": 1.0
+    },
+    {
+      "engines": [
+        "bm25"
+      ],
+      "exitCode": 0,
+      "fp32": false,
+      "group": "bm25",
+      "merged": true,
+      "outcome": "ok",
+      "report": "raw/json/bm25.json",
+      "suite": "json",
+      "threads": null,
+      "wallSeconds": 0.5
+    },
+    {
+      "engines": [
+        "opensearch"
+      ],
+      "exitCode": 0,
+      "fp32": false,
+      "group": "opensearch",
+      "merged": true,
+      "outcome": "ok",
+      "report": "raw/json/opensearch.json",
+      "suite": "json",
+      "threads": null,
+      "wallSeconds": 54.8
+    },
+    {
+      "engines": [
+        "xerj"
+      ],
+      "exitCode": 0,
+      "fp32": false,
+      "group": "xerj",
+      "merged": true,
+      "outcome": "ok",
+      "report": "raw/json/xerj.json",
+      "suite": "json",
+      "threads": null,
+      "wallSeconds": 1.7
+    },
+    {
+      "engines": [
+        "nesso",
+        "grep"
+      ],
+      "exitCode": 0,
+      "fp32": false,
+      "group": "nesso",
+      "merged": true,
+      "outcome": "ok",
+      "report": "raw/bundle/nesso.json",
+      "suite": "bundle",
+      "threads": null,
+      "wallSeconds": 43.5
+    },
+    {
+      "engines": [
+        "ripgrep"
+      ],
+      "exitCode": 0,
+      "fp32": false,
+      "group": "ripgrep",
+      "merged": true,
+      "outcome": "ok",
+      "report": "raw/bundle/ripgrep.json",
+      "suite": "bundle",
+      "threads": null,
+      "wallSeconds": 0.5
+    },
+    {
+      "engines": [
+        "bm25"
+      ],
+      "exitCode": 0,
+      "fp32": false,
+      "group": "bm25",
+      "merged": true,
+      "outcome": "ok",
+      "report": "raw/bundle/bm25.json",
+      "suite": "bundle",
+      "threads": null,
+      "wallSeconds": 0.2
+    },
+    {
+      "engines": [
+        "opensearch"
+      ],
+      "exitCode": 0,
+      "fp32": false,
+      "group": "opensearch",
+      "merged": true,
+      "outcome": "ok",
+      "report": "raw/bundle/opensearch.json",
+      "suite": "bundle",
+      "threads": null,
+      "wallSeconds": 13.9
+    },
+    {
+      "engines": [
+        "xerj"
+      ],
+      "exitCode": 0,
+      "fp32": false,
+      "group": "xerj",
+      "merged": true,
+      "outcome": "ok",
+      "report": "raw/bundle/xerj.json",
+      "suite": "bundle",
+      "threads": null,
+      "wallSeconds": 0.7
+    },
+    {
+      "engines": [
+        "nesso",
+        "grep"
+      ],
+      "exitCode": 0,
+      "fp32": false,
+      "group": "nesso",
+      "merged": true,
+      "outcome": "ok",
+      "report": "raw/bgl-needle-100k/nesso.json",
+      "suite": "bgl-needle-100k",
+      "threads": null,
+      "wallSeconds": 232.9
+    },
+    {
+      "engines": [
+        "ripgrep"
+      ],
+      "exitCode": 0,
+      "fp32": false,
+      "group": "ripgrep",
+      "merged": true,
+      "outcome": "ok",
+      "report": "raw/bgl-needle-100k/ripgrep.json",
+      "suite": "bgl-needle-100k",
+      "threads": null,
+      "wallSeconds": 1.4
+    },
+    {
+      "engines": [
+        "bm25"
+      ],
+      "exitCode": 0,
+      "fp32": false,
+      "group": "bm25",
+      "merged": true,
+      "outcome": "ok",
+      "report": "raw/bgl-needle-100k/bm25.json",
+      "suite": "bgl-needle-100k",
+      "threads": null,
+      "wallSeconds": 2.5
+    },
+    {
+      "engines": [
+        "opensearch"
+      ],
+      "exitCode": 0,
+      "fp32": false,
+      "group": "opensearch",
+      "merged": true,
+      "outcome": "ok",
+      "report": "raw/bgl-needle-100k/opensearch.json",
+      "suite": "bgl-needle-100k",
+      "threads": null,
+      "wallSeconds": 64.2
+    },
+    {
+      "engines": [
+        "xerj"
+      ],
+      "exitCode": 0,
+      "fp32": false,
+      "group": "xerj",
+      "merged": true,
+      "outcome": "ok",
+      "report": "raw/bgl-needle-100k/xerj.json",
+      "suite": "bgl-needle-100k",
+      "threads": null,
+      "wallSeconds": 13.2
+    }
+  ]
+}
