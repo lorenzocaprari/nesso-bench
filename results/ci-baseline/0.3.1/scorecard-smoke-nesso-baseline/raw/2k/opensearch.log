@@ -1,0 +1,83 @@
+=== hdfs-2k ===
+engine      class       n   recall@10  MRR       nDCG@10
+----------  ----------  --  ---------  --------  --------
+opensearch  cause       25  0.192000   0.133333  0.171569
+opensearch  exact_id    25  1.000000   1.000000  1.000000
+opensearch  paraphrase  25  0.452000   0.390000  0.430333
+opensearch  overall     75  0.548000   0.507778  0.533967
+=== bgl-2k ===
+engine      class       n   recall@10  MRR       nDCG@10
+----------  ----------  --  ---------  --------  --------
+opensearch  cause       25  0.380000   0.373000  0.370961
+opensearch  exact_id    25  0.960000   0.960000  0.960000
+opensearch  paraphrase  25  0.867556   0.861333  0.861672
+opensearch  overall     75  0.735852   0.731444  0.730878
+=== thunderbird-2k ===
+engine      class       n   recall@10  MRR       nDCG@10
+----------  ----------  --  ---------  --------  --------
+opensearch  cause       25  0.440000   0.379048  0.378571
+opensearch  exact_id    25  0.920000   0.920000  0.920000
+opensearch  paraphrase  25  0.892000   0.848000  0.872004
+opensearch  overall     75  0.750667   0.715683  0.723525
+=== openssh-2k ===
+engine      class       n   recall@10  MRR       nDCG@10
+----------  ----------  --  ---------  --------  --------
+opensearch  cause       25  0.232000   0.166667  0.199725
+opensearch  exact_id    25  0.960000   0.960000  0.960000
+opensearch  paraphrase  25  0.664000   0.613000  0.630785
+opensearch  overall     75  0.618667   0.579889  0.596837
+=== linux-2k ===
+engine      class       n   recall@10  MRR       nDCG@10
+----------  ----------  --  ---------  --------  --------
+opensearch  cause       25  0.608000   0.383714  0.470737
+opensearch  exact_id    25  0.960000   0.960000  0.960000
+opensearch  paraphrase  25  0.772000   0.723333  0.742571
+opensearch  overall     75  0.780000   0.689016  0.724436
+=== apache-2k ===
+engine      class       n   recall@10  MRR       nDCG@10
+----------  ----------  --  ---------  --------  --------
+opensearch  cause       17  0.352941   0.352941  0.352941
+opensearch  exact_id    25  1.000000   1.000000  1.000000
+opensearch  paraphrase  17  0.705882   0.705882  0.705882
+opensearch  overall     59  0.728814   0.728814  0.728814
+=== overall ===
+engine      class       n    recall@10  MRR       nDCG@10
+----------  ----------  ---  ---------  --------  --------
+opensearch  cause       142  0.368310   0.295028  0.322458
+opensearch  exact_id    150  0.966667   0.966667  0.966667
+opensearch  paraphrase  142  0.726682   0.689378  0.707283
+opensearch  overall     434  0.692371   0.656188  0.671021
+# hdfs-2k/opensearch: opensearch_version=3.10.0 url_mode=spawned java_opts='-Xms1g -Xmx1g'
+# bgl-2k/opensearch: opensearch_version=3.10.0 url_mode=spawned java_opts='-Xms1g -Xmx1g'
+# thunderbird-2k/opensearch: opensearch_version=3.10.0 url_mode=spawned java_opts='-Xms1g -Xmx1g'
+# openssh-2k/opensearch: opensearch_version=3.10.0 url_mode=spawned java_opts='-Xms1g -Xmx1g'
+# linux-2k/opensearch: opensearch_version=3.10.0 url_mode=spawned java_opts='-Xms1g -Xmx1g'
+# apache-2k/opensearch: opensearch_version=3.10.0 url_mode=spawned java_opts='-Xms1g -Xmx1g'
+=== measure ===
+platform=Linux-7.0.0-1020-azure-x86_64-with-glibc2.39 cpu=AMD EPYC 9V45 96-Core Processor nproc=4 threads=None repeat=1
+tools: opensearch=3.10.0 python=3.12.3
+=== measure hdfs-2k ===
+engine      index_s    index_rss   index_bytes  ratio     q_wall_s  q_rss       q_p50_s   q_p95_s   ttfr_s
+----------  ---------  ----------  -----------  --------  --------  ----------  --------  --------  ---------
+opensearch  14.760000  1535119360  500109       1.737407  0.410481  1552207872  0.004135  0.012602  14.050000
+=== measure bgl-2k ===
+engine      index_s    index_rss   index_bytes  ratio     q_wall_s  q_rss       q_p50_s   q_p95_s   ttfr_s
+----------  ---------  ----------  -----------  --------  --------  ----------  --------  --------  ---------
+opensearch  14.190000  1529946112  515795       1.626344  0.459474  1543131136  0.004653  0.013114  14.630000
+=== measure thunderbird-2k ===
+engine      index_s    index_rss   index_bytes  ratio     q_wall_s  q_rss       q_p50_s   q_p95_s   ttfr_s
+----------  ---------  ----------  -----------  --------  --------  ----------  --------  --------  ---------
+opensearch  14.830000  1562603520  464737       1.429116  0.591149  1541472256  0.005910  0.018272  14.750000
+=== measure openssh-2k ===
+engine      index_s    index_rss   index_bytes  ratio     q_wall_s  q_rss       q_p50_s   q_p95_s   ttfr_s
+----------  ---------  ----------  -----------  --------  --------  ----------  --------  --------  ---------
+opensearch  15.690000  1557020672  425476       1.889191  0.590044  1547272192  0.006944  0.014504  14.820000
+=== measure linux-2k ===
+engine      index_s    index_rss   index_bytes  ratio     q_wall_s  q_rss       q_p50_s   q_p95_s   ttfr_s
+----------  ---------  ----------  -----------  --------  --------  ----------  --------  --------  ---------
+opensearch  15.270000  1549643776  610796       2.821424  0.638230  1549631488  0.007307  0.015693  14.790000
+=== measure apache-2k ===
+engine      index_s    index_rss   index_bytes  ratio     q_wall_s  q_rss       q_p50_s   q_p95_s   ttfr_s
+----------  ---------  ----------  -----------  --------  --------  ----------  --------  --------  ---------
+opensearch  14.480000  1547706368  498662       2.912082  0.357686  1552551936  0.004601  0.016628  14.610000
+wrote /home/runner/work/_temp/scorecard/nesso-baseline/raw/2k/opensearch.json

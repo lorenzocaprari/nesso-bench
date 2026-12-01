@@ -1,0 +1,794 @@
+{
+  "sha": "c2861078c8c1b28f170dbbca950abefe082c50c3",
+  "binary": "build/nesso-release/usr/bin/nesso",
+  "dataset": "real-log",
+  "cpuModel": "Intel(R) Xeon(R) 6975P-C",
+  "nproc": 4,
+  "lines": {
+    "hdfs-v1": 1000000,
+    "bgl": 1000000,
+    "thunderbird": 1000000
+  },
+  "cases": [
+    {
+      "corpus": "hdfs-v1",
+      "threads": "1",
+      "query": "block replication",
+      "lines": 1000000,
+      "inputBytes": 140779148,
+      "corpusBytes": 132244800,
+      "commands": [
+        {
+          "name": "index",
+          "mode": null,
+          "ok": true,
+          "exitCode": 0,
+          "wallSeconds": 10.66,
+          "peakRssBytes": 305033216,
+          "lines": 1000000,
+          "linesPerSecond": 93808.630394,
+          "inputBytes": 140779148,
+          "corpusBytes": 132244800,
+          "stages": [
+            {
+              "name": "parse",
+              "us": 63955
+            },
+            {
+              "name": "embed",
+              "us": 3233868
+            },
+            {
+              "name": "corpus-write",
+              "us": 7175671
+            }
+          ]
+        },
+        {
+          "name": "grep",
+          "mode": null,
+          "ok": true,
+          "exitCode": 0,
+          "wallSeconds": 5.53,
+          "peakRssBytes": 798928896,
+          "lines": 1000000,
+          "linesPerSecond": 180831.826401,
+          "inputBytes": 140779148,
+          "corpusBytes": 132244800,
+          "stages": [
+            {
+              "name": "parse",
+              "us": 60714
+            },
+            {
+              "name": "query-embed",
+              "us": 1567
+            },
+            {
+              "name": "embed",
+              "us": 1800045
+            }
+          ]
+        },
+        {
+          "name": "search",
+          "mode": "auto",
+          "ok": true,
+          "exitCode": 0,
+          "wallSeconds": 1.11,
+          "peakRssBytes": 567578624,
+          "lines": 1000000,
+          "linesPerSecond": 900900.900901,
+          "inputBytes": 140779148,
+          "corpusBytes": 132244800,
+          "stages": [
+            {
+              "name": "corpus-read",
+              "us": 780096
+            },
+            {
+              "name": "model-load",
+              "us": 67944
+            },
+            {
+              "name": "query-embed",
+              "us": 1833
+            },
+            {
+              "name": "distance",
+              "us": 14
+            },
+            {
+              "name": "rank",
+              "us": 122791
+            }
+          ]
+        },
+        {
+          "name": "search",
+          "mode": "dense",
+          "ok": true,
+          "exitCode": 0,
+          "wallSeconds": 0.99,
+          "peakRssBytes": 528912384,
+          "lines": 1000000,
+          "linesPerSecond": 1010101.010101,
+          "inputBytes": 140779148,
+          "corpusBytes": 132244800,
+          "stages": [
+            {
+              "name": "corpus-read",
+              "us": 773745
+            },
+            {
+              "name": "model-load",
+              "us": 65093
+            },
+            {
+              "name": "query-embed",
+              "us": 1951
+            },
+            {
+              "name": "distance",
+              "us": 6
+            },
+            {
+              "name": "rank",
+              "us": 19110
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "corpus": "hdfs-v1",
+      "threads": "8",
+      "query": "block replication",
+      "lines": 1000000,
+      "inputBytes": 140779148,
+      "corpusBytes": 132244800,
+      "commands": [
+        {
+          "name": "index",
+          "mode": null,
+          "ok": true,
+          "exitCode": 0,
+          "wallSeconds": 10.64,
+          "peakRssBytes": 349540352,
+          "lines": 1000000,
+          "linesPerSecond": 93984.962406,
+          "inputBytes": 140779148,
+          "corpusBytes": 132244800,
+          "stages": [
+            {
+              "name": "parse",
+              "us": 61528
+            },
+            {
+              "name": "embed",
+              "us": 3216594
+            },
+            {
+              "name": "corpus-write",
+              "us": 7117489
+            }
+          ]
+        },
+        {
+          "name": "grep",
+          "mode": null,
+          "ok": true,
+          "exitCode": 0,
+          "wallSeconds": 5.73,
+          "peakRssBytes": 855752704,
+          "lines": 1000000,
+          "linesPerSecond": 174520.069808,
+          "inputBytes": 140779148,
+          "corpusBytes": 132244800,
+          "stages": [
+            {
+              "name": "parse",
+              "us": 61009
+            },
+            {
+              "name": "query-embed",
+              "us": 2907
+            },
+            {
+              "name": "embed",
+              "us": 1797151
+            }
+          ]
+        },
+        {
+          "name": "search",
+          "mode": "auto",
+          "ok": true,
+          "exitCode": 0,
+          "wallSeconds": 1.15,
+          "peakRssBytes": 606167040,
+          "lines": 1000000,
+          "linesPerSecond": 869565.217391,
+          "inputBytes": 140779148,
+          "corpusBytes": 132244800,
+          "stages": [
+            {
+              "name": "corpus-read",
+              "us": 775628
+            },
+            {
+              "name": "model-load",
+              "us": 122667
+            },
+            {
+              "name": "query-embed",
+              "us": 2129
+            },
+            {
+              "name": "distance",
+              "us": 12
+            },
+            {
+              "name": "rank",
+              "us": 115843
+            }
+          ]
+        },
+        {
+          "name": "search",
+          "mode": "dense",
+          "ok": true,
+          "exitCode": 0,
+          "wallSeconds": 1.06,
+          "peakRssBytes": 578445312,
+          "lines": 1000000,
+          "linesPerSecond": 943396.226415,
+          "inputBytes": 140779148,
+          "corpusBytes": 132244800,
+          "stages": [
+            {
+              "name": "corpus-read",
+              "us": 776951
+            },
+            {
+              "name": "model-load",
+              "us": 120804
+            },
+            {
+              "name": "query-embed",
+              "us": 2749
+            },
+            {
+              "name": "distance",
+              "us": 14
+            },
+            {
+              "name": "rank",
+              "us": 20894
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "corpus": "bgl",
+      "threads": "1",
+      "query": "kernel fatal",
+      "lines": 1000000,
+      "inputBytes": 141158105,
+      "corpusBytes": 711067008,
+      "commands": [
+        {
+          "name": "index",
+          "mode": null,
+          "ok": true,
+          "exitCode": 0,
+          "wallSeconds": 1751.21,
+          "peakRssBytes": 1372217344,
+          "lines": 1000000,
+          "linesPerSecond": 571.033742,
+          "inputBytes": 141158105,
+          "corpusBytes": 711067008,
+          "stages": [
+            {
+              "name": "parse",
+              "us": 56213
+            },
+            {
+              "name": "embed",
+              "us": 1736653628
+            },
+            {
+              "name": "corpus-write",
+              "us": 14047644
+            }
+          ]
+        },
+        {
+          "name": "grep",
+          "mode": null,
+          "ok": true,
+          "exitCode": 0,
+          "wallSeconds": 1750.17,
+          "peakRssBytes": 957497344,
+          "lines": 1000000,
+          "linesPerSecond": 571.373067,
+          "inputBytes": 141158105,
+          "corpusBytes": 711067008,
+          "stages": [
+            {
+              "name": "parse",
+              "us": 56931
+            },
+            {
+              "name": "query-embed",
+              "us": 1909
+            },
+            {
+              "name": "embed",
+              "us": 1743286195
+            }
+          ]
+        },
+        {
+          "name": "search",
+          "mode": "auto",
+          "ok": true,
+          "exitCode": 0,
+          "wallSeconds": 3.33,
+          "peakRssBytes": 1279062016,
+          "lines": 1000000,
+          "linesPerSecond": 300300.3003,
+          "inputBytes": 141158105,
+          "corpusBytes": 711067008,
+          "stages": [
+            {
+              "name": "corpus-read",
+              "us": 2925171
+            },
+            {
+              "name": "model-load",
+              "us": 63774
+            },
+            {
+              "name": "query-embed",
+              "us": 1745
+            },
+            {
+              "name": "distance",
+              "us": 29222
+            },
+            {
+              "name": "rank",
+              "us": 173490
+            }
+          ]
+        },
+        {
+          "name": "search",
+          "mode": "dense",
+          "ok": true,
+          "exitCode": 0,
+          "wallSeconds": 3.2,
+          "peakRssBytes": 1232605184,
+          "lines": 1000000,
+          "linesPerSecond": 312500.0,
+          "inputBytes": 141158105,
+          "corpusBytes": 711067008,
+          "stages": [
+            {
+              "name": "corpus-read",
+              "us": 2922497
+            },
+            {
+              "name": "model-load",
+              "us": 63730
+            },
+            {
+              "name": "query-embed",
+              "us": 1854
+            },
+            {
+              "name": "distance",
+              "us": 29509
+            },
+            {
+              "name": "rank",
+              "us": 51624
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "corpus": "bgl",
+      "threads": "8",
+      "query": "kernel fatal",
+      "lines": 1000000,
+      "inputBytes": 141158105,
+      "corpusBytes": 711067008,
+      "commands": [
+        {
+          "name": "index",
+          "mode": null,
+          "ok": true,
+          "exitCode": 0,
+          "wallSeconds": 1906.56,
+          "peakRssBytes": 1449246720,
+          "lines": 1000000,
+          "linesPerSecond": 524.504867,
+          "inputBytes": 141158105,
+          "corpusBytes": 711067008,
+          "stages": [
+            {
+              "name": "parse",
+              "us": 56619
+            },
+            {
+              "name": "embed",
+              "us": 1892624409
+            },
+            {
+              "name": "corpus-write",
+              "us": 13359403
+            }
+          ]
+        },
+        {
+          "name": "grep",
+          "mode": null,
+          "ok": true,
+          "exitCode": 0,
+          "wallSeconds": 1905.83,
+          "peakRssBytes": 1070931968,
+          "lines": 1000000,
+          "linesPerSecond": 524.705771,
+          "inputBytes": 141158105,
+          "corpusBytes": 711067008,
+          "stages": [
+            {
+              "name": "parse",
+              "us": 56031
+            },
+            {
+              "name": "query-embed",
+              "us": 1639
+            },
+            {
+              "name": "embed",
+              "us": 1899132944
+            }
+          ]
+        },
+        {
+          "name": "search",
+          "mode": "auto",
+          "ok": true,
+          "exitCode": 0,
+          "wallSeconds": 3.37,
+          "peakRssBytes": 1317769216,
+          "lines": 1000000,
+          "linesPerSecond": 296735.905045,
+          "inputBytes": 141158105,
+          "corpusBytes": 711067008,
+          "stages": [
+            {
+              "name": "corpus-read",
+              "us": 2911435
+            },
+            {
+              "name": "model-load",
+              "us": 120405
+            },
+            {
+              "name": "query-embed",
+              "us": 1753
+            },
+            {
+              "name": "distance",
+              "us": 18370
+            },
+            {
+              "name": "rank",
+              "us": 164739
+            }
+          ]
+        },
+        {
+          "name": "search",
+          "mode": "dense",
+          "ok": true,
+          "exitCode": 0,
+          "wallSeconds": 3.23,
+          "peakRssBytes": 1278779392,
+          "lines": 1000000,
+          "linesPerSecond": 309597.52322,
+          "inputBytes": 141158105,
+          "corpusBytes": 711067008,
+          "stages": [
+            {
+              "name": "corpus-read",
+              "us": 2907799
+            },
+            {
+              "name": "model-load",
+              "us": 118658
+            },
+            {
+              "name": "query-embed",
+              "us": 3753
+            },
+            {
+              "name": "distance",
+              "us": 23494
+            },
+            {
+              "name": "rank",
+              "us": 38908
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "corpus": "thunderbird",
+      "threads": "1",
+      "query": "authentication failure",
+      "lines": 1000000,
+      "inputBytes": 125542161,
+      "corpusBytes": 1036719104,
+      "commands": [
+        {
+          "name": "index",
+          "mode": null,
+          "ok": true,
+          "exitCode": 0,
+          "wallSeconds": 1945.01,
+          "peakRssBytes": 1514524672,
+          "lines": 1000000,
+          "linesPerSecond": 514.136174,
+          "inputBytes": 125542161,
+          "corpusBytes": 1036719104,
+          "stages": [
+            {
+              "name": "parse",
+              "us": 57387
+            },
+            {
+              "name": "embed",
+              "us": 1932968134
+            },
+            {
+              "name": "corpus-write",
+              "us": 11370192
+            }
+          ]
+        },
+        {
+          "name": "grep",
+          "mode": null,
+          "ok": true,
+          "exitCode": 0,
+          "wallSeconds": 1933.32,
+          "peakRssBytes": 802758656,
+          "lines": 1000000,
+          "linesPerSecond": 517.244947,
+          "inputBytes": 125542161,
+          "corpusBytes": 1036719104,
+          "stages": [
+            {
+              "name": "parse",
+              "us": 57899
+            },
+            {
+              "name": "query-embed",
+              "us": 1647
+            },
+            {
+              "name": "embed",
+              "us": 1927656480
+            }
+          ]
+        },
+        {
+          "name": "search",
+          "mode": "auto",
+          "ok": true,
+          "exitCode": 0,
+          "wallSeconds": 4.41,
+          "peakRssBytes": 1461403648,
+          "lines": 1000000,
+          "linesPerSecond": 226757.369615,
+          "inputBytes": 125542161,
+          "corpusBytes": 1036719104,
+          "stages": [
+            {
+              "name": "corpus-read",
+              "us": 4022655
+            },
+            {
+              "name": "model-load",
+              "us": 63167
+            },
+            {
+              "name": "query-embed",
+              "us": 1776
+            },
+            {
+              "name": "distance",
+              "us": 48686
+            },
+            {
+              "name": "rank",
+              "us": 188092
+            }
+          ]
+        },
+        {
+          "name": "search",
+          "mode": "dense",
+          "ok": true,
+          "exitCode": 0,
+          "wallSeconds": 4.29,
+          "peakRssBytes": 1423183872,
+          "lines": 1000000,
+          "linesPerSecond": 233100.2331,
+          "inputBytes": 125542161,
+          "corpusBytes": 1036719104,
+          "stages": [
+            {
+              "name": "corpus-read",
+              "us": 4024101
+            },
+            {
+              "name": "model-load",
+              "us": 62823
+            },
+            {
+              "name": "query-embed",
+              "us": 1672
+            },
+            {
+              "name": "distance",
+              "us": 48306
+            },
+            {
+              "name": "rank",
+              "us": 70489
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "corpus": "thunderbird",
+      "threads": "8",
+      "query": "authentication failure",
+      "lines": 1000000,
+      "inputBytes": 125542161,
+      "corpusBytes": 1036719104,
+      "commands": [
+        {
+          "name": "index",
+          "mode": null,
+          "ok": true,
+          "exitCode": 0,
+          "wallSeconds": 2249.4,
+          "peakRssBytes": 1595240448,
+          "lines": 1000000,
+          "linesPerSecond": 444.562995,
+          "inputBytes": 125542161,
+          "corpusBytes": 1036719104,
+          "stages": [
+            {
+              "name": "parse",
+              "us": 57724
+            },
+            {
+              "name": "embed",
+              "us": 2237649295
+            },
+            {
+              "name": "corpus-write",
+              "us": 10970721
+            }
+          ]
+        },
+        {
+          "name": "grep",
+          "mode": null,
+          "ok": true,
+          "exitCode": 0,
+          "wallSeconds": 2244.16,
+          "peakRssBytes": 847073280,
+          "lines": 1000000,
+          "linesPerSecond": 445.601027,
+          "inputBytes": 125542161,
+          "corpusBytes": 1036719104,
+          "stages": [
+            {
+              "name": "parse",
+              "us": 57706
+            },
+            {
+              "name": "query-embed",
+              "us": 1707
+            },
+            {
+              "name": "embed",
+              "us": 2239181908
+            }
+          ]
+        },
+        {
+          "name": "search",
+          "mode": "auto",
+          "ok": true,
+          "exitCode": 0,
+          "wallSeconds": 4.67,
+          "peakRssBytes": 1500549120,
+          "lines": 1000000,
+          "linesPerSecond": 214132.762313,
+          "inputBytes": 125542161,
+          "corpusBytes": 1036719104,
+          "stages": [
+            {
+              "name": "corpus-read",
+              "us": 4238032
+            },
+            {
+              "name": "model-load",
+              "us": 118044
+            },
+            {
+              "name": "query-embed",
+              "us": 2111
+            },
+            {
+              "name": "distance",
+              "us": 29300
+            },
+            {
+              "name": "rank",
+              "us": 162636
+            }
+          ]
+        },
+        {
+          "name": "search",
+          "mode": "dense",
+          "ok": true,
+          "exitCode": 0,
+          "wallSeconds": 4.35,
+          "peakRssBytes": 1468289024,
+          "lines": 1000000,
+          "linesPerSecond": 229885.057471,
+          "inputBytes": 125542161,
+          "corpusBytes": 1036719104,
+          "stages": [
+            {
+              "name": "corpus-read",
+              "us": 4036213
+            },
+            {
+              "name": "model-load",
+              "us": 119519
+            },
+            {
+              "name": "query-embed",
+              "us": 1656
+            },
+            {
+              "name": "distance",
+              "us": 30964
+            },
+            {
+              "name": "rank",
+              "us": 46926
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

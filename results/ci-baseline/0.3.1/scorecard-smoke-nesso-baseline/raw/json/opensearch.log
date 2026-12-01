@@ -1,0 +1,23 @@
+=== hdfs-2k-json ===
+engine      class       n   recall@10  MRR       nDCG@10
+----------  ----------  --  ---------  --------  --------
+opensearch  cause       25  0.192000   0.133333  0.171569
+opensearch  exact_id    25  1.000000   1.000000  1.000000
+opensearch  paraphrase  25  0.456000   0.370000  0.426095
+opensearch  overall     75  0.549333   0.501111  0.532555
+=== overall ===
+engine      class       n   recall@10  MRR       nDCG@10
+----------  ----------  --  ---------  --------  --------
+opensearch  cause       25  0.192000   0.133333  0.171568
+opensearch  exact_id    25  1.000000   1.000000  1.000000
+opensearch  paraphrase  25  0.456000   0.370000  0.426095
+opensearch  overall     75  0.549333   0.501111  0.532554
+# hdfs-2k-json/opensearch: opensearch_version=3.10.0 url_mode=spawned java_opts='-Xms1g -Xmx1g'
+=== measure ===
+platform=Linux-7.0.0-1020-azure-x86_64-with-glibc2.39 cpu=AMD EPYC 9V45 96-Core Processor nproc=4 threads=None repeat=1
+tools: opensearch=3.10.0 python=3.12.3
+=== measure hdfs-2k-json ===
+engine      index_s    index_rss   index_bytes  ratio     q_wall_s  q_rss       q_p50_s   q_p95_s   ttfr_s
+----------  ---------  ----------  -----------  --------  --------  ----------  --------  --------  ---------
+opensearch  13.800000  1559318528  488006       1.226614  0.416345  1548427264  0.004124  0.011826  13.400000
+wrote /home/runner/work/_temp/scorecard/nesso-baseline/raw/json/opensearch.json
