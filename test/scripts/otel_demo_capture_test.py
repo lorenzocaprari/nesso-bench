@@ -111,6 +111,25 @@ class CaptureTest(unittest.TestCase):
         self.assertEqual(large["archive"]["url"], "https://github.com/owner/repo/releases/download/data-demo-faults-v1/otel-demo-faults-v1.tar.gz")
         self.assertIsNone(manifest["archive"]["sha256"])
 
+    def test_container_logs_lose_terminal_escapes_and_unstamped_lines(self) -> None:
+        raw = "2026-12-02T23:00:00.123456789Z first\r\n\x1b[Kad\n\x1b[K2026-12-02T23:00:01Z second\n\n2026-12-02T23:00:02Z\n"
+        text, dropped = self.mod.clean_container_log("ad", raw)
+        self.assertEqual(text, "2026-12-02T23:00:00.123456789Z first\n2026-12-02T23:00:01Z second\n2026-12-02T23:00:02Z\n")
+        self.assertEqual(dropped, ["ad: 'ad'"])
+
+    def test_collect_fails_when_too_many_lines_are_dropped(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = pathlib.Path(tmp)
+            (work / "capture").mkdir()
+            (work / "capture" / "logs.jsonl").write_text("{}\n", encoding="utf-8")
+            (work / "containers").mkdir()
+            (work / "containers" / "ad.log").write_text("2026-12-02T23:00:00Z ok\nnoise\n", encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                self.mod.collect(work)
+            (work / "containers" / "ad.log").write_text("2026-12-02T23:00:00Z ok\n" * 300 + "noise\n", encoding="utf-8")
+            _, containers = self.mod.collect(work)
+            self.assertEqual(containers["ad"].count("\n"), 300)
+
     def test_load_settings_come_from_the_demo_env(self) -> None:
         self.assertEqual(self.mod.load_settings(DEMO), {"LOCUST_USERS": "5", "LOCUST_SPAWN_RATE": None})
 

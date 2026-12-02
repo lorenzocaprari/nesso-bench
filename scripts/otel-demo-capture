@@ -329,11 +329,46 @@ class Demo:
         raise fail(f"flagd did not serve {flag}={expected} within {timeout} seconds")
 
 
+ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+STAMPED = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z(?: |$)")
+MAX_DROPPED = 0.005
+
+
+def clean_container_log(name: str, text: str) -> tuple[str, list[str]]:
+    """Strip terminal escapes from a `docker compose logs` file and drop lines that do not start with a UTC time.
+
+    Compose can write status text of its own into the stream (for example when a container restarts), which is
+    not application output. The dropped lines are returned so the run can report them.
+    """
+    kept: list[str] = []
+    dropped: list[str] = []
+    for line in text.splitlines():
+        cleaned = ANSI.sub("", line).rstrip("\r")
+        if STAMPED.match(cleaned):
+            kept.append(cleaned)
+        elif cleaned.strip():
+            dropped.append(f"{name}: {cleaned[:120]!r}")
+    return "".join(f"{line}\n" for line in kept), dropped
+
+
 def collect(work_dir: Path) -> tuple[str, dict[str, str]]:
     otlp_path = work_dir / "capture" / "logs.jsonl"
     if not otlp_path.is_file():
         raise fail(f"{otlp_path} is missing: the collector wrote no logs")
-    containers = {path.stem: path.read_text(encoding="utf-8", errors="replace") for path in sorted((work_dir / "containers").glob("*.log"))}
+    containers: dict[str, str] = {}
+    dropped: list[str] = []
+    total = 0
+    for path in sorted((work_dir / "containers").glob("*.log")):
+        raw = path.read_text(encoding="utf-8", errors="replace")
+        total += len(raw.splitlines())
+        containers[path.stem], lines = clean_container_log(path.stem, raw)
+        dropped.extend(lines)
+    if dropped:
+        print(f"capture: dropped {len(dropped)} of {total} container lines that do not start with a UTC time; first ones:", file=sys.stderr)
+        for line in dropped[:10]:
+            print(f"  {line}", file=sys.stderr)
+    if total and len(dropped) > total * MAX_DROPPED:
+        raise fail(f"{len(dropped)} of {total} container lines do not start with a UTC time (more than {MAX_DROPPED:.1%})")
     return otlp_path.read_text(encoding="utf-8"), containers
 
 
