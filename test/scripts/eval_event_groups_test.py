@@ -66,6 +66,17 @@ def small_consts(**overrides):
     return consts
 
 
+def max_children_seen(tree):
+    """Largest child count of any node below the token-count layer, which has no cap."""
+    largest = 0
+    stack = [child for length_node in tree.root.values() for child in [length_node]]
+    while stack:
+        node = stack.pop()
+        largest = max(largest, len(node))
+        stack.extend(node.values())
+    return largest
+
+
 class MaskAndGroupTest(unittest.TestCase):
     def test_digit_tokens_are_masked(self):
         self.assertEqual(eg.mask_tokens("open file12 now 7"), ["open", "<*>", "now", "<*>"])
@@ -87,12 +98,64 @@ class MaskAndGroupTest(unittest.TestCase):
     def test_child_cap_sends_new_keys_to_the_wildcard_branch(self):
         tree = eg.PrefixTree(small_consts(drain_max_children=2))
         first = tree.add(["aa", "x", "same", "tail"])
-        tree.add(["bb", "x", "same", "tail"])
+        second = tree.add(["bb", "x", "same", "tail"])
         third = tree.add(["cc", "x", "same", "tail"])
         fourth = tree.add(["dd", "x", "same", "tail"])
         self.assertEqual(first, 0)
-        self.assertEqual(third, fourth)
+        # one slot is kept for the wildcard branch, so "bb" already uses it
+        self.assertEqual({second, third, fourth}, {1})
         self.assertIn((4, "<*>", "x"), tree.leaves)
+        self.assertLessEqual(max_children_seen(tree), 2)
+
+    def test_cap_literals_then_new_tokens_never_exceed_the_cap(self):
+        cap = 3
+        tree = eg.PrefixTree(small_consts(drain_max_children=cap))
+        literals = {}
+        for name in ("aa", "bb"):
+            literals[name] = tree.add([name, "x", "same", "tail"])
+            self.assertLessEqual(max_children_seen(tree), cap)
+        node = tree.root[4]
+        self.assertEqual(sorted(node), ["aa", "bb"])
+        # the node holds cap - 1 literals; the next new token takes the last slot as the wildcard
+        wild = tree.add(["cc", "x", "same", "tail"])
+        self.assertEqual(sorted(node), ["<*>", "aa", "bb"])
+        self.assertEqual(len(node), cap)
+        for name in ("dd", "ee", "ff"):
+            self.assertEqual(tree.add([name, "x", "same", "tail"]), wild)
+            self.assertEqual(len(node), cap)
+            self.assertLessEqual(max_children_seen(tree), cap)
+        # existing literal children are still found after the node is full
+        for name, cluster in literals.items():
+            self.assertEqual(tree.add([name, "x", "same", "tail"]), cluster)
+        self.assertEqual(len(node), cap)
+
+    def test_masked_token_first_reuses_its_wildcard_child(self):
+        tree = eg.PrefixTree(small_consts(drain_max_children=3))
+        wild = tree.add(["<*>", "x", "same", "tail"])
+        tree.add(["aa", "x", "same", "tail"])
+        tree.add(["bb", "x", "same", "tail"])
+        node = tree.root[4]
+        self.assertEqual(sorted(node), ["<*>", "aa", "bb"])
+        self.assertEqual(tree.add(["cc", "x", "same", "tail"]), wild)
+        self.assertEqual(tree.add(["<*>", "x", "same", "tail"]), wild)
+        self.assertLessEqual(max_children_seen(tree), 3)
+
+    def test_cap_of_one_keeps_only_the_wildcard_branch(self):
+        tree = eg.PrefixTree(small_consts(drain_max_children=1))
+        for name in ("aa", "bb", "cc"):
+            tree.add([name, "x", "same", "tail"])
+        self.assertEqual(sorted(tree.root[4]), ["<*>"])
+        self.assertLessEqual(max_children_seen(tree), 1)
+
+    def test_no_node_exceeds_the_frozen_cap(self):
+        cap = eg.CONSTANTS["drain_max_children"]
+        tree = eg.PrefixTree(eg.CONSTANTS)
+        for i in range(cap * 2 + 50):
+            tree.add([f"tok{'a' * (i % 7)}{chr(97 + i % 26)}{i // 26}x", f"w{i}z", "same", "tail"])
+        for i in range(cap * 2 + 50):
+            tree.add([f"w{i}z", "x", "same", "tail"])
+        self.assertEqual(len(tree.root[4]), cap)
+        self.assertLessEqual(max_children_seen(tree), cap)
 
 
 class AccuracyTest(unittest.TestCase):
