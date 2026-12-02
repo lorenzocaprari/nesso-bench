@@ -106,3 +106,15 @@ jobs:
           path: build/otel-demo/out/
           retention-days: 14
           if-no-files-found: warn
+
+      # Raw streams, so a failure after a long capture can be diagnosed without repeating it.
+      - name: Upload the raw logs after a failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: otel-demo-raw
+          path: |
+            build/otel-demo/work/containers/
+            build/otel-demo/work/capture/
+          retention-days: 7
+          if-no-files-found: warn
