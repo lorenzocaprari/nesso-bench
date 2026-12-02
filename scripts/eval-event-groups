@@ -1,0 +1,456 @@
+#!/usr/bin/env python3
+"""Prototype: group log lines by event type and rank the groups by criticality.
+
+Development-only. The rules, constants, and the reason for each are in the section
+"Event-group ranking prototype" of docs/method.md, which was committed before this script
+produced any number. Nothing here sets a pass bar or makes a quality claim.
+
+Two tasks, each reported per set and never pooled:
+
+  grouping  Share of lines whose group holds exactly the lines of their Loghub template
+            (Zhu et al., ICSE-SEIP 2019), for an offline Drain-style grouping and, as a
+            lower/upper bound pair, for the masked dedup keys of the pinned nesso binary.
+  ranking   For each 10,000-line sub-window of a Loghub 2.0 alert window that holds an
+            alert tag, whether a labelled alert group is among the first K groups of a
+            fixed criticality order.
+
+Inputs come from scripts/fetch-loghub (see docs/method.md, "How to rerun"). The nesso binary
+is --binary or NESSO_BINARY (scripts/install-nesso 0.3.1); the prototype grouping and the
+ranking do not use it. The report has no timestamps, so a second run on the same inputs
+gives the same bytes.
+"""
+
+import argparse
+import csv
+import hashlib
+import json
+import math
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from collections import Counter
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+BENCH_DIR = ROOT / "build" / "bench"
+METHOD_DOC = ROOT / "docs" / "method.md"
+SECTION_START = "<!-- event-group-prototype:start -->"
+SECTION_END = "<!-- event-group-prototype:end -->"
+SCHEMA_VERSION = 1
+
+# Frozen. scripts/test fails when this differs from the JSON block in docs/method.md.
+CONSTANTS = {
+    "digit_mask": "<*>",
+    "drain_depth_prefix_tokens": 2,
+    "drain_max_children": 100,
+    "drain_similarity_threshold": 0.5,
+    "nesso_query": "error",
+    "nesso_top_k": 100000,
+    "sub_window_lines": 10000,
+    "leading_groups_k": 10,
+    "severity_tiers": [
+        ["fatal", "panic", "emerg", "alert", "crit", "critical"],
+        ["error", "err", "fail", "failed", "failure", "fault", "exception", "abort", "denied", "timeout"],
+        ["warn", "warning"],
+    ],
+    "grouping_sets": ["hdfs-2k", "bgl-2k", "thunderbird-2k"],
+    "ranking_windows": ["BGL_loghub2_4100001_100000", "Thunderbird_loghub2_8550001_1000000"],
+}
+
+GROUPING_LOGS = {
+    "hdfs-2k": "HDFS_2k.log",
+    "bgl-2k": "BGL_2k.log",
+    "thunderbird-2k": "Thunderbird_2k.log",
+}
+FETCH_HINT = {
+    "hdfs-2k": "scripts/fetch-loghub --dataset hdfs-2k",
+    "bgl-2k": "scripts/fetch-loghub --dataset bgl-2k",
+    "thunderbird-2k": "scripts/fetch-loghub --dataset thunderbird-2k",
+    "BGL_loghub2_4100001_100000": "scripts/fetch-loghub --dataset bgl-loghub2 --window 4100001:100000",
+    "Thunderbird_loghub2_8550001_1000000": (
+        "scripts/fetch-loghub --dataset thunderbird-loghub2 --window 8550001:1000000"
+    ),
+}
+
+DIGIT = re.compile(r"[0-9]")
+WORD = re.compile(r"[a-z0-9_]+")
+
+
+def fail(message: str) -> "SystemExit":
+    return SystemExit(f"error: {message}")
+
+
+# --- Inputs ------------------------------------------------------------------
+
+
+def read_lines(path: Path) -> list[str]:
+    text = path.read_bytes().decode("utf-8", errors="replace")
+    parts = text.split("\n")
+    if parts and parts[-1] == "":
+        parts.pop()
+    return [part.rstrip("\r") for part in parts]
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def require_file(path: Path, name: str) -> Path:
+    if not path.is_file():
+        hint = FETCH_HINT.get(name, "scripts/fetch-loghub")
+        raise fail(f"missing input {path}; fetch it with: {hint}")
+    return path
+
+
+def load_event_ids(csv_path: Path, expected_lines: int) -> list[str]:
+    with csv_path.open(newline="", encoding="utf-8", errors="replace") as handle:
+        rows = list(csv.DictReader(handle))
+    if len(rows) != expected_lines:
+        raise fail(f"{csv_path} has {len(rows)} rows but the log has {expected_lines} lines")
+    if rows and "EventId" not in rows[0]:
+        raise fail(f"{csv_path} has no EventId column")
+    return [row["EventId"] for row in rows]
+
+
+def load_labels(path: Path, expected_lines: int) -> list[str]:
+    labels = read_lines(path)
+    if len(labels) != expected_lines:
+        raise fail(f"{path} has {len(labels)} labels but the log has {expected_lines} lines")
+    return labels
+
+
+def method_section_sha256() -> str | None:
+    """Digest of the pre-registered section of docs/method.md, or None without the doc."""
+    if not METHOD_DOC.is_file():
+        return None
+    text = METHOD_DOC.read_text(encoding="utf-8")
+    start = text.find(SECTION_START)
+    end = text.find(SECTION_END)
+    if start < 0 or end < start:
+        return None
+    return hashlib.sha256(text[start : end + len(SECTION_END)].encode("utf-8")).hexdigest()
+
+
+# --- Prototype grouping -------------------------------------------------------
+
+
+def mask_tokens(line: str, mask: str = CONSTANTS["digit_mask"]) -> list[str]:
+    """Whitespace tokens; a token with a decimal digit becomes the wildcard."""
+    return [mask if DIGIT.search(token) else token for token in line.split()]
+
+
+class PrefixTree:
+    """Drain-style fixed-depth prefix tree (He et al., ICWS 2017) with the rules in docs/method.md."""
+
+    def __init__(self, consts: dict):
+        self.wildcard = consts["digit_mask"]
+        self.depth = consts["drain_depth_prefix_tokens"]
+        self.max_children = consts["drain_max_children"]
+        self.threshold = consts["drain_similarity_threshold"]
+        self.root: dict = {}
+        self.leaves: dict = {}
+        self.templates: list[list[str]] = []
+
+    def similarity(self, template: list[str], tokens: list[str]) -> float:
+        if not tokens:
+            return 1.0
+        equal = sum(1 for a, b in zip(template, tokens) if a == b and a != self.wildcard)
+        return equal / len(tokens)
+
+    def add(self, tokens: list[str]) -> int:
+        node = self.root.setdefault(len(tokens), {})
+        path: tuple = (len(tokens),)
+        for token in tokens[: self.depth]:
+            key = token
+            if key not in node and len(node) >= self.max_children:
+                key = self.wildcard
+            node = node.setdefault(key, {})
+            path += (key,)
+        candidates = self.leaves.setdefault(path, [])
+        best = -1
+        best_similarity = -1.0
+        for cluster_id in candidates:
+            value = self.similarity(self.templates[cluster_id], tokens)
+            if value > best_similarity:
+                best, best_similarity = cluster_id, value
+        if best >= 0 and best_similarity >= self.threshold:
+            template = self.templates[best]
+            for i, token in enumerate(tokens):
+                if template[i] != token:
+                    template[i] = self.wildcard
+            return best
+        self.templates.append(list(tokens))
+        candidates.append(len(self.templates) - 1)
+        return len(self.templates) - 1
+
+
+def group_lines(lines: list[str], consts: dict = CONSTANTS) -> list[int]:
+    """Group id (creation order, from 0) of every line."""
+    tree = PrefixTree(consts)
+    return [tree.add(mask_tokens(line, consts["digit_mask"])) for line in lines]
+
+
+# --- Grouping accuracy --------------------------------------------------------
+
+
+def exact_group_lines(groups: list[int], truth: list[str]) -> int:
+    """Lines whose group holds exactly the lines of their ground-truth template."""
+    group_size = Counter(groups)
+    template_size = Counter(truth)
+    group_templates: dict[int, set[str]] = {}
+    for group, template in zip(groups, truth):
+        group_templates.setdefault(group, set()).add(template)
+    exact = 0
+    for group, templates in group_templates.items():
+        if len(templates) == 1:
+            (template,) = templates
+            if group_size[group] == template_size[template]:
+                exact += group_size[group]
+    return exact
+
+
+def nesso_bounds(occurrences: list[int], group_sizes: list[int], truth: list[str]) -> tuple[int, int]:
+    """(lower, upper) count of exactly grouped lines for nesso's masked dedup keys.
+
+    occurrences[i] is the size of line i's group; group_sizes holds one size per group.
+    Both bounds are defined in docs/method.md; the true count lies between them.
+    """
+    n = len(truth)
+    if len(occurrences) != n:
+        raise fail(f"nesso returned {len(occurrences)} lines for {n} log lines")
+    per_size = Counter(group_sizes)
+    rows_per_size = Counter(occurrences)
+    for size, rows in rows_per_size.items():
+        if rows != size * per_size.get(size, 0):
+            raise fail(f"nesso group sizes are inconsistent for size {size}")
+    if sum(group_sizes) != n:
+        raise fail(f"nesso group sizes add up to {sum(group_sizes)} for {n} log lines")
+    members: dict[str, list[int]] = {}
+    for index, template in enumerate(truth):
+        members.setdefault(template, []).append(index)
+    lower = 0
+    upper = 0
+    for indices in members.values():
+        m = len(indices)
+        if all(occurrences[i] == m for i in indices):
+            upper += m
+            if per_size[m] == 1:
+                lower += m
+    return lower, upper
+
+
+def parse_rows(stdout: str) -> list[dict]:
+    return [json.loads(line) for line in stdout.splitlines() if line.strip()]
+
+
+def run_nesso(argv: list[str]) -> str:
+    result = subprocess.run(argv, capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        raise fail(f"{argv[0]} {argv[1]} exited {result.returncode}: {result.stderr.strip()[:300]}")
+    return result.stdout
+
+
+def nesso_group_sizes(binary: str, model_dir: str | None, log_path: Path, n_lines: int, consts: dict):
+    """(occurrences per line, group sizes) from the nesso binary for one log."""
+    model = ["--model-dir", model_dir] if model_dir else []
+    with tempfile.TemporaryDirectory(prefix="event-groups-") as workdir:
+        corpus = str(Path(workdir) / "corpus.nesso")
+        run_nesso([binary, "index", "-o", corpus, "--quiet", *model, str(log_path)])
+        search = [binary, "search", consts["nesso_query"], "-i", corpus, "--json", "-k", str(consts["nesso_top_k"]), *model]
+        plain = parse_rows(run_nesso(search))
+        grouped = parse_rows(run_nesso([*search, "--group"]))
+    occurrences = [0] * n_lines
+    seen: set[int] = set()
+    for row in plain:
+        line = row["line"]
+        if not 1 <= line <= n_lines or line in seen:
+            raise fail(f"nesso returned an unexpected line number {line}")
+        seen.add(line)
+        occurrences[line - 1] = row["occurrences"]
+    if len(seen) != n_lines:
+        raise fail(f"nesso returned {len(seen)} of {n_lines} lines; raise nesso_top_k")
+    return occurrences, [row["occurrences"] for row in grouped]
+
+
+def rate(count: int, total: int) -> float:
+    return round(count / total, 6) if total else 0.0
+
+
+def grouping_report(name: str, bench_dir: Path, binary: str | None, model_dir: str | None, consts: dict) -> dict:
+    log = require_file(bench_dir / GROUPING_LOGS[name], name)
+    structured = require_file(bench_dir / f"{GROUPING_LOGS[name]}_structured.csv", name)
+    lines = read_lines(log)
+    truth = load_event_ids(structured, len(lines))
+    groups = group_lines(lines, consts)
+    exact = exact_group_lines(groups, truth)
+    n = len(lines)
+    report: dict = {
+        "inputs": {"log_sha256": sha256_file(log), "structured_sha256": sha256_file(structured)},
+        "lines": n,
+        "templates": len(set(truth)),
+        "prototype": {"groups": len(set(groups)), "exact_lines": exact, "accuracy": rate(exact, n)},
+        "nesso_masked_keys": None,
+        "prototype_exceeds_nesso_upper_bound": None,
+    }
+    if binary is not None:
+        occurrences, sizes = nesso_group_sizes(binary, model_dir, log, n, consts)
+        lower, upper = nesso_bounds(occurrences, sizes, truth)
+        report["nesso_masked_keys"] = {
+            "groups": len(sizes),
+            "lower_bound": {"exact_lines": lower, "accuracy": rate(lower, n)},
+            "upper_bound": {"exact_lines": upper, "accuracy": rate(upper, n)},
+        }
+        report["prototype_exceeds_nesso_upper_bound"] = exact > upper
+    return report
+
+
+# --- Ranking ------------------------------------------------------------------
+
+
+def severity_tier(text: str, consts: dict = CONSTANTS) -> int:
+    words = set(WORD.findall(text.lower()))
+    for tier, keywords in enumerate(consts["severity_tiers"]):
+        if words.intersection(keywords):
+            return tier
+    return len(consts["severity_tiers"])
+
+
+def expected_random_hit(groups: int, alert_groups: int, k: int) -> float:
+    if groups <= k or groups - alert_groups < k:
+        return 1.0
+    return 1.0 - math.comb(groups - alert_groups, k) / math.comb(groups, k)
+
+
+def rank_sub_window(lines: list[str], labels: list[str], consts: dict) -> dict | None:
+    """Hit record for one sub-window, or None when it holds no alert tag."""
+    if all(label == "-" for label in labels):
+        return None
+    k = consts["leading_groups_k"]
+    ids = group_lines(lines, consts)
+    first: dict[int, int] = {}
+    size: Counter = Counter(ids)
+    alert: dict[int, bool] = {}
+    for index, group in enumerate(ids):
+        first.setdefault(group, index)
+        if labels[index] != "-":
+            alert[group] = True
+    tier = {group: severity_tier(lines[at], consts) for group, at in first.items()}
+    orders = {
+        "prototype": lambda g: (tier[g], size[g], first[g]),
+        "rarity_only": lambda g: (size[g], first[g]),
+        "severity_only": lambda g: (tier[g], first[g]),
+    }
+    hits = {}
+    for order, key in orders.items():
+        leading = sorted(first, key=key)[:k]
+        hits[order] = any(alert.get(group, False) for group in leading)
+    return {
+        "groups": len(first),
+        "alert_groups": len(alert),
+        "hit": hits,
+        "expected_random": expected_random_hit(len(first), len(alert), k),
+    }
+
+
+def ranking_report(name: str, bench_dir: Path, consts: dict) -> dict:
+    log = require_file(bench_dir / f"{name}.log", name)
+    labels_path = require_file(bench_dir / f"{name}.labels", name)
+    lines = read_lines(log)
+    labels = load_labels(labels_path, len(lines))
+    width = consts["sub_window_lines"]
+    full = len(lines) // width
+    records = []
+    for index in range(full):
+        span = slice(index * width, (index + 1) * width)
+        record = rank_sub_window(lines[span], labels[span], consts)
+        if record is not None:
+            records.append({"sub_window": index, **record})
+    orders = ("prototype", "rarity_only", "severity_only")
+    return {
+        "inputs": {"log_sha256": sha256_file(log), "labels_sha256": sha256_file(labels_path)},
+        "lines": len(lines),
+        "sub_windows": full,
+        "dropped_partial_lines": len(lines) - full * width,
+        "alert_sub_windows": len(records),
+        "alert_lines": sum(1 for label in labels if label != "-"),
+        "leading_groups_k": consts["leading_groups_k"],
+        "hits": {order: sum(1 for r in records if r["hit"][order]) for order in orders},
+        "expected_random_hits": round(sum(r["expected_random"] for r in records), 6),
+        "per_sub_window": [
+            {
+                "sub_window": r["sub_window"],
+                "groups": r["groups"],
+                "alert_groups": r["alert_groups"],
+                "hit": r["hit"]["prototype"],
+            }
+            for r in records
+        ],
+    }
+
+
+# --- Driver -------------------------------------------------------------------
+
+
+def nesso_version(binary: str) -> str:
+    return run_nesso([binary, "-V"]).strip().splitlines()[0]
+
+
+def build_report(args: argparse.Namespace, consts: dict = CONSTANTS) -> dict:
+    bench_dir = Path(args.bench_dir)
+    sets = args.set or consts["grouping_sets"]
+    windows = args.window or consts["ranking_windows"]
+    for name in sets:
+        if name not in consts["grouping_sets"]:
+            raise fail(f"unknown grouping set {name}")
+    for name in windows:
+        if name not in consts["ranking_windows"]:
+            raise fail(f"unknown ranking window {name}")
+    binary = None
+    if args.task in ("grouping", "all") and not args.skip_nesso:
+        binary = args.binary or os.environ.get("NESSO_BINARY")
+        if not binary:
+            raise fail("no nesso binary: pass --binary, set NESSO_BINARY, or use --skip-nesso")
+    report: dict = {
+        "schema_version": SCHEMA_VERSION,
+        "development_only": True,
+        "method_section_sha256": method_section_sha256(),
+        "constants": consts,
+        "tool": {"nesso": nesso_version(binary) if binary else None},
+        "grouping": None,
+        "ranking": None,
+    }
+    if args.task in ("grouping", "all"):
+        report["grouping"] = {
+            name: grouping_report(name, bench_dir, binary, args.model_dir, consts) for name in sets
+        }
+    if args.task in ("ranking", "all"):
+        report["ranking"] = {name: ranking_report(name, bench_dir, consts) for name in windows}
+    return report
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--out", type=Path, required=True, help="report path (JSON)")
+    parser.add_argument("--task", choices=("grouping", "ranking", "all"), default="all")
+    parser.add_argument("--bench-dir", type=Path, default=BENCH_DIR)
+    parser.add_argument("--binary", default=None, help="nesso binary; else NESSO_BINARY")
+    parser.add_argument("--model-dir", default=None, help="nesso model directory; else nesso's own default")
+    parser.add_argument("--skip-nesso", action="store_true", help="do not run nesso; omit the masked-key bounds")
+    parser.add_argument("--set", action="append", help="grouping set to score (repeatable); default all")
+    parser.add_argument("--window", action="append", help="ranking window to score (repeatable); default all")
+    args = parser.parse_args(argv)
+    report = build_report(args)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print(f"wrote {args.out}", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,328 @@
+{
+  "constants": {
+    "digit_mask": "<*>",
+    "drain_depth_prefix_tokens": 2,
+    "drain_max_children": 100,
+    "drain_similarity_threshold": 0.5,
+    "grouping_sets": [
+      "hdfs-2k",
+      "bgl-2k",
+      "thunderbird-2k"
+    ],
+    "leading_groups_k": 10,
+    "nesso_query": "error",
+    "nesso_top_k": 100000,
+    "ranking_windows": [
+      "BGL_loghub2_4100001_100000",
+      "Thunderbird_loghub2_8550001_1000000"
+    ],
+    "severity_tiers": [
+      [
+        "fatal",
+        "panic",
+        "emerg",
+        "alert",
+        "crit",
+        "critical"
+      ],
+      [
+        "error",
+        "err",
+        "fail",
+        "failed",
+        "failure",
+        "fault",
+        "exception",
+        "abort",
+        "denied",
+        "timeout"
+      ],
+      [
+        "warn",
+        "warning"
+      ]
+    ],
+    "sub_window_lines": 10000
+  },
+  "development_only": true,
+  "grouping": {
+    "bgl-2k": {
+      "inputs": {
+        "log_sha256": "2a819ea540909db682005c9cf948387a40729b5c2e9f19d430e29ce704825496",
+        "structured_sha256": "3fe74103c0b02a28514534e2a47257a3f770135ca61afd425bbd3b9d6a31fe26"
+      },
+      "lines": 2000,
+      "nesso_masked_keys": {
+        "groups": 1831,
+        "lower_bound": {
+          "accuracy": 0.0555,
+          "exact_lines": 111
+        },
+        "upper_bound": {
+          "accuracy": 0.0785,
+          "exact_lines": 157
+        }
+      },
+      "prototype": {
+        "accuracy": 0.4825,
+        "exact_lines": 965,
+        "groups": 1073
+      },
+      "prototype_exceeds_nesso_upper_bound": true,
+      "templates": 120
+    },
+    "hdfs-2k": {
+      "inputs": {
+        "log_sha256": "7c967000980c086ed55fa6544ba4f05fe66d44622795e890c68caf8bbb635035",
+        "structured_sha256": "729df59774e3dde934044028546d2a55d5e3d4370b9d12fcebbe4c087b2bf7b4"
+      },
+      "lines": 2000,
+      "nesso_masked_keys": {
+        "groups": 16,
+        "lower_bound": {
+          "accuracy": 0.6235,
+          "exact_lines": 1247
+        },
+        "upper_bound": {
+          "accuracy": 0.9975,
+          "exact_lines": 1995
+        }
+      },
+      "prototype": {
+        "accuracy": 0.9,
+        "exact_lines": 1800,
+        "groups": 210
+      },
+      "prototype_exceeds_nesso_upper_bound": false,
+      "templates": 14
+    },
+    "thunderbird-2k": {
+      "inputs": {
+        "log_sha256": "903bbfa61c34d4803e4adcb0d726ff2eeb9a2e11971243269a2035fa6c3bbeb0",
+        "structured_sha256": "c62196d8a3449de765501bbf58c2093452e9d1add439053301d29fdad8a06809"
+      },
+      "lines": 2000,
+      "nesso_masked_keys": {
+        "groups": 832,
+        "lower_bound": {
+          "accuracy": 0.002,
+          "exact_lines": 4
+        },
+        "upper_bound": {
+          "accuracy": 0.1725,
+          "exact_lines": 345
+        }
+      },
+      "prototype": {
+        "accuracy": 0.5135,
+        "exact_lines": 1027,
+        "groups": 1073
+      },
+      "prototype_exceeds_nesso_upper_bound": true,
+      "templates": 149
+    }
+  },
+  "method_section_sha256": "dd156ed90e9be5fa61e55fe72acb21f9887b0c2477250757eeab6f9d71c19eab",
+  "ranking": {
+    "BGL_loghub2_4100001_100000": {
+      "alert_lines": 21061,
+      "alert_sub_windows": 10,
+      "dropped_partial_lines": 0,
+      "expected_random_hits": 2.072019,
+      "hits": {
+        "prototype": 7,
+        "rarity_only": 3,
+        "severity_only": 9
+      },
+      "inputs": {
+        "labels_sha256": "9fa23317eb5ffb54c2626584a3efc82690e48df1386170b44c9fe7eee776c655",
+        "log_sha256": "fbd0e8ead73f2980ebf2a691e0844c92cb815dd794e39b3c0b72a2c271af238a"
+      },
+      "leading_groups_k": 10,
+      "lines": 100000,
+      "per_sub_window": [
+        {
+          "alert_groups": 2571,
+          "groups": 4576,
+          "hit": true,
+          "sub_window": 0
+        },
+        {
+          "alert_groups": 7,
+          "groups": 5866,
+          "hit": true,
+          "sub_window": 1
+        },
+        {
+          "alert_groups": 5,
+          "groups": 4850,
+          "hit": false,
+          "sub_window": 2
+        },
+        {
+          "alert_groups": 1,
+          "groups": 2,
+          "hit": true,
+          "sub_window": 3
+        },
+        {
+          "alert_groups": 4,
+          "groups": 2506,
+          "hit": true,
+          "sub_window": 4
+        },
+        {
+          "alert_groups": 5,
+          "groups": 8188,
+          "hit": true,
+          "sub_window": 5
+        },
+        {
+          "alert_groups": 5,
+          "groups": 6522,
+          "hit": true,
+          "sub_window": 6
+        },
+        {
+          "alert_groups": 1,
+          "groups": 7285,
+          "hit": true,
+          "sub_window": 7
+        },
+        {
+          "alert_groups": 3,
+          "groups": 5610,
+          "hit": false,
+          "sub_window": 8
+        },
+        {
+          "alert_groups": 9,
+          "groups": 6485,
+          "hit": false,
+          "sub_window": 9
+        }
+      ],
+      "sub_windows": 10
+    },
+    "Thunderbird_loghub2_8550001_1000000": {
+      "alert_lines": 32,
+      "alert_sub_windows": 16,
+      "dropped_partial_lines": 0,
+      "expected_random_hits": 0.032862,
+      "hits": {
+        "prototype": 8,
+        "rarity_only": 0,
+        "severity_only": 8
+      },
+      "inputs": {
+        "labels_sha256": "78efc6410e72f7893ae292f45090c7356ab6ab118849b3d4510ce7435a7ac046",
+        "log_sha256": "d106f820822de19f9e0a43e40e679a9a15c06a7a8bde1ac2708a0cdf41a4515b"
+      },
+      "leading_groups_k": 10,
+      "lines": 1000000,
+      "per_sub_window": [
+        {
+          "alert_groups": 2,
+          "groups": 6172,
+          "hit": true,
+          "sub_window": 1
+        },
+        {
+          "alert_groups": 1,
+          "groups": 7649,
+          "hit": false,
+          "sub_window": 2
+        },
+        {
+          "alert_groups": 1,
+          "groups": 9452,
+          "hit": false,
+          "sub_window": 3
+        },
+        {
+          "alert_groups": 2,
+          "groups": 7838,
+          "hit": false,
+          "sub_window": 7
+        },
+        {
+          "alert_groups": 1,
+          "groups": 8265,
+          "hit": false,
+          "sub_window": 11
+        },
+        {
+          "alert_groups": 1,
+          "groups": 8051,
+          "hit": true,
+          "sub_window": 25
+        },
+        {
+          "alert_groups": 1,
+          "groups": 8931,
+          "hit": true,
+          "sub_window": 27
+        },
+        {
+          "alert_groups": 2,
+          "groups": 8207,
+          "hit": true,
+          "sub_window": 32
+        },
+        {
+          "alert_groups": 1,
+          "groups": 8630,
+          "hit": true,
+          "sub_window": 38
+        },
+        {
+          "alert_groups": 1,
+          "groups": 9986,
+          "hit": true,
+          "sub_window": 44
+        },
+        {
+          "alert_groups": 10,
+          "groups": 9972,
+          "hit": false,
+          "sub_window": 58
+        },
+        {
+          "alert_groups": 1,
+          "groups": 8541,
+          "hit": false,
+          "sub_window": 84
+        },
+        {
+          "alert_groups": 1,
+          "groups": 8379,
+          "hit": false,
+          "sub_window": 95
+        },
+        {
+          "alert_groups": 1,
+          "groups": 5391,
+          "hit": false,
+          "sub_window": 96
+        },
+        {
+          "alert_groups": 1,
+          "groups": 8732,
+          "hit": true,
+          "sub_window": 97
+        },
+        {
+          "alert_groups": 1,
+          "groups": 8413,
+          "hit": true,
+          "sub_window": 98
+        }
+      ],
+      "sub_windows": 100
+    }
+  },
+  "schema_version": 1,
+  "tool": {
+    "nesso": "0.3.1"
+  }
+}
