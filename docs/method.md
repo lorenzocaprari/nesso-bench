@@ -268,3 +268,27 @@ rules above leave open, and change no rule.
 - Nothing here masks private data, and nothing here is a statement about a product command.
 
 <!-- event-group-prototype:end -->
+
+## OpenTelemetry demo faults
+
+<!-- otel-demo-faults:start -->
+
+The Loghub sets are old, mostly syslog-like text. The only JSON set in this repository today is HDFS_2k rewritten by us as JSON lines (`scripts/derive-json`), so its format is our guess at what a JSON logger would write, and container logs are not covered at all. The OpenTelemetry demo set closes both gaps with logs that a real service stack wrote: OTLP JSON records with severity, service, and trace ids, and the raw stdout of each container.
+
+How the labels are made:
+
+- The demo ships flagd feature flags that make services fail. A capture switches one flag on at a time and records the UTC start and end of the window. The fault, the flag, and the window are the label; we do not read the logs and decide.
+- A mapping rule per fault says which lines count: the line's service, a minimum severity (OTLP records only; container lines have no severity), and a regex on the body, inside the window `[start, end)`. The rules and the justification for each flag come from the demo's source and are frozen with the test queries.
+- Only faults that leave log lines are kept. Flags that only add latency, CPU load, or memory, and flags whose service the base compose does not run, are excluded and listed with the reason in `test/eval/otel-demo/faults.json`.
+- A baseline window with every flag off is captured too, and the number of lines each rule would label inside it is reported next to the labels.
+
+Everything the capture runs is pinned: the demo by commit SHA and every image by digest. The digests are what the 3.1.0 tags pointed to on 2026-12-02, and the capture refuses to start if the demo's `compose.yaml` names an image without a pin.
+
+Limits:
+
+- One application with about a dozen services of its own, driven by the demo's synthetic load generator. Its logs are not typical of any production system, and the windows are minutes long, so a fault leaves tens to hundreds of lines, not thousands.
+- A rule can label a line that another cause also produces, and miss lines of the fault that the rule's regex does not match. The baseline count shows the first; nothing here measures the second.
+- Hosted-runner and laptop captures are development-only. The load, and so the number of lines, depends on the machine, so a re-capture is a new dataset with a new digest, not a repeat of the same one.
+- The set is a placeholder until a capture is committed (see `test/eval/otel-demo/manifest.json`); nothing is scored on it yet.
+
+<!-- otel-demo-faults:end -->

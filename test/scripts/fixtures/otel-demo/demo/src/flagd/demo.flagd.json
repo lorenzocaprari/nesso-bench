@@ -1,0 +1,13 @@
+{
+  "flags": {
+    "paymentFailure": {
+      "defaultVariant": "off",
+      "state": "ENABLED",
+      "variants": {
+        "10%": 0.1,
+        "100%": 1,
+        "off": 0
+      }
+    }
+  }
+}

@@ -1,0 +1,18 @@
+receivers:
+  otlp:
+    protocols:
+      grpc:
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter]
+      exporters: [debug]
+    logs:
+      receivers: [otlp]
+      processors: [resource_detection, memory_limiter, transform/sanitize_logs]
+      exporters: [debug]
+    profiles:
+      receivers: [otlp]
+      processors: [memory_limiter]
+      exporters: [debug]

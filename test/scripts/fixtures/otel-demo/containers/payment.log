@@ -1,0 +1,4 @@
+2026-12-03T10:02:00.000000100Z {"level":40,"msg":"Payment request failed baseline"}
+2026-12-03T10:05:00.000000200Z {"level":40,"msg":"Payment request failed. Invalid token."}
+2026-12-03T10:05:30.5Z Charge request received.
+2026-12-03T10:07:00.000000000Z Payment request failed. exactly at the end

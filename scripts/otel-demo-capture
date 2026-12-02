@@ -1,0 +1,476 @@
+#!/usr/bin/env python3
+"""Run the OpenTelemetry demo with injected faults and pack its logs.
+
+    scripts/otel-demo-capture run --demo-dir DIR [--work-dir DIR] [--flags all|a,b]
+        [--probe] [--baseline-seconds N] [--window-seconds N] [--settle-seconds N]
+        [--warmup-seconds N] [--out-dir build/otel-demo/out]
+
+Needs docker with compose. DIR is the demo cloned by `scripts/fetch-otel-demo
+--clone-demo DIR`. It writes a compose override that pins every image by digest
+(from test/eval/otel-demo/pins.json) and sets the json-file log driver to a
+size that does not rotate, a collector layer that adds a `file` exporter for
+logs (OTLP JSON), and a private copy of the flagd flag file; none of them
+touch the checkout. Then it starts the demo, streams `docker compose logs
+--timestamps` of every container to its own file, records a baseline window,
+and for each selected flag switches it to its variant, records the UTC start
+and end of that window, and switches it back. Logs of all containers are kept
+raw; scripts/derive-otel-demo-labels filters later.
+
+--probe runs only a 60 second window per flag and prints how many lines each
+fault rule matches, so a flag whose lines do not show up can be dropped before
+a full capture. Its output is small and is not a dataset.
+
+A full run writes otel-demo-faults-v1.tar.gz (sorted members, mtime 0, uid 0,
+gzip without a name, so the same files pack to the same bytes), prints its
+sha256, and writes manifest.committed.json for test/eval/otel-demo/manifest.json.
+Archives up to 500 KB can be committed under test/eval/otel-demo/data/; larger
+ones are release assets uploaded by hand (see docs/eval.md).
+
+Other subcommands are the pure steps the tests check:
+
+    override --demo-dir DIR --work-dir DIR   write the compose override and collector layer
+"""
+
+from __future__ import annotations
+
+import argparse
+import gzip
+import hashlib
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+import platform
+import re
+import subprocess
+import sys
+import tarfile
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+ARCHIVE_NAME = "otel-demo-faults-v1.tar.gz"
+PROJECT = "otel-demo"
+PROBE_SECONDS = 60
+OFREP_PORT = 8016
+# Large enough that a run never rotates a container log away (the demo's own setting is 5m x 2).
+LOG_MAX_SIZE = "1g"
+REPO_LIMIT_BYTES = 500 * 1024
+FLAG_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9]*$")
+
+
+def load_script(name: str):
+    path = ROOT / "scripts" / name
+    loader = importlib.machinery.SourceFileLoader(name.replace("-", "_"), str(path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[loader.name] = module
+    loader.exec_module(module)
+    return module
+
+
+def fail(message: str) -> "SystemExit":
+    return SystemExit(f"error: {message}")
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def logs_pipeline(base_config: str) -> tuple[str, str, str]:
+    """The receivers, processors and exporters of the logs pipeline in the demo's collector config."""
+    match = re.search(
+        r"^    logs:\n      receivers: (\[[^\]\n]*\])\n      processors: (\[[^\]\n]*\])\n      exporters: (\[[^\]\n]*\])\n",
+        base_config,
+        re.MULTILINE,
+    )
+    if not match:
+        raise fail("the demo's collector config has no flow-style logs pipeline (receivers, processors, exporters) to extend")
+    return match.group(1), match.group(2), match.group(3)
+
+
+def collector_layer(base_config: str) -> str:
+    """The extras layer: restate the logs pipeline (a list is replaced, not merged) and add a file exporter."""
+    receivers, processors, exporters = logs_pipeline(base_config)
+    exporters = exporters[:-1].rstrip() + ", file/capture]"
+    return (
+        "exporters:\n"
+        "  file/capture:\n"
+        "    path: /capture/logs.jsonl\n"
+        "    format: json\n"
+        "service:\n"
+        "  pipelines:\n"
+        "    logs:\n"
+        f"      receivers: {receivers}\n"
+        f"      processors: {processors}\n"
+        f"      exporters: {exporters}\n"
+    )
+
+
+def compose_override(pins: dict, flagd_dir: Path, capture_dir: Path) -> str:
+    """Compose override: every image by digest, logs that never rotate, private flag file, collector output."""
+    quote = json.dumps
+    lines = ["services:"]
+    for service, ref in sorted(pins["images"].items()):
+        lines += [
+            f"  {service}:",
+            f"    image: {quote(ref)}",
+            "    logging:",
+            "      driver: json-file",
+            "      options:",
+            f"        max-size: {quote(LOG_MAX_SIZE)}",
+            '        max-file: "1"',
+        ]
+        if service == "flagd":
+            lines += ["    volumes:", f"      - {quote(f'{flagd_dir}:/etc/flagd')}"]
+        elif service == "flagd-ui":
+            lines += ["    volumes:", f"      - {quote(f'{flagd_dir}:/app/data')}"]
+        elif service == "otel-collector":
+            lines += ["    volumes:", f"      - {quote(f'{capture_dir}:/capture')}"]
+    return "\n".join(lines) + "\n"
+
+
+def flag_file(base: dict, flag: str, variant: str) -> str:
+    """The flagd flag file with `flag` switched to `variant`."""
+    flags = base.get("flags", {})
+    if flag not in flags:
+        raise fail(f"flag {flag} is not in the demo's flag file")
+    if variant not in flags[flag].get("variants", {}):
+        raise fail(f"flag {flag} has no variant {variant!r}")
+    changed = json.loads(json.dumps(base))
+    changed["flags"][flag]["defaultVariant"] = variant
+    return json.dumps(changed, indent=2) + "\n"
+
+
+def write_override(demo_dir: Path, work_dir: Path, pins: dict) -> dict[str, Path]:
+    """Write the override, the collector layer and the private flag directory. Returns their paths."""
+    flagd_dir = work_dir / "flagd"
+    capture_dir = work_dir / "capture"
+    flagd_dir.mkdir(parents=True, exist_ok=True)
+    capture_dir.mkdir(parents=True, exist_ok=True)
+    source = demo_dir / "src" / "flagd" / "demo.flagd.json"
+    (flagd_dir / "demo.flagd.json").write_bytes(source.read_bytes())
+    base_config = (demo_dir / "src" / "otel-collector" / "otelcol-config.yml").read_text(encoding="utf-8")
+    layer = work_dir / "otelcol-config-extras.yml"
+    layer.write_text(collector_layer(base_config), encoding="utf-8")
+    override = work_dir / "compose.override.yaml"
+    override.write_text(compose_override(pins, flagd_dir.resolve(), capture_dir.resolve()), encoding="utf-8")
+    return {"override": override, "layer": layer, "flagd": flagd_dir / "demo.flagd.json", "capture": capture_dir}
+
+
+def pack(members: dict[str, bytes], out: Path) -> tuple[str, int]:
+    """Deterministic tar.gz: sorted names, mtime 0, uid and gid 0, no gzip name or time."""
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w", format=tarfile.GNU_FORMAT) as archive:
+        for name in sorted(members):
+            info = tarfile.TarInfo(name)
+            info.size = len(members[name])
+            info.mtime = 0
+            info.uid = info.gid = 0
+            info.uname = info.gname = ""
+            info.mode = 0o644
+            archive.addfile(info, io.BytesIO(members[name]))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with out.open("wb") as handle:
+        with gzip.GzipFile(filename="", mode="wb", fileobj=handle, compresslevel=9, mtime=0) as zipped:
+            zipped.write(raw.getvalue())
+    data = out.read_bytes()
+    return hashlib.sha256(data).hexdigest(), len(data)
+
+
+def build_manifest(pins: dict, windows: list[dict], load: dict, runner: dict, probe: bool) -> dict:
+    return {
+        "schema": 1,
+        "status": "captured",
+        "demo": {"repo": pins["demo"]["repo"], "tag": pins["demo"]["tag"], "commit": pins["demo"]["commit"]},
+        "digest_kind": pins["digest_kind"],
+        "images": pins["images"],
+        "storage": None,
+        "archive": {"name": None, "path": None, "url": None, "sha256": None, "bytes": None},
+        "windows": windows,
+        "load": load,
+        "runner": runner,
+        "probe": probe,
+    }
+
+
+def committed_manifest(manifest: dict, sha256: str, size: int, repository: str) -> dict:
+    """The manifest to commit: the capture's, with the storage and archive filled in."""
+    result = json.loads(json.dumps(manifest))
+    if size <= REPO_LIMIT_BYTES:
+        result["storage"] = "repo"
+        result["archive"] = {"name": ARCHIVE_NAME, "path": f"test/eval/otel-demo/data/{ARCHIVE_NAME}", "url": None, "sha256": sha256, "bytes": size}
+    else:
+        url = f"https://github.com/{repository}/releases/download/data-demo-faults-v1/{ARCHIVE_NAME}"
+        result["storage"] = "release"
+        result["archive"] = {"name": ARCHIVE_NAME, "path": None, "url": url, "sha256": sha256, "bytes": size}
+    return result
+
+
+def load_settings(demo_dir: Path) -> dict[str, str | None]:
+    """LOCUST_USERS and LOCUST_SPAWN_RATE from the demo's .env (null where the demo sets none)."""
+    values: dict[str, str | None] = {"LOCUST_USERS": None, "LOCUST_SPAWN_RATE": None}
+    for raw in (demo_dir / ".env").read_text(encoding="utf-8").splitlines():
+        key, _, value = raw.partition("=")
+        if key.strip() in values:
+            values[key.strip()] = value.strip()
+    return values
+
+
+def select_faults(spec: str, faults: list[dict]) -> list[dict]:
+    if spec.strip() == "all":
+        return list(faults)
+    names = [name.strip() for name in spec.split(",") if name.strip()]
+    by_flag = {fault["flag"]: fault for fault in faults}
+    chosen = []
+    for name in names:
+        if not FLAG_NAME.match(name) or name not in by_flag:
+            raise fail(f"unknown flag {name!r}; the candidates are {', '.join(sorted(by_flag))}")
+        if by_flag[name] not in chosen:
+            chosen.append(by_flag[name])
+    if not chosen:
+        raise fail("no flags selected")
+    return chosen
+
+
+def run_command(command: list[str], **kwargs) -> subprocess.CompletedProcess[str]:
+    completed = subprocess.run(command, capture_output=True, text=True, check=False, **kwargs)
+    if completed.returncode != 0:
+        raise fail(f"{' '.join(command[:4])} failed ({completed.returncode}): {completed.stderr.strip()[-2000:]}")
+    return completed
+
+
+class Demo:
+    """The running compose project."""
+
+    def __init__(self, demo_dir: Path, paths: dict[str, Path], pins: dict) -> None:
+        self.demo_dir = demo_dir.resolve()
+        self.paths = paths
+        self.pins = pins
+        self.env = dict(os.environ)
+        # The demo's .env says latest and 3.0.0; the images come from the override, these keep service.version honest.
+        self.env.update(
+            {
+                "DEMO_VERSION": pins["demo"]["tag"],
+                "IMAGE_VERSION": pins["demo"]["tag"],
+                "OTEL_COLLECTOR_CONFIG_EXTRAS": str(paths["layer"].resolve()),
+            }
+        )
+        self.base = [
+            "docker", "compose", "--project-name", PROJECT, "--project-directory", str(self.demo_dir),
+            "-f", str(self.demo_dir / "compose.yaml"), "-f", str(paths["override"].resolve()),
+        ]  # fmt: skip
+
+    def compose(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return run_command([*self.base, *args], env=self.env)
+
+    def assert_pinned(self) -> None:
+        config = json.loads(self.compose("config", "--format", "json").stdout)
+        for service, ref in self.pins["images"].items():
+            image = config["services"].get(service, {}).get("image")
+            if image != ref:
+                raise fail(f"compose resolves {service} to {image!r}, the pin is {ref!r}")
+        extra = sorted(set(config["services"]) - set(self.pins["images"]))
+        if extra:
+            raise fail(f"compose runs services without a pin: {', '.join(extra)}")
+
+    def up(self) -> None:
+        for ref in sorted(self.pins["images"].values()):
+            run_command(["docker", "pull", "--quiet", ref])
+        self.assert_pinned()
+        self.compose("up", "--detach", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "900")
+
+    def start_log_streams(self, directory: Path) -> list[subprocess.Popen]:
+        directory.mkdir(parents=True, exist_ok=True)
+        streams = []
+        for service in sorted(self.pins["images"]):
+            handle = (directory / f"{service}.log").open("wb")
+            streams.append(
+                subprocess.Popen(
+                    [*self.base, "logs", "--follow", "--no-color", "--timestamps", "--no-log-prefix", service],
+                    stdout=handle,
+                    stderr=subprocess.DEVNULL,
+                    env=self.env,
+                )
+            )
+        return streams
+
+    def ofrep_port(self) -> int:
+        output = self.compose("port", "flagd", str(OFREP_PORT)).stdout.strip().splitlines()[-1]
+        return int(output.rsplit(":", 1)[1])
+
+    def variant(self, port: int, flag: str) -> str | None:
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{port}/ofrep/v1/evaluate/flags/{flag}",
+            data=b'{"context":{}}',
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=5) as response:
+                return json.loads(response.read()).get("variant")
+        except (urllib.error.URLError, OSError, ValueError):
+            return None
+
+    def set_flag(self, base: dict, flag: str, variant: str, expected: str, timeout: int = 180) -> None:
+        """Write the flag file (one write, in place, so flagd sees a change of the file it watches) and wait for flagd to serve it."""
+        with self.paths["flagd"].open("w", encoding="utf-8") as handle:
+            handle.write(flag_file(base, flag, variant))
+        port = self.ofrep_port()
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if self.variant(port, flag) == expected:
+                return
+            time.sleep(1)
+        raise fail(f"flagd did not serve {flag}={expected} within {timeout} seconds")
+
+
+def collect(work_dir: Path) -> tuple[str, dict[str, str]]:
+    otlp_path = work_dir / "capture" / "logs.jsonl"
+    if not otlp_path.is_file():
+        raise fail(f"{otlp_path} is missing: the collector wrote no logs")
+    containers = {path.stem: path.read_text(encoding="utf-8", errors="replace") for path in sorted((work_dir / "containers").glob("*.log"))}
+    return otlp_path.read_text(encoding="utf-8"), containers
+
+
+def runner_info(demo: Demo) -> dict:
+    return {
+        "os": platform.platform(),
+        "docker": run_command(["docker", "version", "--format", "{{.Server.Version}}"]).stdout.strip(),
+        "compose": demo.compose("version", "--short").stdout.strip(),
+        "date": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+        "github_actions": os.environ.get("GITHUB_ACTIONS") == "true",
+        "development_only": True,
+    }
+
+
+def positive(value: str) -> int:
+    number = int(value)
+    if number < 0 or number > 7200:
+        raise argparse.ArgumentTypeError("expected 0 to 7200 seconds")
+    return number
+
+
+def run_capture(args: argparse.Namespace) -> int:
+    fetch = load_script("fetch-otel-demo")
+    derive = load_script("derive-otel-demo-labels")
+    pins = fetch.load_json(fetch.PINS)
+    fetch.check_pins(pins)
+    faults = fetch.check_faults(fetch.load_json(fetch.FAULTS))
+    chosen = select_faults(args.flags, faults)
+    fetch.check_compose(args.demo_dir, pins)
+    work_dir = args.work_dir.resolve()
+    paths = write_override(args.demo_dir, work_dir, pins)
+    base_flags = json.loads((args.demo_dir / "src" / "flagd" / "demo.flagd.json").read_text(encoding="utf-8"))
+    window_seconds = PROBE_SECONDS if args.probe else args.window_seconds
+    baseline_seconds = 0 if args.probe else args.baseline_seconds
+
+    demo = Demo(args.demo_dir, paths, pins)
+    windows: list[dict] = []
+    flag_files: dict[str, bytes] = {}
+    streams: list[subprocess.Popen] = []
+    try:
+        demo.up()
+        runner = runner_info(demo)
+        streams = demo.start_log_streams(work_dir / "containers")
+        print(f"capture: demo is up; warming up for {args.warmup_seconds} seconds", file=sys.stderr)
+        time.sleep(args.warmup_seconds)
+        if baseline_seconds:
+            start = utc_now()
+            time.sleep(baseline_seconds)
+            windows.append({"id": "baseline", "flag": None, "variant": None, "start": start, "end": utc_now()})
+        for fault in chosen:
+            print(f"capture: {fault['flag']}={fault['variant']} for {window_seconds} seconds", file=sys.stderr)
+            demo.set_flag(base_flags, fault["flag"], fault["variant"], fault["variant"])
+            flag_files[f"flags/{fault['id']}.json"] = paths["flagd"].read_bytes()
+            start = utc_now()
+            time.sleep(window_seconds)
+            end = utc_now()
+            windows.append({"id": fault["id"], "flag": fault["flag"], "variant": fault["variant"], "start": start, "end": end})
+            demo.set_flag(base_flags, fault["flag"], "off", "off")
+            time.sleep(args.settle_seconds)
+        # Let the collector's file exporter flush and the log streams catch up.
+        time.sleep(15)
+    finally:
+        for stream in streams:
+            stream.terminate()
+        for stream in streams:
+            try:
+                stream.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                stream.kill()
+        subprocess.run([*demo.base, "down", "--volumes", "--timeout", "30"], env=demo.env, check=False, capture_output=True)
+
+    manifest = build_manifest(pins, windows, load_settings(args.demo_dir), runner, args.probe)
+    out_dir = args.out_dir
+    out_dir.mkdir(parents=True, exist_ok=True)
+    otlp_text, containers = collect(work_dir)
+    if args.probe:
+        return write_probe(derive, manifest, chosen, otlp_text, containers, out_dir)
+    members = {"manifest.json": (json.dumps(manifest, indent=2) + "\n").encode("utf-8"), "otlp/logs.jsonl": otlp_text.encode("utf-8")}
+    members.update({f"containers/{name}.log": text.encode("utf-8") for name, text in containers.items()})
+    members.update(flag_files)
+    sha256, size = pack(members, out_dir / ARCHIVE_NAME)
+    repository = os.environ.get("GITHUB_REPOSITORY", "lorenzocaprari/nesso-bench")
+    target = committed_manifest(manifest, sha256, size, repository)
+    (out_dir / "manifest.committed.json").write_text(json.dumps(target, indent=2) + "\n", encoding="utf-8")
+    print(f"sha256 {sha256}  {ARCHIVE_NAME}")
+    print(f"bytes  {size}")
+    print(f"storage {target['storage']}: " + ("commit it as " + target["archive"]["path"] if target["storage"] == "repo" else "upload it as a release asset with the tag data-demo-faults-v1"))
+    return 0
+
+
+def write_probe(derive, manifest: dict, chosen: list[dict], otlp_text: str, containers: dict[str, str], out_dir: Path) -> int:
+    """Count the lines each rule matches in its window, and write that as the probe artifact."""
+    _, _, labels = derive.derive(manifest, chosen, otlp_text, containers)
+    counts = {
+        fault_id: {"otlp": len(entry.get("otlp_lines", [])), "container": len(entry.get("container_lines", []))}
+        for fault_id, entry in labels["faults"].items()
+    }
+    (out_dir / "probe-counts.json").write_text(json.dumps(counts, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    (out_dir / "manifest.probe.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    print("probe: matching lines per fault (OTLP records, container lines)")
+    for fault_id, count in sorted(counts.items()):
+        verdict = "keep" if count["otlp"] or count["container"] else "NO LINES"
+        print(f"  {fault_id:36} {count['otlp']:6} {count['container']:6}  {verdict}")
+    return 0
+
+
+def run_override(args: argparse.Namespace) -> int:
+    fetch = load_script("fetch-otel-demo")
+    pins = fetch.load_json(fetch.PINS)
+    fetch.check_pins(pins)
+    paths = write_override(args.demo_dir, args.work_dir.resolve(), pins)
+    for name, path in sorted(paths.items()):
+        print(f"{name}: {path}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="command", required=True)
+    run = sub.add_parser("run", help="Start the demo, inject the faults, pack the logs")
+    run.add_argument("--demo-dir", type=Path, required=True)
+    run.add_argument("--work-dir", type=Path, default=ROOT / "build" / "otel-demo" / "work")
+    run.add_argument("--out-dir", type=Path, default=ROOT / "build" / "otel-demo" / "out")
+    run.add_argument("--flags", default="all", help="all, or a comma list of flag names")
+    run.add_argument("--probe", action="store_true", help="60 seconds per flag, print matching line counts")
+    run.add_argument("--baseline-seconds", type=positive, default=240)
+    run.add_argument("--window-seconds", type=positive, default=120)
+    run.add_argument("--settle-seconds", type=positive, default=20)
+    run.add_argument("--warmup-seconds", type=positive, default=60)
+    run.set_defaults(func=run_capture)
+    override = sub.add_parser("override", help="Write the compose override and collector layer")
+    override.add_argument("--demo-dir", type=Path, required=True)
+    override.add_argument("--work-dir", type=Path, required=True)
+    override.set_defaults(func=run_override)
+    args = parser.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

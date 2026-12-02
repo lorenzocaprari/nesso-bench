@@ -299,3 +299,30 @@ Timings from different jobs, runners, or releases are never divided by each othe
 ### Event-group ranking prototype
 
 `scripts/eval-event-groups` is a development-only prototype that groups lines by event type and ranks the groups on Loghub sets, with the nesso masked dedup keys as a lower/upper bound baseline. Its rules were fixed before it was scored and are in the last section of [method.md](method.md), with the rerun commands. It does not feed the scorecard or the results pages. The report of the development run, from a hosted container with the pinned nesso 0.3.1, is `results/event-groups-dev/report.json`; it is development-only and not a published result.
+
+<!-- otel-demo-faults:start -->
+
+### OpenTelemetry demo with injected faults
+
+A labelled set of JSON and container logs from the [OpenTelemetry demo](https://github.com/open-telemetry/opentelemetry-demo) (Apache-2.0) while flagd feature flags inject faults. The label is the injected fault: the flag, its variant, and the UTC window in which it was on. We do not judge which lines are relevant; a mapping rule in `test/eval/otel-demo/faults.json` (service, minimum severity, body regex) only says which lines of the affected service inside the window show the fault. The method, its limits, and how it differs from the Loghub sets are in [method.md](method.md#opentelemetry-demo-faults).
+
+**Status: placeholder.** The harness, schema, checks, and tests are committed. No capture has been made, so `test/eval/otel-demo/manifest.json` has `"status": "placeholder"`, the query file has no queries, and `scripts/fetch-otel-demo` and `scripts/derive-otel-demo-labels` refuse to produce data. Nothing here is scored yet.
+
+**Pins** (`test/eval/otel-demo/pins.json`). The demo repository is pinned by full commit SHA (tag 3.1.0). Every image is pinned by digest, never by tag alone: the demo's own `.env` says `DEMO_VERSION=latest` and `IMAGE_VERSION=3.0.0`, so the capture overrides both. The digests (`"digest_kind": "index"`) are what the 3.1.0 tags pointed to on 2026-12-02, resolved from the registries with image index and manifest list headers, so they are multi-arch index digests where the tag is multi-arch. Nothing is built from source. `python3 scripts/fetch-otel-demo --check` validates the pins, fault rules, and manifest offline; `--clone-demo DIR` fetches the pinned commit and fails if HEAD or any image in its `compose.yaml` differs from a pin.
+
+**Faults.** Seven flags are candidates, each justified from the 3.1.0 source in `faults.json`: `paymentFailure`, `paymentUnreachable`, `productCatalogLockContention`, `adManualGc`, `intlShippingSlowdown`, `recommendationCacheFailure`, and `cartFailure`. Where the source shows the code path but not the exact log line (`paymentUnreachable`, `cartFailure`), `log_site_confirmed` is false and the first capture decides. Flags that only add latency, CPU, or memory, or whose service is not in the base compose, are listed under `excluded` with the reason. A follow-up drops candidates that leave no lines.
+
+**Capture** (`.github/workflows/otel-demo-capture.yml`, `workflow_dispatch` only; the logic is in `scripts/otel-demo-capture`). It starts the pinned stack on a hosted runner, adds a collector `file` exporter for logs (OTLP JSON), streams `docker compose logs --timestamps` of every container, records a baseline window with every flag off, then for each flag switches it on, records the UTC start and end of its window, and switches it back. The load generator keeps the demo's defaults; `LOCUST_USERS` and `LOCUST_SPAWN_RATE` from its `.env` are recorded in the manifest (the demo sets no spawn rate). Inputs: `flags` (`all` or a comma list), `baseline_seconds`, `window_seconds`, `settle_seconds`, and `probe`. A probe run does 60 seconds per flag and prints how many lines each rule matches, so a flag that leaves no lines can be dropped; its artifact is small and is not a dataset. A full run uploads `otel-demo-faults-v1.tar.gz` (sorted members, mtime 0, uid 0, `gzip -n`), prints its sha256 and size, and writes `manifest.committed.json`.
+
+**Where the export lives.** If the gzip is at most 500 KB (the `check-added-large-files` limit) commit it as `test/eval/otel-demo/data/otel-demo-faults-v1.tar.gz` and set `"storage": "repo"`. Otherwise it is a GitHub release asset that is uploaded by hand (tag `data-demo-faults-v1`), with `"storage": "release"`, its URL, size, and sha256 in the manifest; `scripts/fetch-otel-demo` downloads it by URL and checks the sha256 and size, as `scripts/fetch-loghub` does. No release is created by the workflow.
+
+```bash
+python3 scripts/fetch-otel-demo                # export -> build/bench/otel-demo/
+python3 scripts/derive-otel-demo-labels        # otel_demo_otlp.jsonl, otel_demo_containers.log, labels.json
+```
+
+`labels.json` lists, for each fault, the 1-based line ids that are relevant in the OTLP file and in the container file, and counts the lines each rule would label inside the baseline window. The output is deterministic.
+
+**Queries and the frozen set.** Queries will go in `test/eval/otel-demo/queries/*.jsonl` after a real capture, each naming a fault. The split rule is the Loghub one: the fifth query of each class is `test`, the rest `dev`. `scripts/check-otel-demo-split` (run by `scripts/test`) freezes the test queries together with the fault rules in `test/eval/otel-demo-split.sha256`; editing, adding, or dropping either fails until `--update`, and the commit message says why. It is separate from `scripts/check-test-split` and does not change that digest.
+
+<!-- otel-demo-faults:end -->

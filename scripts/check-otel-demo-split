@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""Fail when a frozen OpenTelemetry demo query or fault rule changed.
+
+    scripts/check-otel-demo-split [--root DIR] [--update]
+
+The demo dataset has its own frozen set, apart from the one scripts/check-test-split
+guards. Two things are frozen together in test/eval/otel-demo-split.sha256:
+
+  - every query in test/eval/otel-demo/queries/*.jsonl that sets "split":"test"
+    (file, then the line's JSON with sorted keys), and
+  - every fault in test/eval/otel-demo/faults.json (its flag, variant, window id
+    and mapping rule), because the rules are what turn the injected faults into
+    relevant lines: changing one changes every label.
+
+Editing, adding, moving or dropping either changes the digest and fails this
+check, so a change is a visible decision: --update rewrites the digest, and the
+commit message should say why. Zero queries is valid (the dataset starts as a
+placeholder); the digest then covers the fault rules alone.
+
+The split rule is the one of the Loghub sets: within a query file, the fifth
+query of each class (and the tenth, and so on) is "test", every other is "dev".
+Each query names a fault that exists in faults.json.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DIGEST = Path("test/eval/otel-demo-split.sha256")
+FAULTS = Path("test/eval/otel-demo/faults.json")
+QUERIES = "test/eval/otel-demo/queries/*.jsonl"
+CLASSES = ("exact_id", "paraphrase", "cause")
+EVERY = 5
+
+
+def canonical(payload: object) -> str:
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"))
+
+
+def fault_ids(root: Path) -> list[dict]:
+    try:
+        payload = json.loads((root / FAULTS).read_text(encoding="utf-8"))
+        return list(payload["faults"])
+    except (OSError, KeyError, json.JSONDecodeError) as exc:
+        raise SystemExit(f"error: cannot read {FAULTS}: {exc}") from exc
+
+
+def read_queries(root: Path) -> list[tuple[str, dict]]:
+    """Every query as (file, object), checked for shape and for the split rule."""
+    known = {fault["id"] for fault in fault_ids(root)}
+    queries: list[tuple[str, dict]] = []
+    for path in sorted(root.glob(QUERIES)):
+        relative = path.relative_to(root).as_posix()
+        seen_ids: set[str] = set()
+        counts = {name: 0 for name in CLASSES}
+        for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            where = f"{relative}:{number}"
+            try:
+                payload = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise SystemExit(f"error: {where}: invalid JSON: {exc}") from exc
+            if not isinstance(payload, dict):
+                raise SystemExit(f"error: {where}: expected a JSON object")
+            for key in ("id", "class", "query", "fault", "split"):
+                if not payload.get(key):
+                    raise SystemExit(f"error: {where}: missing {key}")
+            if payload["class"] not in CLASSES:
+                raise SystemExit(f"error: {where}: class must be one of {CLASSES}")
+            if payload["fault"] not in known:
+                raise SystemExit(f"error: {where}: fault {payload['fault']!r} is not in {FAULTS}")
+            if payload["id"] in seen_ids:
+                raise SystemExit(f"error: {where}: duplicate id {payload['id']!r}")
+            seen_ids.add(payload["id"])
+            counts[payload["class"]] += 1
+            expected = "test" if counts[payload["class"]] % EVERY == 0 else "dev"
+            if payload["split"] != expected:
+                raise SystemExit(
+                    f"error: {where}: {payload['class']} query {counts[payload['class']]} must be split {expected!r} "
+                    f"(every {EVERY}th query of a class is test)"
+                )
+            queries.append((relative, payload))
+    return queries
+
+
+def entries(root: Path) -> tuple[list[str], int, int]:
+    """The canonical lines to digest, the number of test queries, and the number of faults."""
+    lines = [f"query\t{relative}\t{canonical(payload)}" for relative, payload in read_queries(root) if payload["split"] == "test"]
+    faults = fault_ids(root)
+    lines += [f"fault\t{canonical(fault)}" for fault in faults]
+    return sorted(lines), len(lines) - len(faults), len(faults)
+
+
+def digest(lines: list[str]) -> str:
+    return hashlib.sha256(("\n".join(lines) + "\n").encode("utf-8")).hexdigest()
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--root", type=Path, default=ROOT, help="Repository root (default: this one)")
+    parser.add_argument("--update", action="store_true", help="Rewrite the committed digest")
+    args = parser.parse_args(argv)
+    lines, tests, faults = entries(args.root)
+    current = digest(lines)
+    target = args.root / DIGEST
+    summary = f"{tests} test queries, {faults} faults"
+    if args.update:
+        target.write_text(f"{current}  {summary}\n", encoding="utf-8")
+        print(f"wrote {target}: {summary}")
+        return 0
+    try:
+        committed = target.read_text(encoding="utf-8").split()[0]
+    except (OSError, IndexError):
+        print(f"error: cannot read {target}; run scripts/check-otel-demo-split --update", file=sys.stderr)
+        return 1
+    if committed != current:
+        print(
+            f"error: the OpenTelemetry demo test queries or fault rules changed ({summary} now). They are frozen; "
+            "if the change is intended, run scripts/check-otel-demo-split --update and say in the commit message why.",
+            file=sys.stderr,
+        )
+        return 1
+    print(f"ok: {summary} match {DIGEST}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

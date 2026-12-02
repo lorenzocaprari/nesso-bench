@@ -1,0 +1,390 @@
+#!/usr/bin/env python3
+"""Check the pins of the OpenTelemetry demo dataset, clone the demo, fetch the export.
+
+    scripts/fetch-otel-demo --check
+    scripts/fetch-otel-demo --clone-demo DIR
+    scripts/fetch-otel-demo [--out-dir build/bench/otel-demo]
+
+The dataset is the log output of the OpenTelemetry demo app (Apache-2.0) while
+flagd feature flags inject faults; see docs/eval.md. Everything is pinned in
+test/eval/otel-demo/pins.json: the demo repository by full commit SHA, and every
+image by digest (the demo's own .env says DEMO_VERSION=latest, so a tag alone
+is never enough). Any mismatch is an error, never a warning.
+
+--check validates pins.json, faults.json and manifest.json offline. A manifest
+whose status is "placeholder" is accepted, because nothing has been captured
+yet; every command that would produce data refuses it.
+
+--clone-demo DIR fetches the pinned commit of the demo into DIR, checks that
+HEAD is that commit, and checks that every image the demo's compose.yaml
+names has a pin with the same tag (so a pin cannot drift from the source).
+
+With no flag the export named by manifest.json is fetched into --out-dir and
+checked against its sha256 and size. It is either a file committed in this
+repository (storage "repo") or a GitHub release asset that was uploaded by hand
+(storage "release", fetched by URL like Loghub). The export is a tar.gz built
+by scripts/otel-demo-capture; scripts/derive-otel-demo-labels reads it.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DATA_DIR = ROOT / "test" / "eval" / "otel-demo"
+PINS = DATA_DIR / "pins.json"
+FAULTS = DATA_DIR / "faults.json"
+MANIFEST = DATA_DIR / "manifest.json"
+OUT_DIR = ROOT / "build" / "bench" / "otel-demo"
+
+SHA1 = re.compile(r"[0-9a-f]{40}")
+SHA256 = re.compile(r"[0-9a-f]{64}")
+PINNED_REF = re.compile(r"[a-z0-9][a-z0-9./_-]*:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}")
+STORAGE = ("repo", "release")
+# check-added-large-files in .pre-commit-config.yaml refuses files over 500 KB.
+REPO_LIMIT_BYTES = 500 * 1024
+
+
+def fail(message: str) -> "SystemExit":
+    return SystemExit(f"error: {message}")
+
+
+def load_json(path: Path) -> dict:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise fail(f"cannot read {path}: {exc}") from exc
+    except json.JSONDecodeError as exc:
+        raise fail(f"{path}: invalid JSON: {exc}") from exc
+    if not isinstance(payload, dict):
+        raise fail(f"{path}: expected a JSON object")
+    return payload
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def check_pins(pins: dict) -> dict[str, str]:
+    """Validate pins.json and return its service -> pinned image reference map."""
+    if pins.get("schema") != 1:
+        raise fail("pins.json: schema must be 1")
+    demo = pins.get("demo")
+    if not isinstance(demo, dict) or not SHA1.fullmatch(str(demo.get("commit", ""))):
+        raise fail("pins.json: demo.commit must be a full 40-hex commit SHA")
+    for key in ("repo", "tag"):
+        if not demo.get(key):
+            raise fail(f"pins.json: demo.{key} is missing")
+    if not str(demo["repo"]).startswith("https://"):
+        raise fail("pins.json: demo.repo must be an https URL")
+    if pins.get("digest_kind") not in ("index", "manifest"):
+        raise fail('pins.json: digest_kind must be "index" or "manifest"')
+    if not pins.get("digest_note"):
+        raise fail("pins.json: digest_note is missing")
+    images = pins.get("images")
+    if not isinstance(images, dict) or not images:
+        raise fail("pins.json: images must be a non-empty object")
+    for service, ref in images.items():
+        if not isinstance(ref, str) or not PINNED_REF.fullmatch(ref):
+            raise fail(f"pins.json: image {service} is not pinned by digest (name:tag@sha256:...): {ref!r}")
+    return dict(images)
+
+
+def check_faults(faults: dict) -> list[dict]:
+    if faults.get("schema") != 1:
+        raise fail("faults.json: schema must be 1")
+    entries = faults.get("faults")
+    if not isinstance(entries, list) or not entries:
+        raise fail("faults.json: faults must be a non-empty list")
+    seen_ids: set[str] = set()
+    seen_flags: set[str] = set()
+    for entry in entries:
+        for key in ("id", "flag", "variant", "service", "rule", "evidence"):
+            if not entry.get(key):
+                raise fail(f"faults.json: a fault is missing {key}: {entry}")
+        if entry["id"] in seen_ids or entry["flag"] in seen_flags:
+            raise fail(f"faults.json: duplicate id or flag: {entry['id']}")
+        seen_ids.add(entry["id"])
+        seen_flags.add(entry["flag"])
+        rule = entry["rule"]
+        if not rule.get("service") or not (rule.get("body_regex") or rule.get("min_severity")):
+            raise fail(f"faults.json: {entry['id']}: a rule needs a service and a body_regex or min_severity")
+        if rule.get("min_severity") not in (None, "TRACE", "DEBUG", "INFO", "WARN", "ERROR", "FATAL"):
+            raise fail(f"faults.json: {entry['id']}: unknown min_severity {rule['min_severity']!r}")
+        if rule.get("body_regex"):
+            try:
+                re.compile(rule["body_regex"])
+            except re.error as exc:
+                raise fail(f"faults.json: {entry['id']}: bad body_regex: {exc}") from exc
+    return entries
+
+
+def parse_time(value: object, where: str) -> float:
+    text = str(value)
+    if not text.endswith("Z"):
+        raise fail(f"{where}: time {text!r} must be UTC and end in Z")
+    try:
+        moment = datetime.fromisoformat(text[:-1] + "+00:00")
+    except ValueError as exc:
+        raise fail(f"{where}: time {text!r} is not ISO 8601") from exc
+    return moment.replace(tzinfo=timezone.utc).timestamp()
+
+
+def check_manifest(manifest: dict, pins: dict, faults: list[dict], root: Path = ROOT) -> str:
+    """Validate manifest.json against the pins and faults. Returns its status."""
+    if manifest.get("schema") != 1:
+        raise fail("manifest.json: schema must be 1")
+    status = manifest.get("status")
+    if status not in ("placeholder", "captured"):
+        raise fail('manifest.json: status must be "placeholder" or "captured"')
+    demo = manifest.get("demo") or {}
+    if demo.get("commit") != pins["demo"]["commit"] or demo.get("tag") != pins["demo"]["tag"]:
+        raise fail("manifest.json: demo tag or commit differs from pins.json")
+    archive = manifest.get("archive")
+    if not isinstance(archive, dict):
+        raise fail("manifest.json: archive must be an object")
+    if status == "placeholder":
+        if any(archive.get(key) is not None for key in ("name", "path", "url", "sha256", "bytes")):
+            raise fail("manifest.json: a placeholder must have an empty archive")
+        if manifest.get("windows") or manifest.get("storage") is not None:
+            raise fail("manifest.json: a placeholder has no storage and no windows")
+        if not manifest.get("note"):
+            raise fail("manifest.json: a placeholder must say so in note")
+        return status
+    # captured
+    if manifest.get("probe"):
+        raise fail("manifest.json: a probe run is not a dataset; commit a full capture")
+    if manifest.get("images") != pins["images"] or manifest.get("digest_kind") != pins["digest_kind"]:
+        raise fail("manifest.json: images or digest_kind differ from pins.json (the capture used other images)")
+    storage = manifest.get("storage")
+    if storage not in STORAGE:
+        raise fail(f"manifest.json: storage must be one of {STORAGE}")
+    if not archive.get("name") or not SHA256.fullmatch(str(archive.get("sha256", ""))):
+        raise fail("manifest.json: archive.name and a 64-hex archive.sha256 are required")
+    size = archive.get("bytes")
+    if not isinstance(size, int) or size <= 0:
+        raise fail("manifest.json: archive.bytes must be a positive integer")
+    if storage == "repo":
+        if size > REPO_LIMIT_BYTES:
+            raise fail(f"manifest.json: {size} bytes is over the {REPO_LIMIT_BYTES} limit for a committed file; use a release asset")
+        relative = archive.get("path")
+        if not relative or Path(relative).is_absolute() or ".." in Path(relative).parts:
+            raise fail("manifest.json: archive.path must be a relative path inside the repository")
+        target = root / relative
+        if not target.is_file():
+            raise fail(f"manifest.json: {relative} is missing")
+        if sha256_file(target) != archive["sha256"] or target.stat().st_size != size:
+            raise fail(f"manifest.json: {relative} does not match archive.sha256 and archive.bytes")
+    else:
+        if not str(archive.get("url", "")).startswith("https://"):
+            raise fail("manifest.json: a release asset needs an https archive.url")
+    windows = manifest.get("windows")
+    if not isinstance(windows, list) or not windows or windows[0].get("id") != "baseline":
+        raise fail("manifest.json: windows must start with the baseline window")
+    known = {entry["id"]: entry for entry in faults}
+    previous_end = 0.0
+    seen: set[str] = set()
+    for window in windows:
+        start = parse_time(window.get("start"), "manifest.json windows")
+        end = parse_time(window.get("end"), "manifest.json windows")
+        if end <= start:
+            raise fail(f"manifest.json: window {window.get('id')} ends before it starts")
+        if start < previous_end:
+            raise fail(f"manifest.json: window {window.get('id')} overlaps the one before it")
+        previous_end = end
+        window_id = window.get("id")
+        if window_id in seen:
+            raise fail(f"manifest.json: duplicate window {window_id}")
+        seen.add(window_id)
+        if window_id != "baseline":
+            fault = known.get(window_id)
+            if fault is None:
+                raise fail(f"manifest.json: window {window_id} is not a fault in faults.json")
+            if window.get("flag") != fault["flag"] or window.get("variant") != fault["variant"]:
+                raise fail(f"manifest.json: window {window_id} flag or variant differs from faults.json")
+    return status
+
+
+def check_all(root: Path = ROOT) -> str:
+    data = root / "test" / "eval" / "otel-demo"
+    pins = load_json(data / "pins.json")
+    check_pins(pins)
+    faults = check_faults(load_json(data / "faults.json"))
+    return check_manifest(load_json(data / "manifest.json"), pins, faults, root)
+
+
+def compose_images(compose: Path, env_file: Path) -> dict[str, str]:
+    """Service -> image reference, as the demo's compose.yaml and .env spell it (variables resolved)."""
+    env: dict[str, str] = {}
+    for raw in env_file.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if line and not line.startswith("#") and "=" in line:
+            key, _, value = line.partition("=")
+            env[key.strip()] = value.strip()
+
+    def expand(text: str) -> str:
+        return re.sub(r"\$\{([A-Za-z0-9_]+)\}", lambda match: env.get(match.group(1), match.group(0)), text)
+
+    images: dict[str, str] = {}
+    in_services = False
+    service = None
+    for raw in compose.read_text(encoding="utf-8").splitlines():
+        if re.match(r"^[A-Za-z]", raw):
+            in_services = raw.startswith("services:")
+            service = None
+            continue
+        if not in_services:
+            continue
+        match = re.match(r"^  ([A-Za-z0-9][A-Za-z0-9_-]*):\s*$", raw)
+        if match:
+            service = match.group(1)
+            continue
+        match = re.match(r"^    image:\s*(\S+)\s*$", raw)
+        if match and service:
+            images[service] = expand(match.group(1))
+    return images
+
+
+def check_compose(demo_dir: Path, pins: dict) -> None:
+    """Every image of the demo's compose.yaml has a pin, with the same name and tag."""
+    pinned = pins["images"]
+    found = compose_images(demo_dir / "compose.yaml", demo_dir / ".env")
+    if not found:
+        raise fail(f"{demo_dir / 'compose.yaml'}: no services with an image found")
+    # The demo's DEMO_VERSION is "latest" in .env: the pins use the release tag instead.
+    release = pins["demo"]["tag"]
+    for service, image in sorted(found.items()):
+        if service not in pinned:
+            raise fail(f"compose.yaml service {service} ({image}) has no pin in pins.json")
+        expected = image.replace(":latest-", f":{release}-")
+        if pinned[service].split("@")[0] != expected:
+            raise fail(f"pin for {service} is {pinned[service].split('@')[0]}, the demo's compose.yaml names {expected}")
+    extra = sorted(set(pinned) - set(found))
+    if extra:
+        raise fail(f"pins.json has images the demo does not run: {', '.join(extra)}")
+
+
+def git(args: list[str], cwd: Path | None = None) -> str:
+    completed = subprocess.run(
+        ["git", "-c", "advice.detachedHead=false", *args],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if completed.returncode != 0:
+        raise fail(f"git {' '.join(args)} failed: {completed.stderr.strip()}")
+    return completed.stdout.strip()
+
+
+def clone_demo(destination: Path, pins: dict) -> None:
+    demo = pins["demo"]
+    commit = demo["commit"]
+    if destination.exists() and any(destination.iterdir()):
+        raise fail(f"{destination} is not empty")
+    destination.mkdir(parents=True, exist_ok=True)
+    git(["init", "--quiet"], destination)
+    git(["remote", "add", "origin", demo["repo"]], destination)
+    git(["fetch", "--quiet", "--depth", "1", "origin", commit], destination)
+    git(["checkout", "--quiet", "FETCH_HEAD"], destination)
+    head = git(["rev-parse", "HEAD"], destination)
+    if head != commit:
+        raise fail(f"demo checkout is {head}, the pin is {commit}")
+    check_compose(destination, pins)
+    print(f"fetch-otel-demo: demo {demo['tag']} at {commit} in {destination}; every image has a pin", file=sys.stderr)
+
+
+def download(url: str, dest: Path, timeout: int = 120) -> None:
+    parsed = urllib.request.urlparse(url)
+    if parsed.scheme not in {"https", "file"}:
+        raise fail(f"unsupported URL scheme: {parsed.scheme or url}")
+    request = urllib.request.Request(url, headers={"User-Agent": "nesso-fetch-otel-demo"})
+    last_error: Exception | None = None
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response, dest.open("wb") as handle:
+                shutil.copyfileobj(response, handle)
+            return
+        except urllib.error.URLError as exc:
+            last_error = exc
+            if attempt == 2:
+                break
+            time.sleep(2)
+    raise fail(f"download failed for {url}: {last_error}")
+
+
+def fetch_archive(manifest: dict, out_dir: Path, root: Path = ROOT) -> Path:
+    """Put the export in out_dir, checked against the sha256 and size in the manifest."""
+    archive = manifest["archive"]
+    dest = out_dir / archive["name"]
+    pin = archive["sha256"]
+    if dest.is_file() and sha256_file(dest) == pin:
+        print(f"fetch-otel-demo: cached {dest}", file=sys.stderr)
+        return dest
+    out_dir.mkdir(parents=True, exist_ok=True)
+    partial = dest.with_name(dest.name + ".partial")
+    try:
+        if manifest["storage"] == "repo":
+            shutil.copyfile(root / archive["path"], partial)
+        else:
+            download(archive["url"], partial)
+        actual = sha256_file(partial)
+        if actual != pin:
+            raise fail(f"sha256 mismatch for {archive['name']}: expected {pin}, got {actual}")
+        if partial.stat().st_size != archive["bytes"]:
+            raise fail(f"size mismatch for {archive['name']}: expected {archive['bytes']}, got {partial.stat().st_size}")
+        partial.replace(dest)
+    finally:
+        partial.unlink(missing_ok=True)
+    print(f"fetch-otel-demo: {dest} ({archive['bytes']} bytes, sha256 {pin})", file=sys.stderr)
+    return dest
+
+
+def require_captured(manifest: dict) -> None:
+    if manifest.get("status") == "placeholder":
+        raise fail(
+            "the OpenTelemetry demo dataset is a placeholder: nothing has been captured. "
+            "Run the otel-demo-capture workflow and commit its manifest.json (see docs/eval.md)."
+        )
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--check", action="store_true", help="Validate pins, faults and manifest offline")
+    group.add_argument("--clone-demo", type=Path, metavar="DIR", help="Fetch the pinned demo commit into DIR")
+    parser.add_argument("--out-dir", type=Path, default=OUT_DIR, help=f"Directory for the export (default {OUT_DIR})")
+    args = parser.parse_args(argv)
+
+    pins = load_json(PINS)
+    check_pins(pins)
+    if args.clone_demo:
+        clone_demo(args.clone_demo, pins)
+        return 0
+    status = check_all()
+    if args.check:
+        print(f"ok: pins, faults and manifest ({status}) are consistent", file=sys.stderr)
+        return 0
+    manifest = load_json(MANIFEST)
+    require_captured(manifest)
+    fetch_archive(manifest, args.out_dir)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

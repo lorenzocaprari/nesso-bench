@@ -1,0 +1,2 @@
+# PLACEHOLDER: no queries yet. They are written after a real capture, from the lines the injected faults left.
+# Each query is one JSON object per line: {"id","class","query","fault","split"}. See test/eval/README.md.
