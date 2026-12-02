@@ -112,6 +112,57 @@ Proxifier_2k has only 8 templates (two of them cover 1,901 of its 2,000 lines), 
 gets one paraphrase and one cause for each, 8 per class. Paraphrase and cause queries on
 the same event are not independent evidence.
 
+## Multi-line records
+
+Single-line search sees an exception message and its stack frames as separate lines. The
+two trace datasets (`all-multiline`: `java-traces` and `python-traces`) measure what that
+loses. `scripts/gen-multiline` writes two synthetic service logs of 2,000 lines each,
+`JavaTraces_2k.log` and `PythonTraces_2k.log`, with a structured CSV beside each. Nothing is
+downloaded or collected: the generator uses fixed integer seeds and the standard library, the
+output is byte-identical on every run, and the sha256 of every output file is committed in
+`multiline-logs.sha256`. `eval-retrieval` generates the files into `build/bench` when they are
+missing and refuses a file whose checksum differs. The packages, modules, hosts, and
+addresses are invented (`com.example.*`, `orders/`, `*.example`, private and documentation
+IP ranges).
+
+Each file has 100 error records (10 kinds, 10 records each) mixed with about 1,000 one-line
+application messages, several of which read like the error headers (an "order export
+completed" line next to a failed order update). The Java records follow the logback layout: the
+timestamped message, the exception line, `\tat` frames, `Caused by:` lines, and `\t... N more`.
+The Python records follow the logging layout: the timestamped message, `Traceback (most recent
+call last):`, `File` and code lines, the exception line, and the two chain sentences ("The above
+exception was the direct cause of..." and "During handling of the above exception..."). Blank
+separator lines are left out so line numbers stay aligned. Every record has a trace id on its
+header line and one value (an address, a path, an account id) that appears only on a later
+line, such as a `Caused by:` line or the last exception of a chain.
+
+Labels. Every line of a record has that record's EventId in the structured CSV (`T0001`,
+`T0002`, ...; one-line messages have `N01`, ...), so the queries use `relevant_events`, and the
+relevant set is every line of the matching records. `relevant_lines` could not hold that: it
+requires each listed line to contain the query token, which a stack frame does not. The
+`exact_id` class is not tied to `relevant_lines`, so record-level exact-ID queries use events too.
+Recall@10 is then the share of the record (at most 10 lines) a search returns, and MRR is
+whether it found any line of the record. A search that returns only the `Caused by:` line gets
+MRR 1 and a low recall; one that returns the whole record gets both high. A record-level metric
+is not computed yet, so a result that returns ten lines of one record and one that returns lines
+of ten records score alike on recall.
+
+Each file has 32 queries, all `"split":"multiline"`:
+
+| class | count | what it asks |
+| --- | ---: | --- |
+| `exact_id` | 12 | five values that appear only on a later line of one record; three frame method names (every record whose frames name the method); two trace ids from the header line; two one-line ids (`relevant_lines`, the single-line control) |
+| `paraphrase` | 10 | the outer message in other words, one per record kind |
+| `cause` | 10 | the root cause in plain words (nine causes; the network timeout is asked twice, so those two are not independent) |
+
+The queries are written from `test/scripts/gen_multiline_test.py` and the generator's own
+truth file, and a test rebuilds both files from them, so no label is counted by hand. They are
+scored only at release, like the held-out group: `eval-retrieval --dataset all-multiline
+--split multiline`. The default and `dev` runs skip them, and `eval-retrieval` refuses a trace
+dataset without `--split multiline`. They are frozen in `multiline-split.sha256` by
+`scripts/check-multiline-split` (run by `scripts/test`); any edit, relabel, move, or drop fails
+until `--update` and a commit that says why. They are separate from `heldout-split.sha256`.
+
 `bundle.jsonl` scores the support bundle (`scripts/build-bundle`): 54 queries, each one of a
 2k system's queries unchanged (the id names the system), two dev queries and the frozen
 fifth per class and system. Exact-ID labels are every line of the concatenated bundle that

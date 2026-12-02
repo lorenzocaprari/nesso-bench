@@ -234,6 +234,80 @@ class EvalRetrievalLabelsTest(unittest.TestCase):
                     holding = {number for number, line in enumerate(lines, start=1) if mod.contains_whole_token(line, query.query)}
                     self.assertEqual(set(query.relevant_lines), holding, f"{spec.name} {query.id}")
 
+    def test_multiline_datasets_are_separate(self) -> None:
+        mod = self.mod
+        names = [spec.name for spec in mod.parse_datasets("all-multiline")]
+        self.assertEqual(names, ["java-traces", "python-traces"])
+        self.assertEqual([spec.name for spec in mod.parse_datasets("python-traces")], ["python-traces"])
+        # Not in any other group, so a default or tuning run never reaches them.
+        for group in ("all-2k", "all-formats", "all-heldout"):
+            self.assertFalse(set(names) & {spec.name for spec in mod.parse_datasets(group)}, group)
+        java = mod.DATASETS_MULTILINE["java-traces"]
+        self.assertEqual((java.log_name, java.queries_name), ("JavaTraces_2k.log", "java_traces.jsonl"))
+        self.assertEqual(java.structured_path.name, "JavaTraces_2k.log_structured.csv")
+        with self.assertRaises(SystemExit) as raised:
+            mod.parse_datasets("nope-traces")
+        self.assertIn("all-multiline", str(raised.exception))
+
+    def test_multiline_datasets_need_the_multiline_split(self) -> None:
+        mod = self.mod
+        specs = mod.parse_datasets("all-multiline")
+        mod.check_multiline_split(specs, "multiline")
+        for split in ("all", "dev", "test", "heldout"):
+            with self.assertRaises(SystemExit) as raised:
+                mod.check_multiline_split(specs, split)
+            self.assertIn("--split multiline", str(raised.exception))
+        # The multiline split refuses every other dataset, and the held-out split refuses these.
+        with self.assertRaises(SystemExit):
+            mod.check_multiline_split(mod.parse_datasets("hdfs-2k,java-traces"), "multiline")
+        with self.assertRaises(SystemExit):
+            mod.check_multiline_split(mod.parse_datasets("hdfs-2k"), "multiline")
+        with self.assertRaises(SystemExit):
+            mod.check_heldout_split(specs, "heldout")
+        with self.assertRaises(SystemExit):
+            mod.check_heldout_split(mod.parse_datasets("all-heldout"), "multiline")
+
+    def test_all_split_leaves_out_multiline_queries(self) -> None:
+        mod = self.mod
+        for spec in mod.parse_datasets("all-multiline"):
+            queries = mod.load_queries(spec.queries_path)
+            self.assertEqual(len(mod.select_split(queries, "multiline", spec.queries_path)), 32)
+            for split in ("all", "dev", "test"):
+                with self.assertRaises(SystemExit):
+                    mod.select_split(queries, split, spec.queries_path)
+
+    def test_generated_logs_are_checked_against_the_committed_checksums(self) -> None:
+        mod = self.mod
+        spec = mod.DATASETS_MULTILINE["java-traces"]
+        with tempfile.TemporaryDirectory() as temp:
+            directory = pathlib.Path(temp)
+            done = subprocess.run(
+                [sys.executable, str(ROOT / "scripts" / "gen-multiline"), "--out-dir", str(directory)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(done.returncode, 0, done.stderr)
+            original = mod.BENCH_DIR
+            mod.BENCH_DIR = directory
+            try:
+                mod.verify_generated(spec)
+                mod.verify_generated(mod.DATASETS_MULTILINE["python-traces"])
+                log = directory / spec.log_name
+                tampered = log.read_bytes().replace(b"INFO", b"WARN", 1)
+                log.write_bytes(tampered)
+                with self.assertRaises(SystemExit) as raised:
+                    mod.verify_generated(spec)
+                self.assertIn("does not match multiline-logs.sha256", str(raised.exception))
+                # A file that is there is checked, not replaced; only a missing one is generated.
+                mod.ensure_generated(spec)
+                self.assertEqual(log.read_bytes(), tampered)
+                log.unlink()
+                mod.ensure_generated(spec)
+                mod.verify_generated(spec)
+            finally:
+                mod.BENCH_DIR = original
+
     def test_dataset_mapping_resolves_all_2k(self) -> None:
         specs = self.mod.parse_datasets("all-2k")
         self.assertIsNotNone(specs)

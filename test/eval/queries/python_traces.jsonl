@@ -1,0 +1,37 @@
+# Queries for scripts/eval-retrieval on Python tracebacks mixed into service log lines (scripts/gen-multiline, PythonTraces_2k.log).
+# Every query is "split":"multiline": scored only at release with --split multiline, never while tuning.
+# exact_id and the other classes use relevant_events (every line of a matching record) except the two
+# single-line controls, which use relevant_lines. Labels come from the generator's truth.
+# Frozen by scripts/check-multiline-split. Not the published benchmark.
+{"id":"exact_01","class":"exact_id","query":"203.0.113.2","relevant_events":["T0008"],"split":"multiline"}
+{"id":"exact_02","class":"exact_id","query":"batch-10119","relevant_events":["T0018"],"split":"multiline"}
+{"id":"exact_03","class":"exact_id","query":"cfg-10157","relevant_events":["T0023"],"split":"multiline"}
+{"id":"exact_04","class":"exact_id","query":"worker-10005","relevant_events":["T0001"],"split":"multiline"}
+{"id":"exact_05","class":"exact_id","query":"sku-10041","relevant_events":["T0006"],"split":"multiline"}
+{"id":"exact_06","class":"exact_id","query":"price_line","relevant_events":["T0006","T0031","T0041","T0043","T0054","T0068","T0070","T0085","T0087","T0097"],"split":"multiline"}
+{"id":"exact_07","class":"exact_id","query":"read_rows","relevant_events":["T0018","T0036","T0044","T0048","T0062","T0063","T0064","T0069","T0092","T0100"],"split":"multiline"}
+{"id":"exact_08","class":"exact_id","query":"unit_price","relevant_events":["T0010","T0015","T0017","T0022","T0027","T0033","T0035","T0047","T0074","T0086"],"split":"multiline"}
+{"id":"exact_09","class":"exact_id","query":"24df05cb","relevant_events":["T0003"],"split":"multiline"}
+{"id":"exact_10","class":"exact_id","query":"d54908f8","relevant_events":["T0015"],"split":"multiline"}
+{"id":"exact_11","class":"exact_id","query":"4d00e2ff","relevant_lines":[13],"split":"multiline"}
+{"id":"exact_12","class":"exact_id","query":"57b39a03","relevant_lines":[249],"split":"multiline"}
+{"id":"paraphrase_01","class":"paraphrase","query":"the invoice could not be put together","relevant_events":["T0006","T0031","T0041","T0043","T0054","T0068","T0070","T0085","T0087","T0097"],"split":"multiline"}
+{"id":"paraphrase_02","class":"paraphrase","query":"an order line was turned down","relevant_events":["T0003","T0005","T0007","T0009","T0016","T0030","T0034","T0038","T0075","T0089"],"split":"multiline"}
+{"id":"paraphrase_03","class":"paraphrase","query":"the price cache could not be read","relevant_events":["T0008","T0019","T0020","T0021","T0037","T0040","T0046","T0049","T0052","T0095"],"split":"multiline"}
+{"id":"paraphrase_04","class":"paraphrase","query":"a request for a customer organisation failed","relevant_events":["T0004","T0011","T0032","T0039","T0067","T0072","T0076","T0082","T0084","T0091"],"split":"multiline"}
+{"id":"paraphrase_05","class":"paraphrase","query":"the data import was stopped","relevant_events":["T0018","T0036","T0044","T0048","T0062","T0063","T0064","T0069","T0092","T0100"],"split":"multiline"}
+{"id":"paraphrase_06","class":"paraphrase","query":"the settings file was not accepted","relevant_events":["T0023","T0025","T0026","T0029","T0059","T0060","T0066","T0081","T0098","T0099"],"split":"multiline"}
+{"id":"paraphrase_07","class":"paraphrase","query":"a price could not be calculated","relevant_events":["T0010","T0015","T0017","T0022","T0027","T0033","T0035","T0047","T0074","T0086"],"split":"multiline"}
+{"id":"paraphrase_08","class":"paraphrase","query":"counting the stock did not work","relevant_events":["T0024","T0055","T0057","T0071","T0073","T0078","T0079","T0080","T0083","T0093"],"split":"multiline"}
+{"id":"paraphrase_09","class":"paraphrase","query":"the answer to a background job never came","relevant_events":["T0001","T0002","T0012","T0014","T0045","T0053","T0061","T0088","T0090","T0096"],"split":"multiline"}
+{"id":"paraphrase_10","class":"paraphrase","query":"the report could not be stored","relevant_events":["T0013","T0028","T0042","T0050","T0051","T0056","T0058","T0065","T0077","T0094"],"split":"multiline"}
+{"id":"cause_01","class":"cause","query":"a lookup used a key that is not in the table","relevant_events":["T0006","T0031","T0041","T0043","T0054","T0068","T0070","T0085","T0087","T0097"],"split":"multiline"}
+{"id":"cause_02","class":"cause","query":"a number was zero or negative where it must be positive","relevant_events":["T0003","T0005","T0007","T0009","T0016","T0030","T0034","T0038","T0075","T0089"],"split":"multiline"}
+{"id":"cause_03","class":"cause","query":"nothing was listening on the port of the server","relevant_events":["T0008","T0019","T0020","T0021","T0037","T0040","T0046","T0049","T0052","T0095"],"split":"multiline"}
+{"id":"cause_04","class":"cause","query":"the requested organisation is not registered","relevant_events":["T0004","T0011","T0032","T0039","T0067","T0072","T0076","T0082","T0084","T0091"],"split":"multiline"}
+{"id":"cause_05","class":"cause","query":"the input file does not exist","relevant_events":["T0018","T0036","T0044","T0048","T0062","T0063","T0064","T0069","T0092","T0100"],"split":"multiline"}
+{"id":"cause_06","class":"cause","query":"the settings text is not valid JSON","relevant_events":["T0023","T0025","T0026","T0029","T0059","T0060","T0066","T0081","T0098","T0099"],"split":"multiline"}
+{"id":"cause_07","class":"cause","query":"a number was divided by zero","relevant_events":["T0010","T0015","T0017","T0022","T0027","T0033","T0035","T0047","T0074","T0086"],"split":"multiline"}
+{"id":"cause_08","class":"cause","query":"a missing value was added to a number","relevant_events":["T0024","T0055","T0057","T0071","T0073","T0078","T0079","T0080","T0083","T0093"],"split":"multiline"}
+{"id":"cause_09","class":"cause","query":"a worker did not reply within thirty seconds","relevant_events":["T0001","T0002","T0012","T0014","T0045","T0053","T0061","T0088","T0090","T0096"],"split":"multiline"}
+{"id":"cause_10","class":"cause","query":"the account may not write to that folder","relevant_events":["T0013","T0028","T0042","T0050","T0051","T0056","T0058","T0065","T0077","T0094"],"split":"multiline"}

@@ -1,0 +1,37 @@
+# Queries for scripts/eval-retrieval on Java stack traces mixed into service log lines (scripts/gen-multiline, JavaTraces_2k.log).
+# Every query is "split":"multiline": scored only at release with --split multiline, never while tuning.
+# exact_id and the other classes use relevant_events (every line of a matching record) except the two
+# single-line controls, which use relevant_lines. Labels come from the generator's truth.
+# Frozen by scripts/check-multiline-split. Not the published benchmark.
+{"id":"exact_01","class":"exact_id","query":"198.51.100.1","relevant_events":["T0003"],"split":"multiline"}
+{"id":"exact_02","class":"exact_id","query":"/etc/example/tenant-10002.properties","relevant_events":["T0001"],"split":"multiline"}
+{"id":"exact_03","class":"exact_id","query":"feeds-005.example","relevant_events":["T0006"],"split":"multiline"}
+{"id":"exact_04","class":"exact_id","query":"1d154826","relevant_events":["T0007"],"split":"multiline"}
+{"id":"exact_05","class":"exact_id","query":"tenant-10071","relevant_events":["T0011"],"split":"multiline"}
+{"id":"exact_06","class":"exact_id","query":"updateOrder","relevant_events":["T0003","T0016","T0017","T0033","T0035","T0039","T0060","T0066","T0067","T0071","T0072","T0076","T0080","T0081","T0083","T0085","T0087","T0092","T0097","T0100"],"split":"multiline"}
+{"id":"exact_07","class":"exact_id","query":"readBlock","relevant_events":["T0006","T0012","T0014","T0021","T0022","T0031","T0032","T0036","T0054","T0089"],"split":"multiline"}
+{"id":"exact_08","class":"exact_id","query":"buildAddress","relevant_events":["T0005","T0010","T0024","T0026","T0038","T0048","T0051","T0061","T0084","T0096"],"split":"multiline"}
+{"id":"exact_09","class":"exact_id","query":"47e0a66d","relevant_events":["T0005"],"split":"multiline"}
+{"id":"exact_10","class":"exact_id","query":"e6fe4e46","relevant_events":["T0039"],"split":"multiline"}
+{"id":"exact_11","class":"exact_id","query":"042e5e9c","relevant_lines":[8],"split":"multiline"}
+{"id":"exact_12","class":"exact_id","query":"36706bab","relevant_lines":[348],"split":"multiline"}
+{"id":"paraphrase_01","class":"paraphrase","query":"the order change could not be stored","relevant_events":["T0003","T0017","T0033","T0035","T0060","T0066","T0080","T0083","T0087","T0092"],"split":"multiline"}
+{"id":"paraphrase_02","class":"paraphrase","query":"stale prices were used because the lookup did not work","relevant_events":["T0013","T0018","T0019","T0041","T0046","T0057","T0058","T0065","T0077","T0094"],"split":"multiline"}
+{"id":"paraphrase_03","class":"paraphrase","query":"the service failed to read its configuration at startup","relevant_events":["T0001","T0004","T0009","T0030","T0040","T0042","T0063","T0068","T0086","T0090"],"split":"multiline"}
+{"id":"paraphrase_04","class":"paraphrase","query":"a customer profile page did not render","relevant_events":["T0005","T0010","T0024","T0026","T0038","T0048","T0051","T0061","T0084","T0096"],"split":"multiline"}
+{"id":"paraphrase_05","class":"paraphrase","query":"an invoice file was ignored during import","relevant_events":["T0002","T0023","T0027","T0045","T0049","T0059","T0064","T0073","T0075","T0099"],"split":"multiline"}
+{"id":"paraphrase_06","class":"paraphrase","query":"the overnight synchronisation stopped trying","relevant_events":["T0006","T0012","T0014","T0021","T0022","T0031","T0032","T0036","T0054","T0089"],"split":"multiline"}
+{"id":"paraphrase_07","class":"paraphrase","query":"the worker pool refused new work","relevant_events":["T0007","T0034","T0043","T0053","T0069","T0074","T0078","T0091","T0095","T0098"],"split":"multiline"}
+{"id":"paraphrase_08","class":"paraphrase","query":"an order line carried an unusable amount","relevant_events":["T0016","T0039","T0067","T0071","T0072","T0076","T0081","T0085","T0097","T0100"],"split":"multiline"}
+{"id":"paraphrase_09","class":"paraphrase","query":"an incoming event was not processed","relevant_events":["T0008","T0015","T0020","T0028","T0044","T0047","T0050","T0062","T0070","T0093"],"split":"multiline"}
+{"id":"paraphrase_10","class":"paraphrase","query":"a generated report was not saved","relevant_events":["T0011","T0025","T0029","T0037","T0052","T0055","T0056","T0079","T0082","T0088"],"split":"multiline"}
+{"id":"cause_01","class":"cause","query":"a remote server did not respond within the time limit","relevant_events":["T0003","T0013","T0017","T0018","T0019","T0033","T0035","T0041","T0046","T0057","T0058","T0060","T0065","T0066","T0077","T0080","T0083","T0087","T0092","T0094"],"split":"multiline"}
+{"id":"cause_02","class":"cause","query":"a file that should exist was not found on disk","relevant_events":["T0001","T0004","T0009","T0030","T0040","T0042","T0063","T0068","T0086","T0090"],"split":"multiline"}
+{"id":"cause_03","class":"cause","query":"a value that should have been set was empty","relevant_events":["T0005","T0010","T0024","T0026","T0038","T0048","T0051","T0061","T0084","T0096"],"split":"multiline"}
+{"id":"cause_04","class":"cause","query":"a data file contained syntax that could not be parsed","relevant_events":["T0002","T0023","T0027","T0045","T0049","T0059","T0064","T0073","T0075","T0099"],"split":"multiline"}
+{"id":"cause_05","class":"cause","query":"the other side hung up in the middle of a transfer","relevant_events":["T0006","T0012","T0014","T0021","T0022","T0031","T0032","T0036","T0054","T0089"],"split":"multiline"}
+{"id":"cause_06","class":"cause","query":"all workers were busy and the waiting list was full","relevant_events":["T0007","T0034","T0043","T0053","T0069","T0074","T0078","T0091","T0095","T0098"],"split":"multiline"}
+{"id":"cause_07","class":"cause","query":"text that is not a whole number was given as a quantity","relevant_events":["T0016","T0039","T0067","T0071","T0072","T0076","T0081","T0085","T0097","T0100"],"split":"multiline"}
+{"id":"cause_08","class":"cause","query":"a message had a different type than the handler expected","relevant_events":["T0008","T0015","T0020","T0028","T0044","T0047","T0050","T0062","T0070","T0093"],"split":"multiline"}
+{"id":"cause_09","class":"cause","query":"the process lacked the rights to write the file","relevant_events":["T0011","T0025","T0029","T0037","T0052","T0055","T0056","T0079","T0082","T0088"],"split":"multiline"}
+{"id":"cause_10","class":"cause","query":"the connection attempt timed out","relevant_events":["T0003","T0013","T0017","T0018","T0019","T0033","T0035","T0041","T0046","T0057","T0058","T0060","T0065","T0066","T0077","T0080","T0083","T0087","T0092","T0094"],"split":"multiline"}
