@@ -244,6 +244,21 @@ The report has no timestamps. Two runs on the same inputs give identical bytes.
 `--task grouping` and `--task ranking` run one half. The nesso binary is the pinned 0.3.1 from
 `scripts/install-nesso`, or any binary named by `NESSO_BINARY`; the prototype grouping does not need it.
 
+### Clarifications of edge cases
+
+Added in the commit that adds the scoring code, before any score was computed. They fix cases the
+rules above leave open, and change no rule.
+
+- The 100-child cap applies to the nodes below the token-count layer; the token-count layer has no
+  cap, so lines of different lengths never share a leaf.
+- A line with fewer than two tokens uses the tokens it has as its prefix. A line with no tokens has
+  similarity 1 to a cluster of no tokens, so all such lines form one group.
+- Similarity counts only positions where the two tokens are equal and not `<*>`, as stated above, so
+  a line made only of `<*>` tokens does not join an existing cluster and starts its own.
+- Lines are split on `\n` only. A trailing `\r` is dropped, and a final line with no newline counts.
+- `--skip-nesso` runs the prototype without the pinned binary and leaves the masked-key bounds out
+  of the report.
+
 ### Limits of this prototype
 
 - Single-line records only; multi-line stack traces are out of scope.

@@ -295,3 +295,7 @@ It reads, from each folder, whichever of these exist: `real-log-bench/real-log.j
 - **Not yet measured:** the reports each release has no committed file for. Their cells say "not yet measured"; no figure is filled in from anywhere else.
 
 Timings from different jobs, runners, or releases are never divided by each other. Only quality, which is deterministic, is compared across releases. The script refuses to write under `docs/results/` or `results/`, which hold the published run from the fixed benchmark machine and raw reports. The pages are committed, and the output is deterministic: `test/scripts/ci_progress_render_test.py` re-renders every committed page from the command at its end and fails when the bytes differ.
+
+### Event-group ranking prototype
+
+`scripts/eval-event-groups` is a development-only prototype that groups lines by event type and ranks the groups on Loghub sets, with the nesso masked dedup keys as a lower/upper bound baseline. Its rules were fixed before it was scored and are in the last section of [method.md](method.md), with the rerun commands. It does not feed the scorecard or the results pages. The report of the development run, from a hosted container with the pinned nesso 0.3.1, is `results/event-groups-dev/report.json`; it is development-only and not a published result.
