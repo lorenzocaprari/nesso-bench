@@ -88,3 +88,168 @@ for each tool is in [eval.md](eval.md).
 raw reports, `machine.json`, and `status.json`; `scripts/eval-results-render` turns them into the
 page. Every download is checked against a pin in the repository. Anyone can rerun it, and a
 difference of more than the measured run-to-run spread is worth reporting as an issue.
+
+## Event-group ranking prototype
+
+<!-- event-group-prototype:start -->
+
+This section was written, and committed on its own, before any score of the prototype was
+computed. It is a prototype to decide whether a later product command is worth building. It
+makes no quality claim, sets no pass bar, and its numbers are development-only: they come from a
+laptop or a hosted runner, never from the fixed benchmark machine. Do not edit the rules below
+after seeing results. A change is a new section with the reason, and the old numbers stay
+labelled as produced under the old rules.
+
+The prototype asks two questions on existing Loghub inputs: does grouping log lines by event type
+recover Loghub's own templates, and does a fixed criticality order put an alert group among the
+first ten groups of a window. It uses no language model and no network beyond `scripts/fetch-loghub`
+and the pinned nesso binary, and adds no nesso command or flag.
+
+### Inputs
+
+- **Grouping accuracy:** HDFS_2k, BGL_2k and Thunderbird_2k with their structured CSVs
+  (`scripts/fetch-loghub --dataset hdfs-2k`, `bgl-2k`, `thunderbird-2k`). The ground truth is the
+  `EventId` column. Each set is scored on its own.
+- **Ranking:** the Loghub 2.0 windows `BGL_loghub2_4100001_100000` and
+  `Thunderbird_loghub2_8550001_1000000` with their `.labels` files. The labels are the system
+  administrators' alert tags (Oliner and Stearley, DSN 2007), `-` for no alert. The Thunderbird
+  window is a development-only second set. The two sets are reported separately and never pooled.
+- **HDFS is left out of the ranking check.** HDFS_v1's `anomaly_label.csv` is not fetched by this
+  repository, labels whole blocks rather than lines, and would need a new pinned download. HDFS_2k
+  is used for grouping accuracy only.
+
+### Grouping accuracy
+
+A line is exactly grouped when the lines of its group are exactly the lines of its ground-truth
+template (Zhu et al., ICSE-SEIP 2019). Accuracy is the share of lines that are exactly grouped. A
+line with no group, or in a group that holds a line of another template or lacks a line of its own
+template, is not exactly grouped.
+
+**Prototype grouping.** Each line is split on whitespace. A token that contains a decimal digit is
+replaced by `<*>`. Lines are then clustered, in file order, with a Drain-style fixed-depth prefix
+tree (He et al., ICWS 2017) with these fixed rules:
+
+1. The tree is keyed by token count, then by the first two tokens. Where a token is `<*>`, the
+   branch is the `<*>` branch. A node holds at most 100 children; once full, a new key uses the
+   `<*>` branch.
+2. At a leaf, the similarity of a line to a cluster template of the same length is the number of
+   positions where the two tokens are equal and not `<*>`, divided by the token count. The best
+   cluster wins; a tie goes to the cluster created first. The line joins it when the similarity is
+   at least 0.5, otherwise it starts a new cluster.
+3. When a line joins a cluster, every position where it differs from the template becomes `<*>`.
+4. A line's group is the cluster it joined; later template changes do not move it.
+
+**Nesso masked dedup keys, lower and upper bound.** Nesso 0.3.1 prints one row per masked dedup
+group but does not print which lines belong to it, so the exact accuracy of its keys cannot be
+read off. Two bounds are computed instead, and both are always reported; one is never shown
+without the other. The true accuracy lies between them.
+
+The inputs are the corpus built with `nesso index` from the log, and two runs of
+`nesso search error -i CORPUS --json -k 100000`, once plain and once with `--group`. The query
+text does not change the groups and is fixed to `error`. The plain run gives, for every line `l`,
+`occ(l)`, the size of its group. The `--group` run gives one row per group with its size. For a line
+`l`, let `T` be its template and `m` the number of lines of `T`.
+
+- **Check first.** The plain run must return every line once, and for each size `s` the number of
+  plain rows with `occ = s` must equal `s` times the number of groups of size `s`. Otherwise the run
+  stops with an error.
+- **Upper bound:** `l` counts when every line of `T` has `occ = m`. Any exactly grouped line
+  satisfies this, so no exactly grouped line is left out, but a line can satisfy it without being
+  exactly grouped, so it can overcount.
+- **Lower bound:** `l` counts when the upper-bound condition holds and exactly one group of size
+  `m` exists. All `m` lines of `T` then sit in groups of size `m`; there is a single such group, it
+  has room for only `m` lines, so it is exactly `T`. A line that satisfies this is exactly grouped.
+
+**Comparison rule.** The prototype is reported as better than nesso's masked keys on a set only when
+its accuracy is strictly greater than that set's upper bound. Otherwise the report says "not shown
+better". No interval, test, or pass bar is attached, and no difference is called a win.
+
+### Ranking
+
+The unit is a sub-window: 10,000 consecutive lines of a window, starting at the window's first
+line. The BGL window has 10 and the Thunderbird window 100. Both divide evenly; a partial last
+sub-window, if a later window had one, is dropped and counted in the report. Grouping runs inside
+each sub-window with the prototype grouping above, so a group's size is its line count within that
+sub-window.
+
+**Severity tier of a group** is taken from its first line (lowest line number). The text is
+lower-cased and split into tokens of letters, digits and underscore. The tier is the lowest-numbered
+one that has a keyword among the tokens:
+
+| Tier | Keywords |
+| --- | --- |
+| 0 | `fatal`, `panic`, `emerg`, `alert`, `crit`, `critical` |
+| 1 | `error`, `err`, `fail`, `failed`, `failure`, `fault`, `exception`, `abort`, `denied`, `timeout` |
+| 2 | `warn`, `warning` |
+| 3 | none of the above |
+
+**Order within a sub-window.** Groups are sorted by the key (tier, size, first line number), each
+ascending: lowest tier first, then the rarest, then the earliest. The first line number is unique to
+a group, so the order is total and no tie is left to chance. The leading groups are the first
+**K = 10** of that order. K is fixed here and is not changed after seeing results.
+
+**Hit rule.** A labelled alert group is a group that contains at least one line whose `.labels` tag
+is not `-`. For every sub-window that has at least one alert-tagged line, the check is a hit when at
+least one labelled alert group is among the 10 leading groups. Labels are read only after the order
+is fixed and never enter it.
+
+**Reported per set**, with the sub-window counts: hits over alert-containing sub-windows, and beside
+it three context rows computed the same way:
+
+- the expected hits for a random group order (for a sub-window with `G` groups of which `A` are
+  labelled, `1 - C(G-A, K) / C(G, K)`, or 1 when `G <= K`);
+- a rarity-only order (size, then first line number);
+- a severity-only order (tier, then first line number).
+
+The two sets get separate rows. The report has no pooled figure.
+
+### Frozen constants
+
+The script `scripts/eval-event-groups` holds the same values, and `scripts/test` fails when they
+differ.
+
+```json
+{
+  "digit_mask": "<*>",
+  "drain_depth_prefix_tokens": 2,
+  "drain_max_children": 100,
+  "drain_similarity_threshold": 0.5,
+  "nesso_query": "error",
+  "nesso_top_k": 100000,
+  "sub_window_lines": 10000,
+  "leading_groups_k": 10,
+  "severity_tiers": [
+    ["fatal", "panic", "emerg", "alert", "crit", "critical"],
+    ["error", "err", "fail", "failed", "failure", "fault", "exception", "abort", "denied", "timeout"],
+    ["warn", "warning"]
+  ],
+  "grouping_sets": ["hdfs-2k", "bgl-2k", "thunderbird-2k"],
+  "ranking_windows": ["BGL_loghub2_4100001_100000", "Thunderbird_loghub2_8550001_1000000"]
+}
+```
+
+### How to rerun
+
+```bash
+./scripts/fetch-loghub --dataset hdfs-2k
+./scripts/fetch-loghub --dataset bgl-2k
+./scripts/fetch-loghub --dataset thunderbird-2k
+./scripts/fetch-loghub --dataset bgl-loghub2 --window 4100001:100000
+./scripts/fetch-loghub --dataset thunderbird-loghub2 --window 8550001:1000000
+eval "$(scripts/install-nesso 0.3.1)"
+python3 scripts/eval-event-groups --out build/eval/event_groups.json
+```
+
+The report has no timestamps. Two runs on the same inputs give identical bytes.
+`--task grouping` and `--task ranking` run one half. The nesso binary is the pinned 0.3.1 from
+`scripts/install-nesso`, or any binary named by `NESSO_BINARY`; the prototype grouping does not need it.
+
+### Limits of this prototype
+
+- Single-line records only; multi-line stack traces are out of scope.
+- The 2k samples have few templates, and BGL and Thunderbird windows have few distinct alerts per
+  sub-window, so a small count of hits or misses carries little weight.
+- Whole lines are grouped, including the header, as nesso does; only tokens with a digit are masked.
+- Nothing here masks private data, and nothing here is a statement about a product command.
+
+<!-- event-group-prototype:end -->
