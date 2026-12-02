@@ -1,0 +1,17 @@
+x-default-logging: &logging
+  driver: "json-file"
+
+services:
+  ad:
+    image: ${IMAGE_NAME}:${DEMO_VERSION}-ad
+    logging: *logging
+
+  flagd:
+    image: ${FLAGD_IMAGE}
+
+  otel-collector:
+    image: ${COLLECTOR_CONTRIB_IMAGE}
+
+networks:
+  default:
+    name: demo

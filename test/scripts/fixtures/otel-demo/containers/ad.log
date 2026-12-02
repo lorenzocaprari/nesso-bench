@@ -1,0 +1,2 @@
+{"log": "Feature Flag adManualGc enabled, performing a manual gc now\n", "stream": "stdout", "time": "2026-12-03T10:07:10.000000001Z"}
+{"log": "no match here\n", "stream": "stderr", "time": "2026-12-03T10:07:11.000000000Z"}

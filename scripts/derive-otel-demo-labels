@@ -1,0 +1,354 @@
+#!/usr/bin/env python3
+"""Turn an OpenTelemetry demo export into log files and per-fault relevant-line ids.
+
+    scripts/derive-otel-demo-labels [--archive FILE] [--out-dir build/bench/otel-demo]
+
+Reads the export that scripts/fetch-otel-demo put in build/bench/otel-demo/
+(manifest.json, otlp/logs.jsonl, containers/<service>.log) and writes
+
+    otel_demo_otlp.jsonl        one normalised OTLP log record per line
+    otel_demo_containers.log    one container log line per line
+    labels.json                 for each fault, the 1-based ids of the relevant lines
+
+Line n of a file is id n, as for the Loghub sets. The records are sorted by
+time, then service, then position in the input, so the output is the same
+bytes on every run. Normalised OTLP record, fixed key order:
+
+    {"ts":"2026-12-03T10:01:02.123456789Z","service":"payment","severity":"WARN","body":"...","trace_id":"...","attrs":{}}
+
+A container line is "<service>\\t<ts>\\t<message>". It comes from
+`docker compose logs --timestamps` ("<RFC 3339 time> <message>") or from a raw
+docker json-file line ({"log":...,"stream":...,"time":...}).
+
+A fault's relevant lines are the lines of its service inside its window
+[start, end) from manifest.json that satisfy its rule in faults.json: the
+service, a minimum severity (OTLP records only; container lines have none),
+and a body regex (re.search). The labels are the injected faults; the rule
+only says which lines of the affected service show them. labels.json also
+counts the lines that match a rule inside the baseline window, which is the
+rate at which a rule would label a line when no fault was on.
+
+The input must be a captured manifest: a placeholder is refused.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.machinery
+import importlib.util
+import json
+import re
+import sys
+import tarfile
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Iterable
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def load_fetch_module():
+    """Reuse the manifest and pin checks of scripts/fetch-otel-demo."""
+    path = ROOT / "scripts" / "fetch-otel-demo"
+    loader = importlib.machinery.SourceFileLoader("fetch_otel_demo", str(path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[loader.name] = module
+    loader.exec_module(module)
+    return module
+
+
+SEVERITY_ORDER = ["TRACE", "DEBUG", "INFO", "WARN", "ERROR", "FATAL"]
+RANK = {name: index for index, name in enumerate(SEVERITY_ORDER)}
+SEVERITY_ALIASES = {"WARNING": "WARN", "ERR": "ERROR", "CRITICAL": "FATAL", "FATAL": "FATAL", "NOTICE": "INFO"}
+TIMESTAMP = re.compile(r"^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?Z$")
+
+
+def parse_ns(text: str, where: str) -> int:
+    """RFC 3339 UTC time ending in Z, with up to nanosecond precision, as integer nanoseconds."""
+    match = TIMESTAMP.match(text)
+    if not match:
+        raise SystemExit(f"error: {where}: not a UTC RFC 3339 time: {text!r}")
+    day, clock, fraction = match.groups()
+    moment = datetime.fromisoformat(f"{day}T{clock}+00:00").astimezone(timezone.utc)
+    return int(moment.timestamp()) * 1_000_000_000 + int((fraction or "").ljust(9, "0"))
+
+
+def format_ns(value: int) -> str:
+    seconds, nanos = divmod(value, 1_000_000_000)
+    moment = datetime.fromtimestamp(seconds, tz=timezone.utc)
+    return moment.strftime("%Y-%m-%dT%H:%M:%S") + f".{nanos:09d}Z"
+
+
+def severity_name(number: object, text: object) -> str | None:
+    """OTLP severityNumber (1-24) to a name; severityText when the number is missing or 0."""
+    try:
+        value = int(number)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        value = 0
+    if 1 <= value <= 24:
+        return SEVERITY_ORDER[(value - 1) // 4]
+    if isinstance(text, str) and text:
+        upper = text.upper()
+        upper = SEVERITY_ALIASES.get(upper, upper)
+        if upper in RANK:
+            return upper
+    return None
+
+
+def any_value(value: object) -> object:
+    """An OTLP AnyValue as plain JSON."""
+    if not isinstance(value, dict):
+        return value
+    if "stringValue" in value:
+        return value["stringValue"]
+    if "boolValue" in value:
+        return value["boolValue"]
+    if "intValue" in value:
+        return int(value["intValue"])
+    if "doubleValue" in value:
+        return value["doubleValue"]
+    if "arrayValue" in value:
+        return [any_value(item) for item in value["arrayValue"].get("values", [])]
+    if "kvlistValue" in value:
+        return {item["key"]: any_value(item.get("value")) for item in value["kvlistValue"].get("values", [])}
+    if "bytesValue" in value:
+        return value["bytesValue"]
+    return None
+
+
+def attribute_map(items: object) -> dict[str, object]:
+    result: dict[str, object] = {}
+    if isinstance(items, list):
+        for item in items:
+            if isinstance(item, dict) and "key" in item:
+                result[item["key"]] = any_value(item.get("value"))
+    return result
+
+
+def parse_otlp(text: str, source: str = "logs.jsonl") -> list[dict]:
+    """Records of the collector file exporter's OTLP JSON: one ExportLogsServiceRequest per line."""
+    records: list[dict] = []
+    for number, raw in enumerate(text.splitlines(), start=1):
+        line = raw.strip()
+        if not line:
+            continue
+        try:
+            payload = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise SystemExit(f"error: {source}:{number}: invalid JSON: {exc}") from exc
+        for resource in payload.get("resourceLogs", []):
+            service = attribute_map(resource.get("resource", {}).get("attributes")).get("service.name")
+            for scope in resource.get("scopeLogs", []):
+                for record in scope.get("logRecords", []):
+                    stamp = record.get("timeUnixNano")
+                    if not stamp or str(stamp) == "0":
+                        stamp = record.get("observedTimeUnixNano")
+                    if not stamp:
+                        raise SystemExit(f"error: {source}:{number}: a log record has no timestamp")
+                    body = any_value(record.get("body"))
+                    if not isinstance(body, str):
+                        body = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+                    records.append(
+                        {
+                            "ns": int(stamp),
+                            "service": service if isinstance(service, str) else "",
+                            "severity": severity_name(record.get("severityNumber"), record.get("severityText")),
+                            "body": body,
+                            "trace_id": record.get("traceId") or "",
+                            "attrs": attribute_map(record.get("attributes")),
+                        }
+                    )
+    return records
+
+
+def parse_container(text: str, service: str, source: str = "container.log") -> list[dict]:
+    """Lines of `docker compose logs --timestamps` or of a docker json-file log."""
+    records: list[dict] = []
+    for number, raw in enumerate(text.split("\n"), start=1):
+        line = raw.rstrip("\r")
+        if not line:
+            continue
+        where = f"{source}:{number}"
+        if line.startswith("{"):
+            try:
+                payload = json.loads(line)
+                message, stamp = payload["log"], payload["time"]
+            except (json.JSONDecodeError, KeyError, TypeError) as exc:
+                raise SystemExit(f"error: {where}: not a docker json-file line: {exc}") from exc
+            message = message.rstrip("\n")
+        else:
+            stamp, _, message = line.partition(" ")
+        records.append({"ns": parse_ns(stamp, where), "service": service, "message": message})
+    return records
+
+
+def in_window(ns: int, window: dict) -> bool:
+    return window["start_ns"] <= ns < window["end_ns"]
+
+
+def window_bounds(manifest: dict) -> dict[str, dict]:
+    bounds: dict[str, dict] = {}
+    for window in manifest["windows"]:
+        bounds[window["id"]] = {
+            **window,
+            "start_ns": parse_ns(window["start"], f"window {window['id']}"),
+            "end_ns": parse_ns(window["end"], f"window {window['id']}"),
+        }
+    return bounds
+
+
+def otlp_matches(rule: dict, record: dict) -> bool:
+    if record["service"] != rule["service"]:
+        return False
+    minimum = rule.get("min_severity")
+    if minimum is not None:
+        severity = record["severity"]
+        if severity is None or RANK[severity] < RANK[minimum]:
+            return False
+    pattern = rule.get("body_regex")
+    return not pattern or re.search(pattern, record["body"]) is not None
+
+
+def container_matches(rule: dict, record: dict) -> bool:
+    """Container lines carry no severity, so a rule with a minimum severity but no body regex never matches."""
+    if record["service"] != rule["service"]:
+        return False
+    pattern = rule.get("body_regex")
+    return bool(pattern) and re.search(pattern, record["message"]) is not None
+
+
+def sort_records(records: Iterable[dict], key: str) -> list[dict]:
+    ordered = [dict(record, seq=index) for index, record in enumerate(records)]
+    ordered.sort(key=lambda record: (record["ns"], record["service"], record[key], record["seq"]))
+    return ordered
+
+
+def derive(manifest: dict, faults: list[dict], otlp_text: str, containers: dict[str, str]) -> tuple[list[dict], list[dict], dict]:
+    """Normalised OTLP records, container records and the labels, all deterministic."""
+    otlp = sort_records(parse_otlp(otlp_text), "body")
+    container_records: list[dict] = []
+    for service in sorted(containers):
+        container_records.extend(parse_container(containers[service], service, f"containers/{service}.log"))
+    container_records = sort_records(container_records, "message")
+    bounds = window_bounds(manifest)
+    baseline = bounds.get("baseline")
+    labels: dict[str, dict] = {}
+    for fault in faults:
+        window = bounds.get(fault["id"])
+        entry: dict = {"flag": fault["flag"], "variant": fault["variant"], "service": fault["service"], "rule": fault["rule"]}
+        if window is None:
+            entry["status"] = "not_captured"
+            labels[fault["id"]] = entry
+            continue
+        rule = fault["rule"]
+        entry["status"] = "captured"
+        entry["window"] = {"start": window["start"], "end": window["end"]}
+        entry["otlp_lines"] = [
+            number for number, record in enumerate(otlp, start=1) if in_window(record["ns"], window) and otlp_matches(rule, record)
+        ]
+        entry["container_lines"] = [
+            number
+            for number, record in enumerate(container_records, start=1)
+            if in_window(record["ns"], window) and container_matches(rule, record)
+        ]
+        if baseline is not None:
+            entry["baseline_matches"] = {
+                "otlp": sum(1 for record in otlp if in_window(record["ns"], baseline) and otlp_matches(rule, record)),
+                "container": sum(1 for record in container_records if in_window(record["ns"], baseline) and container_matches(rule, record)),
+            }
+        labels[fault["id"]] = entry
+    return otlp, container_records, {"schema": 1, "faults": labels}
+
+
+def render_otlp(records: list[dict]) -> str:
+    lines = []
+    for record in records:
+        payload = {
+            "ts": format_ns(record["ns"]),
+            "service": record["service"],
+            "severity": record["severity"],
+            "body": record["body"],
+            "trace_id": record["trace_id"],
+            "attrs": record["attrs"],
+        }
+        lines.append(json.dumps(payload, separators=(",", ":"), ensure_ascii=False))
+    return "".join(line + "\n" for line in lines)
+
+
+def render_containers(records: list[dict]) -> str:
+    return "".join(f"{record['service']}\t{format_ns(record['ns'])}\t{record['message']}\n" for record in records)
+
+
+def read_archive(path: Path) -> dict[str, bytes]:
+    """The members of the export by name; refuses links, devices, absolute and parent paths."""
+    members: dict[str, bytes] = {}
+    with tarfile.open(path, "r:gz") as archive:
+        for member in archive.getmembers():
+            parts = Path(member.name).parts
+            if not member.isfile() or member.name.startswith("/") or ".." in parts:
+                raise SystemExit(f"error: {path}: unsafe or unexpected member {member.name!r}")
+            handle = archive.extractfile(member)
+            assert handle is not None
+            members[member.name] = handle.read()
+    return members
+
+
+def run(archive_path: Path, out_dir: Path, manifest_path: Path, faults_path: Path) -> dict:
+    fetch = load_fetch_module()
+    pins = fetch.load_json(fetch.PINS)
+    fetch.check_pins(pins)
+    faults = fetch.check_faults(fetch.load_json(faults_path))
+    manifest = fetch.load_json(manifest_path)
+    fetch.check_manifest(manifest, pins, faults)
+    fetch.require_captured(manifest)
+    if not archive_path.is_file():
+        raise SystemExit(f"error: {archive_path} is missing; run scripts/fetch-otel-demo")
+    expected = manifest["archive"]
+    if fetch.sha256_file(archive_path) != expected["sha256"]:
+        raise SystemExit(f"error: {archive_path} does not match archive.sha256 in the manifest")
+    members = read_archive(archive_path)
+    inner = json.loads(members.get("manifest.json", b"null"))
+    if inner is None:
+        raise SystemExit("error: the export has no manifest.json")
+    for key in ("demo", "images", "windows", "load"):
+        if inner.get(key) != manifest.get(key):
+            raise SystemExit(f"error: {key} in the export's manifest.json differs from the committed manifest")
+    if "otlp/logs.jsonl" not in members:
+        raise SystemExit("error: the export has no otlp/logs.jsonl")
+    containers = {
+        Path(name).stem: data.decode("utf-8")
+        for name, data in members.items()
+        if name.startswith("containers/") and name.endswith(".log")
+    }
+    otlp, container_records, labels = derive(manifest, faults, members["otlp/logs.jsonl"].decode("utf-8"), containers)
+    labels["source_sha256"] = expected["sha256"]
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "otel_demo_otlp.jsonl").write_text(render_otlp(otlp), encoding="utf-8")
+    (out_dir / "otel_demo_containers.log").write_text(render_containers(container_records), encoding="utf-8")
+    (out_dir / "labels.json").write_text(json.dumps(labels, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return {"otlp": len(otlp), "containers": len(container_records), "labels": labels}
+
+
+def main(argv: list[str] | None = None) -> int:
+    fetch = load_fetch_module()
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--archive", type=Path, help="The export (default: the one in --out-dir named by the manifest)")
+    parser.add_argument("--out-dir", type=Path, default=fetch.OUT_DIR, help=f"Directory for the output (default {fetch.OUT_DIR})")
+    parser.add_argument("--manifest", type=Path, default=fetch.MANIFEST, help="Committed manifest")
+    parser.add_argument("--faults", type=Path, default=fetch.FAULTS, help="Fault rules")
+    args = parser.parse_args(argv)
+    manifest = fetch.load_json(args.manifest)
+    fetch.require_captured(manifest)
+    archive = args.archive or (args.out_dir / manifest["archive"]["name"])
+    result = run(archive, args.out_dir, args.manifest, args.faults)
+    print(
+        f"derive-otel-demo-labels: {result['otlp']} OTLP records, {result['containers']} container lines in {args.out_dir}",
+        file=sys.stderr,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

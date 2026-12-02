@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "status": "placeholder",
+  "note": "PLACEHOLDER: nothing has been captured yet. Run the otel-demo-capture workflow, then replace this file with the manifest.json from the archive and set archive.sha256. Until then fetch-otel-demo and derive-otel-demo-labels refuse to produce data, and the evaluation must not score this dataset.",
+  "demo": {
+    "repo": "https://github.com/open-telemetry/opentelemetry-demo",
+    "tag": "3.1.0",
+    "commit": "dedc0178918e260823323b8d95005a8cb924b007"
+  },
+  "storage": null,
+  "archive": {
+    "name": null,
+    "path": null,
+    "url": null,
+    "sha256": null,
+    "bytes": null
+  },
+  "windows": [],
+  "load": {
+    "LOCUST_USERS": null,
+    "LOCUST_SPAWN_RATE": null
+  },
+  "runner": null,
+  "probe": false
+}

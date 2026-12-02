@@ -186,3 +186,13 @@ python3 scripts/eval-retrieval --dataset all-2k --out build/eval/all_2k.json
 Keyword baselines (`--engine grep`, `ripgrep`, `bm25`), the optional DIY semantic baseline (`--engine diy-faiss`), the optional XERJ baselines (`--engine xerj`, `xerj-neural`), the optional OpenSearch baselines (`--engine opensearch`, `opensearch-knn`), and the semantic-grep CLIs (`--engine ck`, `vecgrep`) reuse these seeds and the same line metrics. See [docs/eval.md](../../docs/eval.md) for setup, fairness notes, and query rules. Those paths are local or per-release, not Pipeline or nightly.
 
 `needles/*.jsonl` are the needle benchmark queries: one `keyword` and one `symptom` query per alert category, with no relevance labels in the file. Relevance comes from the administrators' alert tags in the Loghub 2.0 windows that `scripts/fetch-loghub --window` writes. See [docs/eval.md](../../docs/eval.md#needle-benchmark).
+
+## OpenTelemetry demo faults
+
+`otel-demo/` holds the pins, fault rules and capture manifest of a dataset of OTLP JSON and
+container logs from the OpenTelemetry demo with injected faults. It is a placeholder until a
+capture is committed: `otel-demo/queries/otel_demo.jsonl` has no queries yet. Each query will be
+one JSON object per line, `{"id", "class", "query", "fault", "split"}`, where `fault` names an
+entry in `otel-demo/faults.json` and the relevant lines come from that fault's rule and window.
+The test queries and the fault rules are frozen by `scripts/check-otel-demo-split` in
+`otel-demo-split.sha256`. See [docs/eval.md](../../docs/eval.md#opentelemetry-demo-with-injected-faults).
