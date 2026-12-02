@@ -101,6 +101,7 @@ TOKEN_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012
 ALL_2K = "all-2k"
 ALL_FORMATS = "all-formats"
 ALL_HELDOUT = "all-heldout"
+ALL_MULTILINE = "all-multiline"
 ES_BULK_BATCH = 500
 XERJ_READY_TIMEOUT_S = 60.0
 XERJ_NEURAL_MODEL_FILES = ("config.json", "tokenizer.json", "model.safetensors")
@@ -254,6 +255,16 @@ DATASETS_HELDOUT: dict[str, DatasetSpec] = {
     "mac-2k": DatasetSpec("mac-2k", "Mac_2k.log", "mac_2k.jsonl"),
     "android-2k": DatasetSpec("android-2k", "Android_2k.log", "android_2k.jsonl"),
     "proxifier-2k": DatasetSpec("proxifier-2k", "Proxifier_2k.log", "proxifier_2k.jsonl"),
+}
+
+# Synthetic multi-line trace logs (scripts/gen-multiline): Java and Python stack
+# traces mixed into one-line application logs. Their queries are
+# "split":"multiline", scored only with --split multiline, at release, never
+# while tuning. The generated files are checked against MULTILINE_CHECKSUMS.
+MULTILINE_CHECKSUMS = ROOT / "test" / "eval" / "multiline-logs.sha256"
+DATASETS_MULTILINE: dict[str, DatasetSpec] = {
+    "java-traces": DatasetSpec("java-traces", "JavaTraces_2k.log", "java_traces.jsonl"),
+    "python-traces": DatasetSpec("python-traces", "PythonTraces_2k.log", "python_traces.jsonl"),
 }
 
 
@@ -508,16 +519,19 @@ def _event_ids(path: Path, lineno: int, raw: object) -> frozenset[str]:
     return frozenset(raw)
 
 
-SPLITS = ("dev", "test", "heldout")
+SPLITS = ("dev", "test", "heldout", "multiline")
 HELDOUT = "heldout"
+MULTILINE = "multiline"
 
 
 def query_split(path: Path, lineno: int, payload: dict) -> str:
-    """The optional "split" of a query line: dev (the default), test, or heldout.
+    """The optional "split" of a query line: dev (the default), test, heldout, or multiline.
 
     Test and held-out queries are frozen: scripts/check-test-split fails when one
     changes, so nesso is not tuned on them without it showing. Held-out queries
-    are scored only when asked for by name (--split heldout).
+    are scored only when asked for by name (--split heldout), and the multi-line
+    trace queries the same way (--split multiline, frozen by
+    scripts/check-multiline-split).
     """
     split = payload.get("split", "dev")
     if split not in SPLITS:
@@ -528,12 +542,14 @@ def query_split(path: Path, lineno: int, payload: dict) -> str:
 def select_split(queries: list, split: str, path: Path) -> list:
     """The queries of one split, or the dev and test queries for split "all".
 
-    "all" never includes held-out queries: they are scored only with --split heldout.
+    "all" never includes held-out or multiline queries: they are scored only with
+    --split heldout or --split multiline.
     """
     if split == "all":
-        chosen = [query for query in queries if query.split != HELDOUT]
+        chosen = [query for query in queries if query.split not in (HELDOUT, MULTILINE)]
         if not chosen:
-            raise SystemExit(f"error: {path} has only held-out queries; score them with --split heldout")
+            only = MULTILINE if any(query.split == MULTILINE for query in queries) else HELDOUT
+            raise SystemExit(f"error: {path} has only {only} queries; score them with --split {only}")
         return chosen
     chosen = [query for query in queries if query.split == split]
     if not chosen:
@@ -2448,15 +2464,19 @@ def parse_datasets(raw: str | None) -> list[DatasetSpec] | None:
         if part == ALL_HELDOUT:
             names.extend(DATASETS_HELDOUT)
             continue
+        if part == ALL_MULTILINE:
+            names.extend(DATASETS_MULTILINE)
+            continue
         if (
             part not in DATASETS_2K
             and part not in DATASETS_FORMATS
             and part not in DATASETS_ENCODED
             and part not in DATASETS_HELDOUT
+            and part not in DATASETS_MULTILINE
         ):
             raise SystemExit(
                 f"error: unknown dataset {part!r}; expected one of "
-                f"{sorted(DATASETS_2K) + sorted(DATASETS_FORMATS) + sorted(DATASETS_ENCODED) + sorted(DATASETS_HELDOUT) + [ALL_2K, ALL_FORMATS, ALL_HELDOUT, SUPPORT_BUNDLE]}"
+                f"{sorted(DATASETS_2K) + sorted(DATASETS_FORMATS) + sorted(DATASETS_ENCODED) + sorted(DATASETS_HELDOUT) + sorted(DATASETS_MULTILINE) + [ALL_2K, ALL_FORMATS, ALL_HELDOUT, ALL_MULTILINE, SUPPORT_BUNDLE]}"
             )
         names.append(part)
     # Preserve order, drop duplicates.
@@ -2467,7 +2487,11 @@ def parse_datasets(raw: str | None) -> list[DatasetSpec] | None:
             continue
         seen.add(name)
         ordered.append(
-            DATASETS_2K.get(name) or DATASETS_FORMATS.get(name) or DATASETS_HELDOUT.get(name) or DATASETS_ENCODED[name]
+            DATASETS_2K.get(name)
+            or DATASETS_FORMATS.get(name)
+            or DATASETS_HELDOUT.get(name)
+            or DATASETS_MULTILINE.get(name)
+            or DATASETS_ENCODED[name]
         )
     return ordered
 
@@ -2486,6 +2510,50 @@ def check_heldout_split(specs: list[DatasetSpec] | None, split: str) -> None:
             f"error: {', '.join(heldout)} {'is' if len(heldout) == 1 else 'are'} held out: scored only at release "
             "with --split heldout, never while tuning"
         )
+
+
+def check_multiline_split(specs: list[DatasetSpec] | None, split: str) -> None:
+    """Multi-line trace datasets go with --split multiline and nothing else."""
+    if specs is None:
+        return
+    multiline = [spec.name for spec in specs if spec.name in DATASETS_MULTILINE]
+    if split == MULTILINE and len(multiline) != len(specs):
+        others = [spec.name for spec in specs if spec.name not in DATASETS_MULTILINE]
+        raise SystemExit(f"error: --split multiline scores only multi-line datasets ({ALL_MULTILINE}); not {', '.join(others)}")
+    if multiline and split != MULTILINE:
+        raise SystemExit(
+            f"error: {', '.join(multiline)} {'is' if len(multiline) == 1 else 'are'} scored only at release "
+            "with --split multiline, never while tuning"
+        )
+
+
+def ensure_generated(spec: DatasetSpec) -> None:
+    """Write a multi-line trace dataset with scripts/gen-multiline when its log or CSV is not there."""
+    if spec.log_path.is_file() and spec.structured_path.is_file():
+        return
+    run_checked([sys.executable, str(ROOT / "scripts" / "gen-multiline"), "--out-dir", str(BENCH_DIR)], label="gen-multiline")
+
+
+def verify_generated(spec: DatasetSpec) -> None:
+    """Refuse a multi-line trace log or CSV that differs from the committed sha256."""
+    try:
+        text = MULTILINE_CHECKSUMS.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise SystemExit(f"error: cannot read {MULTILINE_CHECKSUMS}: {exc}") from exc
+    committed = {parts[1]: parts[0] for parts in (line.split() for line in text.splitlines()) if len(parts) == 2}
+    for path in (spec.log_path, spec.structured_path):
+        expected = committed.get(path.name)
+        if expected is None:
+            raise SystemExit(f"error: {path.name} has no checksum in {MULTILINE_CHECKSUMS.name}")
+        try:
+            actual = hashlib.sha256(path.read_bytes()).hexdigest()
+        except OSError as exc:
+            raise SystemExit(f"error: cannot read {path}: {exc}") from exc
+        if actual != expected:
+            raise SystemExit(
+                f"error: {path} does not match {MULTILINE_CHECKSUMS.name} (sha256 {actual}); "
+                "delete it and run scripts/gen-multiline"
+            )
 
 
 def parse_engines(raw: list[str] | None) -> list[str]:
@@ -4767,7 +4835,8 @@ def main(argv: list[str] | None = None) -> None:
         help="Comma-separated 2k datasets, all-2k, the log-shape datasets (hadoop-2k, openstack-2k, "
         "healthapp-2k), all-formats (maps log, CSV, and query file), the held-out systems (spark-2k, "
         "zookeeper-2k, hpc-2k, windows-2k, mac-2k, android-2k, proxifier-2k) or all-heldout, with --split "
-        "heldout only, hdfs-2k-json (HDFS_2k as JSON lines), "
+        "heldout only, java-traces, python-traces (synthetic multi-line stack traces) or all-multiline, "
+        "with --split multiline only, hdfs-2k-json (HDFS_2k as JSON lines), "
         "or support-bundle "
         "(nesso reads a directory of logs, gz, tar, tgz, and zip files; the others read it decoded); "
         "with --measure/--log-prefix-lines also hdfs-v1,bgl,thunderbird,all-full; "
@@ -4833,9 +4902,10 @@ def main(argv: list[str] | None = None) -> None:
         "--split",
         choices=("all", *SPLITS),
         default="all",
-        help="Score only the dev, test, or held-out queries (default all: dev and test). Tune on dev; test "
+        help="Score only the dev, test, held-out, or multiline queries (default all: dev and test). Tune on dev; test "
         "queries are frozen (scripts/check-test-split) and their rows carry split: test. heldout scores the "
-        "held-out systems (all-heldout) only, at release, never while tuning",
+        "held-out systems (all-heldout) only, at release, never while tuning. multiline scores the synthetic "
+        "multi-line trace logs (all-multiline) only, the same way (frozen by scripts/check-multiline-split)",
     )
     parser.add_argument(
         "--quality-repeat",
@@ -4970,6 +5040,7 @@ def main(argv: list[str] | None = None) -> None:
         else:
             dataset_specs = parse_datasets(args.dataset)
             check_heldout_split(dataset_specs, args.split)
+            check_multiline_split(dataset_specs, args.split)
             if dataset_specs is None:
                 queries = select_split(load_queries(args.queries), args.split, args.queries)
                 if not args.skip_fetch:
@@ -5012,6 +5083,8 @@ def main(argv: list[str] | None = None) -> None:
                         bundle = SupportBundle.load(BUNDLE_DIR)
                     elif not args.skip_fetch and spec.name in DATASETS_ENCODED:
                         ensure_encoded(spec)
+                    elif not args.skip_fetch and spec.name in DATASETS_MULTILINE:
+                        ensure_generated(spec)
                     elif not args.skip_fetch:
                         ensure_inputs(spec.log_path, spec.structured_path, fetch_dataset=spec.name)
                     if not spec.log_path.is_file() or not spec.structured_path.is_file():
@@ -5019,6 +5092,8 @@ def main(argv: list[str] | None = None) -> None:
                             f"error: --log and --structured must exist when --skip-fetch is set "
                             f"({spec.log_path}, {spec.structured_path})"
                         )
+                    if spec.name in DATASETS_MULTILINE:
+                        verify_generated(spec)
                     queries = select_split(load_queries(spec.queries_path), args.split, spec.queries_path)
                     lines = read_log_lines(spec.log_path)
                     event_by_line = load_event_ids(spec.structured_path)

@@ -1,0 +1,665 @@
+#!/usr/bin/env python3
+"""Generate two synthetic service logs whose error records span several lines.
+
+    scripts/gen-multiline [--out-dir build/bench] [--check] [--update]
+
+The data is generated, not collected: no download, no real service, no real
+names. Packages are `com.example.*` and `org.example.*`, Python modules are
+generic (`orders/`, `billing/`, `app/`), hosts end in `.example` or `.internal`,
+and IP addresses come from 10.0.0.0/8 or the documentation ranges. Standard
+library frames (java.base, /usr/lib/python3.11) are real ones.
+
+Two files of 2,000 lines each are written (about 100 error records per file,
+mixed with single-line application noise):
+
+    JavaTraces_2k.log      logback style: `ts LEVEL [thread] logger - message`, then
+                           `java.lang.X: msg`, `\\tat pkg.Class.method(File.java:12)`,
+                           `Caused by: ...`, `\\t... 7 more`
+    PythonTraces_2k.log    logging style: `ts LEVEL logger: message`, then
+                           `Traceback (most recent call last):`, `  File "x.py", line 9, in f`,
+                           the code line, `ValueError: ...`, and the chain separators
+                           "The above exception was the direct cause of the following
+                           exception:" and "During handling of the above exception,
+                           another exception occurred:"
+
+Blank separator lines are left out so that line n of the file is line n for
+every tool. Beside each log come `<log>_structured.csv` (LineId, Date, Time,
+Level, Component, Content, EventId, EventTemplate; every line of an error
+record has that record's EventId, T0001, T0002, ..., and noise lines have N01,
+N02, ...) and `<name>.truth.json` (each record's kind, cause, line span,
+unique root value, and trace id), from which the query labels are checked.
+
+The output depends only on the integer seeds below and the standard library's
+`random.Random.getrandbits`; it is byte-identical across runs and Python 3.10+
+versions. The sha256 of every file is committed in test/eval/multiline-logs.sha256:
+a run writes the files and fails when one differs; --check compares without
+writing, --update rewrites the checksum file after a deliberate change.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import hashlib
+import io
+import json
+import random
+import re
+import sys
+from datetime import datetime, timedelta
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+BENCH_DIR = ROOT / "build" / "bench"
+CHECKSUMS = ROOT / "test" / "eval" / "multiline-logs.sha256"
+
+SEED_JAVA = 4101
+SEED_PYTHON = 4102
+LINES = 2000
+RECORDS = 100
+BASE_TIME = datetime(2023, 3, 14, 9, 0, 0)
+CSV_FIELDS = ["LineId", "Date", "Time", "Level", "Component", "Content", "EventId", "EventTemplate"]
+IP_PREFIXES = ("192.0.2", "198.51.100", "203.0.113")
+TOKEN = "A-Za-z0-9_"
+
+
+class Draw:
+    """The only source of randomness: a private generator read through getrandbits."""
+
+    def __init__(self, seed: int) -> None:
+        self._rng = random.Random(seed)
+        self._seen: set[str] = set()
+
+    def below(self, n: int) -> int:
+        bits = n.bit_length()
+        while True:
+            value = self._rng.getrandbits(bits)
+            if value < n:
+                return value
+
+    def pick(self, items):
+        return items[self.below(len(items))]
+
+    def uid(self) -> str:
+        """A fresh 8-digit hex id, never repeated within one file."""
+        while True:
+            value = "%08x" % self._rng.getrandbits(32)
+            if value not in self._seen:
+                self._seen.add(value)
+                return value
+
+    def shuffled(self, items: list) -> list:
+        items = list(items)
+        for i in range(len(items) - 1, 0, -1):
+            j = self.below(i + 1)
+            items[i], items[j] = items[j], items[i]
+        return items
+
+
+# --- Java ------------------------------------------------------------------
+# A kind is a header message and a chain of (exception, message, frames), the
+# outer exception first. A frame is "package.Class.method|File.java". {root} is
+# the value that appears only in this record, on a line after the header.
+
+HTTP, SCHED, POOL = ("http-nio-8080-exec-", 8), ("scheduler-", 4), ("pool-2-thread-", 6)
+
+# The bottom of every thread's stack, outermost last: Thread.run is always the final frame.
+JAVA_BOTTOMS = (
+    ("java.base/java.util.concurrent.ThreadPoolExecutor.runWorker", "ThreadPoolExecutor.java", 1136),
+    ("java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run", "ThreadPoolExecutor.java", 635),
+    ("java.base/java.lang.Thread.run", "Thread.java", 833),
+)
+
+JAVA_KINDS = (
+    {
+        "name": "storage-timeout", "cause": "network-timeout", "level": "ERROR", "thread": HTTP,
+        "logger": "com.example.orders.OrderRepository", "header": "Unable to save the order update",
+        "root": "{ip}",
+        "chain": (
+            ("org.example.db.StorageException", "could not write the order record",
+             ("com.example.orders.OrderRepository.save|OrderRepository.java",
+              "com.example.orders.OrderService.updateOrder|OrderService.java",
+              "com.example.orders.OrderController.handleUpdate|OrderController.java")),
+            ("java.sql.SQLException", "communication failure with the order database",
+             ("org.example.db.PooledConnection.execute|PooledConnection.java",
+              "org.example.db.StatementRunner.run|StatementRunner.java",
+              "com.example.orders.OrderRepository.save|OrderRepository.java")),
+            ("java.net.SocketTimeoutException", "connect to {root}:5432 timed out after 5000 ms",
+             ("java.base/sun.nio.ch.NioSocketImpl.timedFinishConnect|NioSocketImpl.java",
+              "java.base/java.net.Socket.connect|Socket.java")),
+        ),
+    },
+    {
+        "name": "cache-timeout", "cause": "network-timeout", "level": "WARN", "thread": SCHED,
+        "logger": "com.example.catalog.PriceCache", "header": "Price lookup failed, serving stale data",
+        "root": "{ip}",
+        "chain": (
+            ("org.example.cache.CacheException", "lookup failed for the price table",
+             ("com.example.catalog.PriceCache.fetch|PriceCache.java",
+              "com.example.catalog.PriceService.currentPrice|PriceService.java",
+              "com.example.catalog.PriceRefresher.refreshAll|PriceRefresher.java")),
+            ("java.net.SocketTimeoutException", "read from {root}:6379 timed out after 2000 ms",
+             ("java.base/sun.nio.ch.NioSocketImpl.timedRead|NioSocketImpl.java",
+              "java.base/java.net.Socket.getInputStream|Socket.java")),
+        ),
+    },
+    {
+        "name": "missing-settings", "cause": "missing-file", "level": "ERROR", "thread": HTTP,
+        "logger": "com.example.config.SettingsLoader", "header": "Service could not load its settings",
+        "root": "/etc/example/tenant-{num}.properties",
+        "chain": (
+            ("java.lang.IllegalStateException", "settings are not available",
+             ("com.example.config.SettingsLoader.load|SettingsLoader.java",
+              "com.example.config.SettingsHolder.get|SettingsHolder.java",
+              "com.example.App.start|App.java")),
+            ("java.io.FileNotFoundException", "{root} (No such file or directory)",
+             ("java.base/java.io.FileInputStream.open0|FileInputStream.java",
+              "java.base/java.io.FileInputStream.<init>|FileInputStream.java")),
+        ),
+    },
+    {
+        "name": "null-address", "cause": "null-reference", "level": "ERROR", "thread": HTTP,
+        "logger": "com.example.accounts.ProfileService", "header": "Profile page could not be built",
+        "root": "acct-{num}",
+        "chain": (
+            ("java.lang.NullPointerException", "address missing for {root}",
+             ("com.example.accounts.ProfileService.buildAddress|ProfileService.java",
+              "com.example.accounts.ProfileService.buildPage|ProfileService.java",
+              "com.example.accounts.ProfileController.show|ProfileController.java")),
+        ),
+    },
+    {
+        "name": "bad-invoice-file", "cause": "bad-json", "level": "WARN", "thread": SCHED,
+        "logger": "com.example.billing.InvoiceReader", "header": "Invoice import skipped a file",
+        "root": "inv-{num}",
+        "chain": (
+            ("org.example.billing.ImportException", "invoice file could not be read: /srv/imports/{root}.json",
+             ("com.example.billing.InvoiceReader.readFile|InvoiceReader.java",
+              "com.example.billing.InvoiceImporter.importAll|InvoiceImporter.java",
+              "com.example.billing.ImportJob.run|ImportJob.java")),
+            ("org.example.json.JsonParseException",
+             "Unexpected character ('}' (code 125)): was expecting a value at line 7, column 3",
+             ("org.example.json.Parser.nextValue|Parser.java",
+              "org.example.json.Parser.parseObject|Parser.java",
+              "org.example.json.Parser.parse|Parser.java")),
+        ),
+    },
+    {
+        "name": "retry-exhausted", "cause": "connection-closed", "level": "ERROR", "thread": SCHED,
+        "logger": "com.example.jobs.RetryRunner", "header": "Nightly sync gave up after retries",
+        "root": "feeds-{n3}.example",
+        "chain": (
+            ("org.example.jobs.RetryExhaustedException", "gave up after 5 attempts",
+             ("com.example.jobs.RetryRunner.runWithRetry|RetryRunner.java",
+              "com.example.jobs.NightlySync.execute|NightlySync.java",
+              "com.example.jobs.JobScheduler.fire|JobScheduler.java")),
+            ("java.io.IOException", "remote end {root} closed the connection",
+             ("java.base/sun.nio.ch.SocketChannelImpl.read|SocketChannelImpl.java",
+              "com.example.jobs.RemoteFeed.readBlock|RemoteFeed.java")),
+        ),
+    },
+    {
+        "name": "rejected-task", "cause": "queue-full", "level": "ERROR", "thread": POOL,
+        "logger": "com.example.jobs.WorkerPool", "header": "Task submission was rejected",
+        "root": "{hex}",
+        "chain": (
+            ("java.util.concurrent.RejectedExecutionException",
+             "Task com.example.jobs.ExportTask@{root} rejected from java.util.concurrent.ThreadPoolExecutor"
+             "[Running, pool size = 8, active threads = 8, queued tasks = 200, completed tasks = 4113]",
+             ("java.base/java.util.concurrent.ThreadPoolExecutor$AbortPolicy.rejectedExecution|ThreadPoolExecutor.java",
+              "java.base/java.util.concurrent.ThreadPoolExecutor.execute|ThreadPoolExecutor.java",
+              "com.example.jobs.WorkerPool.submit|WorkerPool.java",
+              "com.example.jobs.ExportScheduler.enqueue|ExportScheduler.java")),
+        ),
+    },
+    {
+        "name": "bad-quantity", "cause": "invalid-number", "level": "ERROR", "thread": HTTP,
+        "logger": "com.example.orders.QuantityParser", "header": "Order line has an invalid quantity",
+        "root": "line-{num}",
+        "chain": (
+            ("org.example.orders.ValidationException", "bad quantity for {root}",
+             ("com.example.orders.QuantityParser.parse|QuantityParser.java",
+              "com.example.orders.OrderService.updateOrder|OrderService.java",
+              "com.example.orders.OrderController.handleUpdate|OrderController.java")),
+            ("java.lang.NumberFormatException", 'For input string: "12,5"',
+             ("java.base/java.lang.NumberFormatException.forInputString|NumberFormatException.java",
+              "java.base/java.lang.Integer.parseInt|Integer.java")),
+        ),
+    },
+    {
+        "name": "wrong-message-type", "cause": "wrong-type", "level": "ERROR", "thread": POOL,
+        "logger": "com.example.messaging.EventConsumer", "header": "Message could not be handled",
+        "root": "msg-{num}",
+        "chain": (
+            ("org.example.messaging.HandlerException", "handler failed for {root}",
+             ("com.example.messaging.EventConsumer.handle|EventConsumer.java",
+              "com.example.messaging.EventLoop.poll|EventLoop.java")),
+            ("java.lang.ClassCastException",
+             "class java.lang.String cannot be cast to class com.example.messaging.OrderEvent "
+             "(java.lang.String is in module java.base of loader 'bootstrap'; "
+             "com.example.messaging.OrderEvent is in unnamed module of loader 'app')",
+             ("com.example.messaging.OrderEventHandler.onMessage|OrderEventHandler.java",
+              "com.example.messaging.EventConsumer.handle|EventConsumer.java")),
+        ),
+    },
+    {
+        "name": "report-denied", "cause": "permission-denied", "level": "ERROR", "thread": SCHED,
+        "logger": "com.example.reports.ReportWriter", "header": "Report could not be written",
+        "root": "tenant-{num}",
+        "chain": (
+            ("org.example.storage.WriteException", "cannot write the report",
+             ("com.example.reports.ReportWriter.write|ReportWriter.java",
+              "com.example.reports.ReportJob.run|ReportJob.java",
+              "com.example.jobs.JobScheduler.fire|JobScheduler.java")),
+            ("java.nio.file.AccessDeniedException", "/var/reports/{root}/summary.pdf",
+             ("java.base/sun.nio.fs.UnixException.translateToIOException|UnixException.java",
+              "java.base/sun.nio.fs.UnixFileSystemProvider.newByteChannel|UnixFileSystemProvider.java")),
+        ),
+    },
+)
+
+# (level, thread, logger, message). {req} is a fresh id on that line only.
+JAVA_NOISE = (
+    ("INFO", HTTP, "com.example.orders.OrderService", "Order update accepted req={req} items={n}"),
+    ("INFO", HTTP, "com.example.orders.OrderService", "Order export completed req={req} rows={n}"),
+    ("DEBUG", SCHED, "com.example.catalog.PriceCache", "Price table refreshed in {ms} ms"),
+    ("INFO", HTTP, "com.example.config.SettingsLoader", "Settings loaded from the default location"),
+    ("WARN", SCHED, "com.example.jobs.RetryRunner", "Sync attempt {a} of 5 did not finish, retrying in {s} s"),
+    ("INFO", POOL, "com.example.jobs.WorkerPool", "Worker pool size=8 active={a} queued={q}"),
+    ("INFO", HTTP, "com.example.accounts.ProfileService", "Profile page built in {ms} ms req={req}"),
+    ("INFO", SCHED, "com.example.billing.InvoiceReader", "Invoice file imported rows={n} req={req}"),
+    ("DEBUG", POOL, "com.example.messaging.EventConsumer", "Message handled in {ms} ms"),
+    ("INFO", SCHED, "com.example.reports.ReportWriter", "Report written ({n} KB)"),
+    ("INFO", HTTP, "com.example.web.HealthCheck", "Health check passed"),
+    ("WARN", POOL, "org.example.db.ConnectionPool", "Connection pool at {p} percent of its limit"),
+    ("INFO", SCHED, "com.example.jobs.JobScheduler", "Scheduled job {job} started"),
+    ("DEBUG", HTTP, "com.example.web.HttpClient", "GET /api/v1/prices returned 200 in {ms} ms"),
+)
+
+# --- Python ----------------------------------------------------------------
+# A kind's chain runs from the first exception raised to the last. A frame is
+# "path|function|code line". link says how the exception is tied to the next one.
+
+PY_SRC = "/srv/app/"
+PY_LIB = "/usr/lib/python3.11/"
+
+PYTHON_KINDS = (
+    {
+        "name": "missing-price", "cause": "missing-key", "level": "ERROR", "logger": "billing.invoice",
+        "header": "Could not build the invoice", "root": "sku-{num}",
+        "chain": (
+            ("KeyError", "'{root}'",
+             (PY_SRC + "orders/views.py|show_invoice|invoice = build_invoice(order)",
+              PY_SRC + "billing/invoice.py|build_invoice|lines = [price_line(item) for item in order.items]",
+              PY_SRC + "billing/pricing.py|price_line|return catalog[item.sku]"), None),
+        ),
+    },
+    {
+        "name": "bad-quantity", "cause": "invalid-value", "level": "ERROR", "logger": "orders.export",
+        "header": "Order line rejected", "root": "line-{num}",
+        "chain": (
+            ("ValueError", "quantity must be positive for {root}",
+             (PY_SRC + "orders/export.py|export_order|validate_line(line)",
+              PY_SRC + "orders/validation.py|validate_line|raise ValueError(f'quantity must be positive for {line.ref}')"), None),
+        ),
+    },
+    {
+        "name": "cache-refused", "cause": "connection-refused", "level": "WARN", "logger": "app.cache",
+        "header": "Cache lookup failed", "root": "{ip}",
+        "chain": (
+            ("ConnectionRefusedError", "[Errno 111] Connection refused by {root}:6379",
+             (PY_SRC + "app/cache/client.py|get|sock = socket.create_connection(self.addr, timeout=2)",
+              PY_LIB + "socket.py|create_connection|sock.connect(sa)|851"), "cause"),
+            ("app.cache.CacheError", "lookup of the price table failed",
+             (PY_SRC + "catalog/prices.py|current_price|return cache.get(key)",
+              PY_SRC + "app/cache/client.py|get|raise CacheError('lookup of the price table failed') from exc"), None),
+        ),
+    },
+    {
+        "name": "unknown-tenant", "cause": "unknown-record", "level": "ERROR", "logger": "app.tenants",
+        "header": "Tenant request failed", "root": "tenant-{num}",
+        "chain": (
+            ("KeyError", "'{root}'",
+             (PY_SRC + "app/tenants/middleware.py|resolve|tenant = registry.lookup(request.tenant_id)",
+              PY_SRC + "app/tenants/registry.py|lookup|return self._tenants[tenant_id]"), "context"),
+            ("app.tenants.UnknownTenant", "no such tenant",
+             (PY_SRC + "app/tenants/middleware.py|resolve|tenant = registry.lookup(request.tenant_id)",
+              PY_SRC + "app/tenants/registry.py|lookup|raise UnknownTenant('no such tenant')"), None),
+        ),
+    },
+    {
+        "name": "batch-missing", "cause": "missing-file", "level": "ERROR", "logger": "app.importer",
+        "header": "Import job aborted", "root": "batch-{num}",
+        "chain": (
+            ("FileNotFoundError", "[Errno 2] No such file or directory: '/var/lib/app/batches/{root}.csv'",
+             (PY_SRC + "app/importer/cli.py|main|run(args.batch)",
+              PY_SRC + "app/importer/reader.py|read_rows|with open(path, newline='') as handle:"), "context"),
+            ("RuntimeError", "could not open the batch",
+             (PY_SRC + "app/importer/cli.py|main|run(args.batch)",
+              PY_SRC + "app/importer/reader.py|read_rows|raise RuntimeError('could not open the batch')"), "cause"),
+            ("app.importer.ImportAborted", "import job aborted",
+             (PY_SRC + "app/importer/cli.py|main|run(args.batch)",
+              PY_SRC + "app/importer/job.py|run|raise ImportAborted('import job aborted') from exc"), None),
+        ),
+    },
+    {
+        "name": "bad-settings-file", "cause": "bad-json", "level": "ERROR", "logger": "app.settings",
+        "header": "Settings file rejected", "root": "cfg-{num}",
+        "chain": (
+            ("json.decoder.JSONDecodeError", "Expecting ',' delimiter: line 4 column 17 (char 88)",
+             (PY_SRC + "app/settings/loader.py|load|data = json.loads(text)",
+              PY_LIB + "json/__init__.py|loads|return _default_decoder.decode(s)|346",
+              PY_LIB + "json/decoder.py|decode|obj, end = self.raw_decode(s, idx=_w(s, 0).end())|337",
+              PY_LIB + "json/decoder.py|raw_decode|obj, end = self.scan_once(s, idx)|353"), "cause"),
+            ("app.settings.SettingsError", "invalid settings file /etc/app/tenants/{root}.json",
+             (PY_SRC + "app/settings/loader.py|load|raise SettingsError(f'invalid settings file {path}') from exc",), None),
+        ),
+    },
+    {
+        "name": "zero-quantity", "cause": "division-by-zero", "level": "ERROR", "logger": "billing.pricing",
+        "header": "Price could not be computed", "root": "item-{num}",
+        "chain": (
+            ("ZeroDivisionError", "division by zero",
+             (PY_SRC + "billing/quote.py|make_quote|price = unit_price(item)",
+              PY_SRC + "billing/pricing.py|unit_price|return total / item.quantity"), "context"),
+            ("billing.pricing.PricingError", "cannot compute the unit price for {root}",
+             (PY_SRC + "billing/quote.py|make_quote|price = unit_price(item)",
+              PY_SRC + "billing/pricing.py|unit_price|raise PricingError(f'cannot compute the unit price for {item.ref}')"), None),
+        ),
+    },
+    {
+        "name": "stock-none", "cause": "type-error", "level": "ERROR", "logger": "orders.stock",
+        "header": "Stock count failed", "root": "wh-{num}",
+        "chain": (
+            ("TypeError", "unsupported operand type(s) for +: 'int' and 'NoneType'",
+             (PY_SRC + "orders/stock.py|count_stock|total += row.on_hand",), "context"),
+            ("orders.stock.StockError", "stock count failed for warehouse {root}",
+             (PY_SRC + "orders/stock.py|count_stock|raise StockError(f'stock count failed for warehouse {warehouse}')",), None),
+        ),
+    },
+    {
+        "name": "worker-silent", "cause": "timeout", "level": "ERROR", "logger": "app.queue",
+        "header": "Job result is not available", "root": "worker-{num}",
+        "chain": (
+            ("TimeoutError", "no reply from {root} within 30 s",
+             (PY_SRC + "app/queue/client.py|wait|reply = future.result(timeout=30)",
+              PY_LIB + "concurrent/futures/_base.py|result|raise TimeoutError()|458"), "cause"),
+            ("app.queue.QueueError", "job result is not available",
+             (PY_SRC + "app/queue/client.py|wait|raise QueueError('job result is not available') from exc",), None),
+        ),
+    },
+    {
+        "name": "report-denied", "cause": "permission-denied", "level": "ERROR", "logger": "reports.render",
+        "header": "Report could not be saved", "root": "folder-{num}",
+        "chain": (
+            ("PermissionError", "[Errno 13] Permission denied: '/var/reports/{root}/summary.pdf'",
+             (PY_SRC + "reports/render.py|save|with open(target, 'wb') as out:",), "cause"),
+            ("reports.render.RenderError", "report could not be saved",
+             (PY_SRC + "reports/render.py|save|raise RenderError('report could not be saved') from exc",), None),
+        ),
+    },
+)
+
+PYTHON_LINKS = {
+    "cause": "The above exception was the direct cause of the following exception:",
+    "context": "During handling of the above exception, another exception occurred:",
+}
+
+PYTHON_NOISE = (
+    ("INFO", "orders.export", "Order export completed req={req} rows={n}"),
+    ("INFO", "orders.export", "Order update accepted req={req} items={n}"),
+    ("DEBUG", "app.cache", "Price table refreshed in {ms} ms"),
+    ("INFO", "app.settings", "Settings loaded from the default location"),
+    ("WARN", "app.importer", "Import attempt {a} of 5 did not finish, retrying in {s} s"),
+    ("INFO", "app.queue", "Queue depth={q} workers=8 busy={a}"),
+    ("INFO", "billing.invoice", "Invoice built in {ms} ms req={req}"),
+    ("INFO", "app.importer", "Batch file imported rows={n} req={req}"),
+    ("DEBUG", "app.tenants", "Tenant resolved in {ms} ms"),
+    ("INFO", "reports.render", "Report saved ({n} KB)"),
+    ("INFO", "app.health", "Health check passed"),
+    ("WARN", "app.db", "Connection pool at {p} percent of its limit"),
+    ("INFO", "app.scheduler", "Scheduled job {job} started"),
+    ("DEBUG", "app.http", "GET /api/v1/prices returned 200 in {ms} ms"),
+)
+
+JOBS = ("nightly-sync", "report-build", "cache-warm", "invoice-import", "stock-count")
+
+
+# --- Building --------------------------------------------------------------
+
+
+def ip_for(d: Draw, n: int) -> str:
+    """A private or documentation-range address that no other record in the file has."""
+    r = n % 4
+    if r == 0:
+        return "10.%d.%d.%d" % (20 + n // 4, d.below(200) + 1, d.below(250) + 1)
+    return "%s.%d" % (IP_PREFIXES[r - 1], n // 4 + 1)
+
+
+def build_record(d: Draw, spec: dict, n: int, java: bool) -> dict:
+    """One error record: its header message and the lines after it."""
+    fields = {"num": 10000 + n * 7 + d.below(7), "n3": "%03d" % n, "ip": ip_for(d, n), "hex": d.uid()}
+    root = spec["root"].format(**fields)
+    trace = d.uid()
+    body: list[str] = []
+    methods: list[str] = []
+    chain = spec["chain"]
+    if java:
+        stack: list[tuple[str, str, int]] = []  # the full stack of the trace one level up
+        for i, (exc, message, frames) in enumerate(chain):
+            body.append(("Caused by: " if i else "") + exc + ": " + message.replace("{root}", root))
+            shown = [(w, s, 20 + d.below(900)) for w, s in (frame.split("|") for frame in frames)]
+            if i == 0:
+                shown.extend(JAVA_BOTTOMS[-(1 + d.below(len(JAVA_BOTTOMS))):])
+                stack = list(shown)
+            else:
+                # The cause was wrapped where the enclosing trace starts. That call is printed with
+                # its own (earlier) line, and the frames below it are the ones both traces share,
+                # which "... N more" counts instead of printing.
+                top = stack[0]
+                if shown and shown[-1][0] == top[0]:
+                    shown.pop()
+                shown.append((top[0], top[1], max(1, top[2] - 1 - d.below(8))))
+                shared = stack[1:]
+                stack = shown + shared
+            for where, source, number in shown:
+                body.append("\tat %s(%s:%d)" % (where, source, number))
+                method = where.rsplit(".", 1)[1]
+                if not where.startswith("java.base/") and method not in methods:
+                    methods.append(method)
+            if i:
+                body.append("\t... %d more" % len(shared))
+    else:
+        lines_seen: dict[tuple[str, str], tuple[str, int]] = {}
+        for i, (exc, message, frames, link) in enumerate(chain):
+            body.append("Traceback (most recent call last):")
+            for frame in frames:
+                parts = frame.split("|")
+                path, func, code = parts[:3]
+                if len(parts) == 4:
+                    number = int(parts[3])  # a standard library line, as in a real traceback
+                elif (path, func) in lines_seen:
+                    # The same call site keeps its line; another statement of the function comes a few lines later.
+                    before_code, before = lines_seen[(path, func)]
+                    number = before if before_code == code else before + 1 + d.below(6)
+                else:
+                    number = 10 + d.below(390)
+                if len(parts) < 4:
+                    lines_seen[(path, func)] = (code, number)
+                body.append('  File "%s", line %d, in %s' % (path, number, func))
+                body.append("    " + code)
+                if not path.startswith(PY_LIB) and func not in methods:
+                    methods.append(func)
+            body.append(exc + ": " + message.replace("{root}", root))
+            if link:
+                body.append(PYTHON_LINKS[link])
+    return {
+        "kind": spec["name"], "cause": spec["cause"], "level": spec["level"], "logger": spec["logger"],
+        "thread": spec.get("thread"), "header": spec["header"] + " trace=" + trace, "body": body,
+        "root": root, "trace": trace, "methods": methods,
+    }
+
+
+def noise_message(d: Draw, template: str) -> str:
+    values = {
+        "n": d.below(500) + 1, "ms": d.below(900) + 3, "a": d.below(4) + 1, "s": 2 ** d.below(5),
+        "q": d.below(200), "p": 70 + d.below(29), "job": d.pick(JOBS),
+        "req": d.uid() if "{req}" in template else "",
+    }
+    return template.format(**values)
+
+
+def build_log(seed: int, java: bool) -> tuple[list[dict], dict]:
+    """The rows of one log and its truth: records interleaved with noise, LINES lines in all."""
+    d = Draw(seed)
+    kinds = JAVA_KINDS if java else PYTHON_KINDS
+    noise_kinds = JAVA_NOISE if java else PYTHON_NOISE
+    order = d.shuffled([i % len(kinds) for i in range(RECORDS)])
+    records = [build_record(d, kinds[kind], n, java) for n, kind in enumerate(order)]
+    noise_left = LINES - sum(1 + len(record["body"]) for record in records)
+    if noise_left < 0:
+        raise SystemExit("error: the records are longer than the log")
+    rows: list[dict] = []
+    truth_records: list[dict] = []
+    req_lines: list[dict] = []
+    moment = BASE_TIME
+    next_record = 0
+    while next_record < len(records) or noise_left:
+        left = len(records) - next_record
+        moment += timedelta(milliseconds=20 + d.below(4000))
+        stamp = (moment.strftime("%Y-%m-%d"), moment.strftime("%H:%M:%S") + ",%03d" % (moment.microsecond // 1000))
+        if left and (noise_left == 0 or d.below(left + noise_left) < left):
+            record = records[next_record]
+            next_record += 1
+            event = "T%04d" % next_record
+            template = "trace:" + record["kind"]
+            if java:
+                prefix, count = record["thread"]
+                where = "[%s%d]" % (prefix, 1 + d.below(count))
+                head = "%s %s %s %s - %s" % (" ".join(stamp), record["level"], where, record["logger"], record["header"])
+            else:
+                head = "%s %s %s: %s" % (" ".join(stamp), record["level"], record["logger"], record["header"])
+            first = len(rows) + 1
+            rows.append(row(head, stamp, record["level"], record["logger"], record["header"], event, template))
+            for text in record["body"]:
+                rows.append(row(text, ("", ""), "", "", text, event, template))
+            truth_records.append({
+                "id": event, "kind": record["kind"], "cause": record["cause"], "first_line": first,
+                "last_line": len(rows), "root": record["root"], "trace": record["trace"],
+                "methods": record["methods"],
+            })
+        else:
+            noise_left -= 1
+            kind_index = d.below(len(noise_kinds))
+            entry = noise_kinds[kind_index]
+            template = entry[-1]
+            message = noise_message(d, template)
+            if java:
+                level, (thread, count), logger = entry[0], entry[1], entry[2]
+                where = "[%s%d]" % (thread, 1 + d.below(count))
+                head = "%s %s %s %s - %s" % (" ".join(stamp), level, where, logger, message)
+            else:
+                level, logger = entry[0], entry[1]
+                head = "%s %s %s: %s" % (" ".join(stamp), level, logger, message)
+            event = "N%02d" % (kind_index + 1)
+            rows.append(row(head, stamp, level, logger, message, event, re.sub(r"\{\w+\}", "<*>", template)))
+            if "{req}" in template:
+                req_lines.append({"line": len(rows), "req": message.split("req=")[1].split()[0]})
+    truth = {"seed": seed, "lines": len(rows), "records": truth_records, "request_lines": req_lines}
+    return rows, truth
+
+
+def row(text, stamp, level, component, content, event, template) -> dict:
+    return {"text": text, "date": stamp[0], "time": stamp[1], "level": level, "component": component,
+            "content": content, "event": event, "template": template}
+
+
+def token_lines(rows: list[dict], token: str) -> list[int]:
+    """1-based numbers of the lines holding token as a whole token."""
+    pattern = re.compile("(?<![%s])%s(?![%s])" % (TOKEN, re.escape(token), TOKEN))
+    return [number for number, line in enumerate(rows, start=1) if token in line["text"] and pattern.search(line["text"])]
+
+
+def validate(rows: list[dict], truth: dict) -> None:
+    """Every record's unique values occur only where they belong, so the labels are exact."""
+    seen: set[str] = set()
+    for record in truth["records"]:
+        for value in (record["root"], record["trace"]):
+            if value in seen:
+                raise SystemExit(f"error: unique value {value} repeats")
+            seen.add(value)
+        inside = range(record["first_line"] + 1, record["last_line"] + 1)
+        root_lines = token_lines(rows, record["root"])
+        if not root_lines or any(number not in inside for number in root_lines):
+            raise SystemExit(f"error: root value {record['root']} is misplaced (lines {root_lines})")
+        if token_lines(rows, record["trace"]) != [record["first_line"]]:
+            raise SystemExit(f"error: trace id {record['trace']} is misplaced")
+
+
+def render(rows: list[dict], truth: dict, log_name: str) -> dict[str, bytes]:
+    log = "".join(line["text"] + "\n" for line in rows)
+    buffer = io.StringIO(newline="")
+    writer = csv.writer(buffer, lineterminator="\n")
+    writer.writerow(CSV_FIELDS)
+    for number, line in enumerate(rows, start=1):
+        writer.writerow([number, line["date"], line["time"], line["level"], line["component"], line["content"],
+                         line["event"], line["template"]])
+    truth_name = log_name.removesuffix(".log") + ".truth.json"
+    return {
+        log_name: log.encode("ascii"),
+        log_name + "_structured.csv": buffer.getvalue().encode("ascii"),
+        truth_name: (json.dumps(truth, sort_keys=True, indent=1) + "\n").encode("ascii"),
+    }
+
+
+def generate() -> dict[str, bytes]:
+    """Every output file, by name."""
+    files: dict[str, bytes] = {}
+    for name, seed, java in (("JavaTraces_2k.log", SEED_JAVA, True), ("PythonTraces_2k.log", SEED_PYTHON, False)):
+        rows, truth = build_log(seed, java)
+        if len(rows) != LINES:
+            raise SystemExit(f"error: {name} has {len(rows)} lines, not {LINES}")
+        validate(rows, truth)
+        files.update(render(rows, truth, name))
+    return files
+
+
+def checksum_lines(files: dict[str, bytes]) -> str:
+    return "".join(f"{hashlib.sha256(files[name]).hexdigest()}  {name}\n" for name in sorted(files))
+
+
+def read_checksums(path: Path = CHECKSUMS) -> dict[str, str]:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise SystemExit(f"error: cannot read {path}: {exc}") from exc
+    return {parts[1]: parts[0] for parts in (line.split() for line in text.splitlines()) if len(parts) == 2}
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--out-dir", type=Path, default=BENCH_DIR, help="Where to write the files (default build/bench)")
+    parser.add_argument("--check", action="store_true", help="Compare with the committed checksums without writing")
+    parser.add_argument("--update", action="store_true", help="Rewrite the committed checksums")
+    args = parser.parse_args(argv)
+    files = generate()
+    if args.update:
+        CHECKSUMS.write_text(checksum_lines(files), encoding="utf-8")
+        print(f"wrote {CHECKSUMS}")
+    if not args.check:
+        args.out_dir.mkdir(parents=True, exist_ok=True)
+        for name, data in files.items():
+            (args.out_dir / name).write_bytes(data)
+        print(f"wrote {len(files)} files to {args.out_dir}")
+    committed = read_checksums()
+    bad = [name for name, data in files.items() if committed.get(name) != hashlib.sha256(data).hexdigest()]
+    if bad:
+        print(f"error: generated output differs from {CHECKSUMS.name}: {', '.join(sorted(bad))}; "
+              "if the change is intended, run scripts/gen-multiline --update", file=sys.stderr)
+        return 1
+    print(f"ok: {len(files)} files match {CHECKSUMS.name}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

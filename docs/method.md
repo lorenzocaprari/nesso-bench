@@ -46,6 +46,18 @@ for each tool is in [eval.md](eval.md).
    fails on any edit. Once a release result on them is read, ranking changes that follow are
    informed by it, so a large change after that should be checked on a new held-out group.
 
+9. **Multi-line traces are synthetic and scored only at release.** Loghub's samples are almost
+   all single-line, so they cannot show what a search loses on a record that spans lines: an
+   exception message on one line, and its frames and `Caused by:` or chained-exception lines
+   below it. `scripts/gen-multiline` writes a Java and a Python service log with such records
+   mixed into one-line messages (`--dataset all-multiline`). The data is generated from fixed
+   seeds, not collected, with invented package, module, and host names, and its sha256 is
+   committed; `eval-retrieval` refuses a copy that differs. Its queries (`"split":"multiline"`)
+   were written from the generator's ground truth without running nesso, are scored with
+   `eval-retrieval --dataset all-multiline --split multiline` when a release is measured and
+   at no other time, and are frozen in `test/eval/multiline-split.sha256` by
+   `scripts/check-multiline-split`. The default and `dev` runs never include them.
+
 ## Limits
 
 - **Who wrote the queries.** The Loghub 2k query sets and their phrasings were written by the
@@ -54,6 +66,11 @@ for each tool is in [eval.md](eval.md).
   structured CSV, but the choice of what to ask is ours. The needle windows are different: relevance is the alert category the system
   administrators tagged, not our judgement. Independent review or additional queries from
   outside the project would make the quality claims stronger, and would be stated here.
+- **Synthetic traces are cleaner than real ones.** The multi-line logs (rule 9) have ten record
+  kinds per language, tidy formats, and values that are unique by construction. Real traces are
+  messier, so these numbers show what single-line search loses on records that span lines, not how
+  nesso ranks production logs. They are scored by line, so a result that returns ten lines of one
+  record is not told apart from one that returns lines of ten records.
 - **Small sets and correlated queries.** Most classes have few queries, so many margins are ties.
   Queries on the same event or alert are not independent evidence, and the pooled interval treats
   them as if they were, so it is narrower than it should be for datasets with few templates
