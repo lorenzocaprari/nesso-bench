@@ -1,0 +1,691 @@
+#!/usr/bin/env python3
+"""Scripted agent tasks on the OpenTelemetry demo set: `nesso mcp` against grep, no language model.
+
+    scripts/eval-agent-tasks --binary PATH [--tasks FILE ...] [--data-dir DIR] [--out report.json]
+                             [--markdown report.md] [--timeout SECONDS]
+
+Each task names a fault of test/eval/otel-demo/faults.json, a dataset (the derived OTLP file or the
+container log from scripts/derive-otel-demo-labels), one fixed grep command, and one or more fixed
+scripted tool calls. Nothing chooses a step: the order in the task file is the order of the calls.
+
+  nesso arm  starts `nesso mcp` once, sends initialize, notifications/initialized, then every tools/call
+             of every task in file order, and parses the rows of each result.
+  grep arm   runs the task's pattern(s) through `grep -n -a` with LC_ALL=C over the same file.
+
+Per task and arm it records whether a line that labels.json marks as showing the fault is returned, the
+1-based position of the first such line among the returned rows, the number of rows, and the bytes the
+caller gets: the UTF-8 bytes of the tool result text for nesso (the text blocks of one call joined by one
+newline, summed over the calls of the task), the stdout bytes for grep. Bytes stand in for tokens; nothing
+else is measured, and no pass bar is set. The report has no timestamps and no paths, so the same inputs
+and the same server give the same bytes.
+
+The scorer refuses while manifest.json says "placeholder": nothing has been captured. Passing --manifest,
+--faults, --data-dir and --tasks of a test fixture is the only way to run before a capture exists.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import queue
+import re
+import statistics
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+OTEL = ROOT / "test" / "eval" / "otel-demo"
+DEFAULT_TASKS = "test/eval/otel-demo/tasks/*.jsonl"
+DEFAULT_MANIFEST = OTEL / "manifest.json"
+DEFAULT_FAULTS = OTEL / "faults.json"
+DEFAULT_DATA_DIR = ROOT / "build" / "bench" / "otel-demo"
+
+SCHEMA_VERSION = 1
+PROTOCOL_VERSION = "2025-11-25"
+CLIENT_NAME = "eval-agent-tasks"
+TOOLS = ("overview", "grep", "search")
+MODES = ("auto", "hybrid", "dense", "lexical")
+DATASETS = {
+    "otlp": ("otel_demo_otlp.jsonl", "otlp_lines"),
+    "containers": ("otel_demo_containers.log", "container_lines"),
+}
+MAX_STEPS = 8
+MAX_PATTERNS = 8
+TOP_K_MAX = 1000
+STDERR_KEEP = 4096
+ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+
+TASK_KEYS = {"id", "fault", "dataset", "grep", "steps"}
+GREP_KEYS = {"pattern", "ignore_case", "fixed"}
+STEP_KEYS = {"tool", "top_k", "query", "index", "mode", "privacy"}
+
+
+class UsageError(Exception):
+    """A bad argument, task file, or input: exit status 2."""
+
+
+class McpError(Exception):
+    """The server did not answer as the script needs. The text is fixed so reports stay stable."""
+
+
+# ---------------------------------------------------------------------------------------------
+# Task file
+
+
+def _is_int(value: object) -> bool:
+    return type(value) is int
+
+
+def _clean_text(value: object) -> bool:
+    return isinstance(value, str) and value != "" and "\x00" not in value
+
+
+def _keys(payload: dict, required: set[str], optional: set[str], where: str) -> None:
+    unknown = sorted(set(payload) - required - optional)
+    if unknown:
+        raise UsageError(f"{where}: unknown key {unknown[0]!r}")
+    missing = sorted(required - set(payload))
+    if missing:
+        raise UsageError(f"{where}: missing {missing[0]}")
+
+
+def _parse_grep(spec: object, where: str) -> dict:
+    if not isinstance(spec, dict):
+        raise UsageError(f"{where}: grep must be an object")
+    _keys(spec, {"pattern"}, GREP_KEYS - {"pattern"}, f"{where}: grep")
+    pattern = spec["pattern"]
+    patterns = pattern if isinstance(pattern, list) else [pattern]
+    if not 1 <= len(patterns) <= MAX_PATTERNS:
+        raise UsageError(f"{where}: grep.pattern must be a string or a list of 1 to {MAX_PATTERNS} strings")
+    for item in patterns:
+        if not _clean_text(item) or "\n" in item:
+            raise UsageError(f"{where}: grep.pattern must hold non-empty single-line strings")
+    for key in ("ignore_case", "fixed"):
+        if key in spec and not isinstance(spec[key], bool):
+            raise UsageError(f"{where}: grep.{key} must be true or false")
+    return {"patterns": list(patterns), "ignore_case": spec.get("ignore_case", False), "fixed": spec.get("fixed", False)}
+
+
+def _parse_step(step: object, where: str) -> dict:
+    if not isinstance(step, dict):
+        raise UsageError(f"{where}: a step must be an object")
+    _keys(step, {"tool", "top_k"}, STEP_KEYS - {"tool", "top_k"}, where)
+    tool = step["tool"]
+    if tool not in TOOLS:
+        raise UsageError(f"{where}: tool must be one of {', '.join(TOOLS)}")
+    top_k = step["top_k"]
+    if not _is_int(top_k) or not 1 <= top_k <= TOP_K_MAX:
+        raise UsageError(f"{where}: top_k must be an integer from 1 to {TOP_K_MAX}")
+    if tool == "overview":
+        for key in ("query", "index", "mode"):
+            if key in step:
+                raise UsageError(f"{where}: {key} is not an argument of overview")
+    else:
+        if not _clean_text(step.get("query")):
+            raise UsageError(f"{where}: {tool} needs a non-empty query")
+        if "mode" in step and step["mode"] not in MODES:
+            raise UsageError(f"{where}: mode must be one of {', '.join(MODES)}")
+    if tool == "search":
+        index = step.get("index")
+        if not _clean_text(index):
+            raise UsageError(f"{where}: search needs index, a path inside the data directory")
+        parts = Path(index).parts
+        if Path(index).is_absolute() or ".." in parts:
+            raise UsageError(f"{where}: index must be a relative path without '..'")
+    elif "index" in step:
+        raise UsageError(f"{where}: index is an argument of search only")
+    if "privacy" in step and not isinstance(step["privacy"], bool):
+        raise UsageError(f"{where}: privacy must be true or false")
+    return dict(step)
+
+
+def parse_tasks(text: str, source: str, fault_ids: set[str], seen: set[str]) -> list[dict]:
+    """Strictly validated tasks of one JSONL file; `seen` carries the ids of earlier files."""
+    tasks: list[dict] = []
+    for number, raw in enumerate(text.splitlines(), start=1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        where = f"{source}:{number}"
+        try:
+            payload = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise UsageError(f"{where}: invalid JSON: {exc.msg}") from exc
+        if not isinstance(payload, dict):
+            raise UsageError(f"{where}: expected a JSON object")
+        _keys(payload, TASK_KEYS, set(), where)
+        task_id = payload["id"]
+        if not isinstance(task_id, str) or not ID_RE.match(task_id):
+            raise UsageError(f"{where}: id must match {ID_RE.pattern}")
+        if task_id in seen:
+            raise UsageError(f"{where}: duplicate id {task_id!r}")
+        if payload["fault"] not in fault_ids:
+            raise UsageError(f"{where}: fault {payload['fault']!r} is not in faults.json")
+        if payload["dataset"] not in DATASETS:
+            raise UsageError(f"{where}: dataset must be one of {', '.join(sorted(DATASETS))}")
+        steps = payload["steps"]
+        if not isinstance(steps, list) or not 1 <= len(steps) <= MAX_STEPS:
+            raise UsageError(f"{where}: steps must be a list of 1 to {MAX_STEPS} steps")
+        seen.add(task_id)
+        tasks.append(
+            {
+                "id": task_id,
+                "fault": payload["fault"],
+                "dataset": payload["dataset"],
+                "grep": _parse_grep(payload["grep"], where),
+                "steps": [_parse_step(step, f"{where}: step {index}") for index, step in enumerate(steps, start=1)],
+            }
+        )
+    return tasks
+
+
+def load_json(path: Path, what: str) -> dict:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise UsageError(f"cannot read {what} {path}: {exc}") from exc
+    if not isinstance(payload, dict):
+        raise UsageError(f"{what} {path} must be a JSON object")
+    return payload
+
+
+def write_bytes(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+
+
+def sha256_of(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+# ---------------------------------------------------------------------------------------------
+# nesso arm: an MCP session over stdio
+
+
+class McpSession:
+    """One `nesso mcp` subprocess. Requests are answered one at a time, each with a deadline."""
+
+    def __init__(self, argv: list[str], timeout: float, shutdown_timeout: float) -> None:
+        self.timeout = timeout
+        self.shutdown_timeout = shutdown_timeout
+        self.next_id = 1
+        self.lines: queue.Queue[bytes | None] = queue.Queue()
+        self.stderr = bytearray()
+        self.shutdown = "not started"
+        self.exit_code: int | None = None
+        try:
+            self.proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
+        except OSError as exc:
+            raise McpError("cannot start the server") from exc
+        self.threads = [
+            threading.Thread(target=self._read_stdout, daemon=True),
+            threading.Thread(target=self._read_stderr, daemon=True),
+        ]
+        for thread in self.threads:
+            thread.start()
+
+    def _read_stdout(self) -> None:
+        stream = self.proc.stdout
+        assert stream is not None
+        with stream:
+            for line in iter(stream.readline, b""):
+                self.lines.put(line)
+        self.lines.put(None)
+
+    def _read_stderr(self) -> None:
+        stream = self.proc.stderr
+        assert stream is not None
+        with stream:
+            for chunk in iter(lambda: stream.read(4096), b""):
+                self.stderr += chunk
+                del self.stderr[:-STDERR_KEEP]
+
+    def _send(self, message: dict) -> None:
+        data = json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n"
+        try:
+            assert self.proc.stdin is not None
+            self.proc.stdin.write(data)
+            self.proc.stdin.flush()
+        except (BrokenPipeError, OSError, ValueError) as exc:
+            raise McpError("the server closed its input") from exc
+
+    def notify(self, method: str) -> None:
+        self._send({"jsonrpc": "2.0", "method": method})
+
+    def request(self, method: str, params: dict) -> dict:
+        request_id = self.next_id
+        self.next_id += 1
+        self._send({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
+        deadline = time.monotonic() + self.timeout
+        while True:
+            try:
+                raw = self.lines.get(timeout=max(0.0, deadline - time.monotonic()))
+            except queue.Empty:
+                raise McpError("timeout") from None
+            if raw is None:
+                raise McpError("the server exited before it answered")
+            text = raw.strip()
+            if not text:
+                continue
+            try:
+                message = json.loads(text.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                raise McpError("the response is not valid JSON") from None
+            if not isinstance(message, dict):
+                raise McpError("the response is not a JSON object")
+            if message.get("jsonrpc") != "2.0":
+                raise McpError("the response is not JSON-RPC 2.0")
+            if message.get("id") != request_id or type(message.get("id")) is not int:
+                raise McpError("the response id does not match the request")
+            if "error" in message:
+                error = message["error"]
+                code = error.get("code") if isinstance(error, dict) else None
+                detail = error.get("message") if isinstance(error, dict) else None
+                raise McpError(f"JSON-RPC error {code}: {str(detail)[:200]}")
+            result = message.get("result")
+            if not isinstance(result, dict):
+                raise McpError("the response has no result object")
+            return result
+
+    def initialize(self) -> dict:
+        result = self.request(
+            "initialize",
+            {"protocolVersion": PROTOCOL_VERSION, "capabilities": {}, "clientInfo": {"name": CLIENT_NAME, "version": "1"}},
+        )
+        capabilities = result.get("capabilities")
+        if not isinstance(capabilities, dict) or "tools" not in capabilities:
+            raise McpError("the server does not declare the tools capability")
+        self.notify("notifications/initialized")
+        info = result.get("serverInfo")
+        if isinstance(info, dict):
+            return {key: info[key] for key in ("name", "version") if isinstance(info.get(key), str)}
+        return {}
+
+    def call_tool(self, name: str, arguments: dict) -> tuple[list[str], bool]:
+        """The text blocks of a tools/call result and its isError flag."""
+        result = self.request("tools/call", {"name": name, "arguments": arguments})
+        content = result.get("content")
+        if not isinstance(content, list):
+            raise McpError("the result has no content list")
+        texts: list[str] = []
+        for block in content:
+            if not isinstance(block, dict) or block.get("type") != "text" or not isinstance(block.get("text"), str):
+                raise McpError("a content block is not a text block")
+            texts.append(block["text"])
+        is_error = result.get("isError", False)
+        if not isinstance(is_error, bool):
+            raise McpError("isError is not a boolean")
+        return texts, is_error
+
+    def close(self) -> None:
+        """Close stdin, wait, then terminate, then kill."""
+        if self.proc.stdin is not None:
+            try:
+                self.proc.stdin.close()
+            except OSError:
+                pass
+        try:
+            self.exit_code = self.proc.wait(timeout=self.shutdown_timeout)
+            self.shutdown = "exited"
+        except subprocess.TimeoutExpired:
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=self.shutdown_timeout)
+                self.shutdown = "terminated"
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait()
+                self.shutdown = "killed"
+        for thread in self.threads:
+            thread.join(timeout=2)
+
+    def stderr_text(self) -> str:
+        return bytes(self.stderr).decode("utf-8", errors="replace")
+
+
+def step_arguments(step: dict, data_file: Path, data_dir: Path) -> dict:
+    arguments: dict = {}
+    if step["tool"] == "search":
+        arguments["query"] = step["query"]
+        arguments["index"] = str(data_dir / step["index"])
+    elif step["tool"] == "grep":
+        arguments["query"] = step["query"]
+        arguments["files"] = [str(data_file)]
+    else:
+        arguments["files"] = [str(data_file)]
+    arguments["top_k"] = step["top_k"]
+    for key in ("mode", "privacy"):
+        if key in step:
+            arguments[key] = step[key]
+    return arguments
+
+
+def rows_of(texts: list[str]) -> list[tuple[str, int]]:
+    """(file name, line) of every block that is a JSON row with a source and a line."""
+    rows: list[tuple[str, int]] = []
+    for text in texts:
+        try:
+            row = json.loads(text)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(row, dict) and isinstance(row.get("source"), str) and _is_int(row.get("line")):
+            rows.append((os.path.basename(row["source"]), row["line"]))
+    return rows
+
+
+def text_bytes(texts: list[str]) -> int:
+    return len("\n".join(texts).encode("utf-8"))
+
+
+def run_nesso_task(session: McpSession, task: dict, data_file: Path, data_dir: Path) -> tuple[list[tuple[str, int]], int, str | None]:
+    """Rows, bytes and an error text (None when every call returned a result)."""
+    rows: list[tuple[str, int]] = []
+    total = 0
+    for index, step in enumerate(task["steps"], start=1):
+        try:
+            texts, is_error = session.call_tool(step["tool"], step_arguments(step, data_file, data_dir))
+        except McpError as exc:
+            return rows, total, f"step {index}: {exc}"
+        total += text_bytes(texts)
+        if is_error:
+            return rows, total, f"step {index}: the tool returned an error result"
+        rows += rows_of(texts)
+    return rows, total, None
+
+
+# ---------------------------------------------------------------------------------------------
+# grep arm
+
+
+def grep_command(spec: dict, path: Path) -> list[str]:
+    command = ["grep", "-n", "-a"]
+    if spec["fixed"]:
+        command.append("-F")
+    if spec["ignore_case"]:
+        command.append("-i")
+    for pattern in spec["patterns"]:
+        command += ["-e", pattern]
+    return command + ["--", str(path)]
+
+
+def run_grep_task(spec: dict, path: Path, timeout: float) -> tuple[list[tuple[str, int]], int, str | None]:
+    env = {"LC_ALL": "C", "PATH": os.environ.get("PATH", "/usr/bin:/bin")}
+    try:
+        completed = subprocess.run(grep_command(spec, path), capture_output=True, env=env, timeout=timeout, check=False)
+    except subprocess.TimeoutExpired:
+        return [], 0, "timeout"
+    except OSError:
+        return [], 0, "cannot run grep"
+    if completed.returncode not in (0, 1):
+        return [], len(completed.stdout), f"grep exited with status {completed.returncode}"
+    rows: list[tuple[str, int]] = []
+    for raw in completed.stdout.split(b"\n"):
+        head, colon, _ = raw.partition(b":")
+        if colon and head.isdigit():
+            rows.append((path.name, int(head)))
+    return rows, len(completed.stdout), None
+
+
+# ---------------------------------------------------------------------------------------------
+# Scoring
+
+
+def score_arm(rows: list[tuple[str, int]], size: int, error: str | None, data_name: str, labelled: set[int]) -> dict:
+    ordered: list[tuple[str, int]] = []
+    seen: set[tuple[str, int]] = set()
+    for row in rows:
+        if row not in seen:
+            seen.add(row)
+            ordered.append(row)
+    first = next(
+        (position for position, (name, line) in enumerate(ordered, start=1) if name == data_name and line in labelled),
+        None,
+    )
+    result = {
+        "status": "ok" if error is None else "error",
+        "fault_line_returned": first is not None,
+        "first_fault_line_position": first,
+        "rows_returned": len(ordered),
+        "bytes": size,
+    }
+    if error is not None:
+        result["error"] = error
+    return result
+
+
+def compare(nesso: dict, grep: dict) -> str:
+    """Hit first, then fewer bytes. Two misses tie."""
+    if nesso["fault_line_returned"] != grep["fault_line_returned"]:
+        return "win" if nesso["fault_line_returned"] else "loss"
+    if not nesso["fault_line_returned"] or nesso["bytes"] == grep["bytes"]:
+        return "tie"
+    return "win" if nesso["bytes"] < grep["bytes"] else "loss"
+
+
+def median_value(values: list[int]) -> int | float:
+    if not values:
+        return 0
+    middle = statistics.median(values)
+    return int(middle) if middle == int(middle) else middle
+
+
+def summarize(tasks: list[dict]) -> dict:
+    summary: dict = {"tasks": len(tasks)}
+    for arm in ("nesso", "grep"):
+        sizes = [task[arm]["bytes"] for task in tasks]
+        summary[arm] = {
+            "tasks_with_fault_line": sum(1 for task in tasks if task[arm]["fault_line_returned"]),
+            "errors": sum(1 for task in tasks if task[arm]["status"] == "error"),
+            "total_bytes": sum(sizes),
+            "median_bytes": median_value(sizes),
+        }
+    summary["paired_nesso_vs_grep"] = {name: sum(1 for task in tasks if task["paired"] == name) for name in ("win", "tie", "loss")}
+    return summary
+
+
+def render_json(report: dict) -> str:
+    return json.dumps(report, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+
+
+def render_markdown(report: dict) -> str:
+    def cell(arm: dict) -> str:
+        position = arm["first_fault_line_position"]
+        return f"{'yes' if arm['fault_line_returned'] else 'no'} | {position if position is not None else '-'} | {arm['bytes']}"
+
+    lines = [
+        "| task | fault | dataset | nesso hit | nesso position | nesso bytes | grep hit | grep position | grep bytes | paired |",
+        "| --- | --- | --- | --- | ---: | ---: | --- | ---: | ---: | --- |",
+    ]
+    for task in report["tasks"]:
+        lines.append(f"| {task['id']} | {task['fault']} | {task['dataset']} | {cell(task['nesso'])} | {cell(task['grep'])} | {task['paired']} |")
+    summary = report["summary"]
+    paired = summary["paired_nesso_vs_grep"]
+    lines += [
+        "",
+        "| arm | tasks with fault line | errors | total bytes | median bytes |",
+        "| --- | ---: | ---: | ---: | ---: |",
+    ]
+    for arm in ("nesso", "grep"):
+        row = summary[arm]
+        lines.append(f"| {arm} | {row['tasks_with_fault_line']} / {summary['tasks']} | {row['errors']} | {row['total_bytes']} | {row['median_bytes']} |")
+    lines += ["", f"Paired per task, nesso against grep: {paired['win']} win, {paired['tie']} tie, {paired['loss']} loss.", ""]
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------------------------
+# Run
+
+
+def resolve_binary(value: str | None) -> str:
+    chosen = value or os.environ.get("NESSO_BINARY")
+    if not chosen:
+        raise UsageError("no nesso binary: pass --binary or set NESSO_BINARY (`nesso mcp` is not in a release yet)")
+    path = Path(chosen)
+    if not path.is_file() or not os.access(path, os.X_OK):
+        raise UsageError(f"nesso binary {chosen} is not an executable file")
+    return str(path.resolve())
+
+
+def collect_tasks(paths: list[Path], fault_ids: set[str]) -> tuple[list[dict], list[dict]]:
+    tasks: list[dict] = []
+    files: list[dict] = []
+    seen: set[str] = set()
+    for path in paths:
+        try:
+            data = path.read_bytes()
+            text = data.decode("utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            raise UsageError(f"cannot read task file {path}: {exc}") from exc
+        tasks += parse_tasks(text, path.name, fault_ids, seen)
+        files.append({"name": path.name, "sha256": hashlib.sha256(data).hexdigest()})
+    return tasks, files
+
+
+def run(args: argparse.Namespace) -> tuple[dict, bool]:
+    """The report and whether any arm errored."""
+    manifest = load_json(args.manifest, "manifest")
+    if manifest.get("status") == "placeholder":
+        raise UsageError(
+            "the OpenTelemetry demo dataset is a placeholder: nothing has been captured, so there is nothing to score. "
+            "Pass a fixture --manifest, --faults, --data-dir and --tasks to test the runner."
+        )
+    if manifest.get("status") != "captured":
+        raise UsageError(f"{args.manifest}: status must be \"captured\"")
+    faults = load_json(args.faults, "faults file").get("faults")
+    if not isinstance(faults, list) or not all(isinstance(item, dict) and isinstance(item.get("id"), str) for item in faults):
+        raise UsageError(f"{args.faults}: faults must be a list of objects with an id")
+    fault_ids = {item["id"] for item in faults}
+
+    task_paths = [Path(item) for item in args.tasks] if args.tasks else sorted(ROOT.glob(DEFAULT_TASKS))
+    tasks, task_files = collect_tasks(task_paths, fault_ids)
+    if not tasks:
+        raise UsageError("no tasks to score: the task files hold none")
+
+    labels_path = args.data_dir / "labels.json"
+    labels = load_json(labels_path, "labels file")
+    label_faults = labels.get("faults")
+    if not isinstance(label_faults, dict):
+        raise UsageError(f"{labels_path}: faults must be an object")
+    datasets: dict[str, Path] = {}
+    for task in tasks:
+        entry = label_faults.get(task["fault"])
+        if not isinstance(entry, dict) or entry.get("status") != "captured":
+            raise UsageError(f"task {task['id']}: fault {task['fault']!r} is not captured in {labels_path}")
+        key = DATASETS[task["dataset"]][1]
+        lines = entry.get(key)
+        if not isinstance(lines, list) or not all(_is_int(item) and item >= 1 for item in lines):
+            raise UsageError(f"task {task['id']}: {labels_path} has no valid {key} for {task['fault']!r}")
+        datasets[task["dataset"]] = args.data_dir / DATASETS[task["dataset"]][0]
+        if not datasets[task["dataset"]].is_file():
+            raise UsageError(f"task {task['id']}: missing data file {datasets[task['dataset']]}")
+        for step in task["steps"]:
+            if step["tool"] == "search" and not (args.data_dir / step["index"]).is_file():
+                raise UsageError(f"task {task['id']}: missing index {args.data_dir / step['index']}")
+    binary = resolve_binary(args.binary)
+
+    argv = [binary, "mcp"]
+    if args.model_dir:
+        argv += ["--model-dir", args.model_dir]
+    unavailable: str | None = None  # why the nesso arm cannot run the remaining tasks
+    server_info: dict = {}
+    session: McpSession | None = None
+    try:
+        session = McpSession(argv, args.timeout, args.shutdown_timeout)
+        server_info = session.initialize()
+    except McpError as exc:
+        unavailable = f"initialize: {exc}"
+
+    results: list[dict] = []
+    any_error = False
+    for task in tasks:
+        data_file = datasets[task["dataset"]].resolve()
+        labelled = set(label_faults[task["fault"]][DATASETS[task["dataset"]][1]])
+        if unavailable is None:
+            assert session is not None
+            rows, size, error = run_nesso_task(session, task, data_file, args.data_dir.resolve())
+            if error is not None:
+                unavailable = "server unavailable after an earlier failure"
+        else:
+            rows, size, error = [], 0, unavailable
+        nesso = score_arm(rows, size, error, data_file.name, labelled)
+        grep = score_arm(*run_grep_task(task["grep"], data_file, args.timeout), data_file.name, labelled)
+        any_error = any_error or nesso["status"] == "error" or grep["status"] == "error"
+        results.append(
+            {
+                "id": task["id"],
+                "fault": task["fault"],
+                "dataset": task["dataset"],
+                "steps": [step["tool"] for step in task["steps"]],
+                "nesso": nesso,
+                "grep": grep,
+                "paired": compare(nesso, grep),
+            }
+        )
+
+    server: dict = {}
+    if session is not None:
+        session.close()
+        server = {"info": server_info, "shutdown": session.shutdown, "exit_code": session.exit_code}
+        if args.stderr_log:
+            write_bytes(args.stderr_log, bytes(session.stderr))
+        if any(task["nesso"]["status"] == "error" for task in results):
+            server["stderr_tail"] = session.stderr_text()
+    report = {
+        "schema_version": SCHEMA_VERSION,
+        "inputs": {
+            "tasks": task_files,
+            "datasets": {name: {"name": path.name, "sha256": sha256_of(path)} for name, path in sorted(datasets.items())},
+            "labels_source_sha256": labels.get("source_sha256"),
+        },
+        "server": server,
+        "tasks": results,
+        "summary": summarize(results),
+    }
+    return report, any_error
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--binary", help="nesso binary with `nesso mcp` (default: $NESSO_BINARY)")
+    parser.add_argument("--tasks", action="append", metavar="FILE", help=f"Task file; repeatable (default: {DEFAULT_TASKS})")
+    parser.add_argument("--data-dir", type=Path, default=DEFAULT_DATA_DIR, help="Output of scripts/derive-otel-demo-labels")
+    parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST, help="Capture manifest (default: the committed one)")
+    parser.add_argument("--faults", type=Path, default=DEFAULT_FAULTS, help="Fault rules (default: the committed ones)")
+    parser.add_argument("--model-dir", help="Passed to `nesso mcp --model-dir`")
+    parser.add_argument("--timeout", type=float, default=60.0, help="Seconds allowed per call and per grep (default: 60)")
+    parser.add_argument("--shutdown-timeout", type=float, default=5.0, help="Seconds to wait after closing stdin, and again after terminate")
+    parser.add_argument("--out", help="JSON report path (default: stdout)")
+    parser.add_argument("--markdown", type=Path, help="Also write a markdown table")
+    parser.add_argument("--stderr-log", type=Path, help="Write the server's captured stderr (last 4 KiB) here")
+    args = parser.parse_args(argv)
+    if args.timeout <= 0 or args.shutdown_timeout <= 0:
+        print("error: timeouts must be positive", file=sys.stderr)
+        return 2
+    try:
+        report, any_error = run(args)
+    except UsageError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    payload = render_json(report)
+    if args.out and args.out != "-":
+        write_bytes(Path(args.out), payload.encode("utf-8"))
+    else:
+        sys.stdout.write(payload)
+    if args.markdown:
+        write_bytes(args.markdown, render_markdown(report).encode("utf-8"))
+    summary = report["summary"]
+    print(
+        f"eval-agent-tasks: {summary['tasks']} tasks, nesso {summary['nesso']['tasks_with_fault_line']} / grep "
+        f"{summary['grep']['tasks_with_fault_line']} with the fault line, {summary['nesso']['errors'] + summary['grep']['errors']} arm errors",
+        file=sys.stderr,
+    )
+    return 1 if any_error else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -196,3 +196,8 @@ one JSON object per line, `{"id", "class", "query", "fault", "split"}`, where `f
 entry in `otel-demo/faults.json` and the relevant lines come from that fault's rule and window.
 The test queries and the fault rules are frozen by `scripts/check-otel-demo-split` in
 `otel-demo-split.sha256`. See [docs/eval.md](../../docs/eval.md#opentelemetry-demo-with-injected-faults).
+
+`otel-demo/tasks/*.jsonl` holds the scripted agent tasks for `scripts/eval-agent-tasks`, which compares
+`nesso mcp` with grep on fixed tool calls and no language model. It is empty until a capture is
+committed, and it is kept apart from `queries/` so the frozen digest does not cover it. The task format
+is in [docs/eval.md](../../docs/eval.md#agent-tasks).

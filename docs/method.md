@@ -308,4 +308,6 @@ Limits:
 - Hosted-runner and laptop captures are development-only. The load, and so the number of lines, depends on the machine, so a re-capture is a new dataset with a new digest, not a repeat of the same one.
 - The set is a placeholder until a capture is committed (see `test/eval/otel-demo/manifest.json`); nothing is scored on it yet.
 
+Scripted agent tasks (`scripts/eval-agent-tasks`) use the same labels. Each task fixes one fault, one grep command, and an ordered list of `nesso mcp` tool calls, and a language model takes no part: the calls are written in advance and made in order. For each tool, it records whether a line the fault label marks is among the returned rows, the position of the first such row, and the bytes returned to the caller as a proxy for tokens. Limits: bytes are not tokens, a fixed script is not what an agent would choose (it may call more, fewer, or other tools, or rewrite its query after a miss), and a hit means the labelled line was returned, not that a reader would understand the fault from it. The paired win, tie, and loss counts compare two tools on the same tasks and say nothing about other logs. No pass bar is set.
+
 <!-- otel-demo-faults:end -->

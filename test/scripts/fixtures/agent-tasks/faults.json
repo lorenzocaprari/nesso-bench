@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "faults": [
+    {"id": "payment-failure"},
+    {"id": "payment-unreachable"},
+    {"id": "ad-manual-gc"}
+  ]
+}
