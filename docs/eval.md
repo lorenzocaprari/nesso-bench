@@ -329,4 +329,40 @@ python3 scripts/derive-otel-demo-labels        # otel_demo_otlp.jsonl, otel_demo
 
 **Queries and the frozen set.** Queries will go in `test/eval/otel-demo/queries/*.jsonl` after a real capture, each naming a fault. The split rule is the Loghub one: the fifth query of each class is `test`, the rest `dev`. `scripts/check-otel-demo-split` (run by `scripts/test`) freezes the test queries together with the fault rules in `test/eval/otel-demo-split.sha256`; editing, adding, or dropping either fails until `--update`, and the commit message says why. It is separate from `scripts/check-test-split` and does not change that digest.
 
+### Agent tasks
+
+`scripts/eval-agent-tasks` compares what an agent client gets from `nesso mcp` with what it gets from `grep`, on fixed scripted tasks over the derived files of this set. **No language model is involved**: every call is written in the task file and made in that order, so the script measures the tools and not an agent's choices. `nesso mcp` is experimental and in no release yet, so the binary comes from `--binary` or `NESSO_BINARY`.
+
+```bash
+python3 scripts/eval-agent-tasks --binary /path/to/nesso --out build/eval/agent-tasks.json --markdown build/eval/agent-tasks.md
+```
+
+**Status: placeholder.** `test/eval/otel-demo/tasks/agent_tasks.jsonl` holds no tasks, and the script refuses to score while `manifest.json` says `"placeholder"`. The tests run it on fixtures with `--manifest`, `--faults`, `--data-dir`, and `--tasks`. Task files live in `tasks/`, not in `queries/`, so `scripts/check-otel-demo-split` does not read them and the frozen digest is unchanged.
+
+**Task file.** `test/eval/otel-demo/tasks/*.jsonl`, one JSON object per line; blank lines and lines that start with `#` are skipped. The script rejects unknown keys, missing keys, wrong types, a duplicate `id`, and a `fault` that is not in `faults.json` or is not captured in `labels.json`, naming the file and line. It checks everything before it starts a process.
+
+| key | type | rule |
+| --- | --- | --- |
+| `id` | string | `[a-z0-9][a-z0-9._-]{0,63}`, unique over all task files |
+| `fault` | string | an id of `faults.json`; its relevant lines come from `labels.json` |
+| `dataset` | string | `otlp` (`otel_demo_otlp.jsonl`, labels `otlp_lines`) or `containers` (`otel_demo_containers.log`, labels `container_lines`) |
+| `grep` | object | `pattern`: a string or a list of 1 to 8 single-line strings (each is one `-e`); optional `fixed` (`-F`) and `ignore_case` (`-i`), both false by default |
+| `steps` | list | 1 to 8 steps, called in this order |
+
+A step has `tool` (`overview`, `grep`, or `search`) and `top_k` (an integer from 1 to 1000), both required. `grep` and `search` also need a non-empty `query`; `overview` takes none. `search` needs `index`, a path relative to the data directory (no `..`) of a corpus written by `nesso index`; the script does not build one. Optional: `mode` (`auto`, `hybrid`, `dense`, or `lexical`; `grep` and `search`) and `privacy` (boolean). When a step leaves `privacy` out, the server's default applies, and nesso's default is privacy mode. The script fills in `files` itself, with the absolute path of the task's dataset file.
+
+**nesso arm.** One `nesso mcp` process serves the whole run. The script sends `initialize` (protocol `2025-11-25`), checks that the server declares `tools`, sends `notifications/initialized`, then the `tools/call` of each step of each task in file order, with request ids 1, 2, 3, and so on. Each call has a timeout (`--timeout`, 60 seconds). A timeout, a server exit, an invalid or mismatched response, a JSON-RPC error, or an `isError` result ends that task's nesso arm with an error and a fixed message. The server is not called again after that, and the remaining tasks' nesso arms are errors too; the grep arm always runs. At the end the script closes stdin, waits `--shutdown-timeout` seconds, then terminates and, if need be, kills the process. Stderr is captured (the last 4 KiB). It goes into the report only when an arm failed, since a healthy server's stderr may carry timings; `--stderr-log` writes it to a file.
+
+**grep arm.** `LC_ALL=C grep -n -a [-F] [-i] -e PATTERN ... -- FILE`, one run over the same file. Exit status 1 (no match) is an empty result, not an error.
+
+**What is recorded**, per task and arm:
+
+- `fault_line_returned`: a returned row is a line that `labels.json` lists for the fault in that dataset. A nesso row counts when it has a `source` whose file name is the dataset file and an integer `line`.
+- `first_fault_line_position`: the 1-based position of the first such row among the rows returned, or `null`. For nesso the rows of all steps are joined in call order and a repeated (file, line) keeps its first position; for grep it is file order.
+- `rows_returned` and `bytes`. For nesso, `bytes` is the UTF-8 length of the result's text blocks joined by one newline, summed over the task's calls (an error result and a block that is not a row, such as "no match", count too). For grep it is the length of stdout. Bytes stand in for tokens: nothing here tokenises.
+
+**Summary.** For each arm, the tasks that return the fault line, the number of arm errors, and the total and median bytes over all tasks. Per task, nesso against grep is a **win** when only nesso returns the fault line, or when both do and nesso returns fewer bytes; a **loss** is the reverse; everything else is a **tie** (two misses, or two hits with equal bytes). Win, tie, and loss are counted, and no pass bar is set.
+
+**Report.** `schema_version` 1, JSON with sorted keys, no timestamps, no paths, and the sha256 of the task files, the dataset files, and the label source. The same inputs and the same server give the same bytes. `--markdown` writes a table of the same numbers. Exit status 0 when every arm ran, 1 when an arm errored, 2 for a usage, input, or placeholder error.
+
 <!-- otel-demo-faults:end -->

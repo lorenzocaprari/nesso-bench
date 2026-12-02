@@ -1,0 +1,2 @@
+# PLACEHOLDER: no tasks yet. They are written after a real capture, from the faults it holds.
+# One JSON object per line: id, fault, dataset, grep, steps. See docs/eval.md, "Agent tasks".

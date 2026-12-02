@@ -1,0 +1,4 @@
+{"ts":"2026-12-03T10:00:00.000000000Z","service":"checkout","severity":"INFO","body":"order placed","trace_id":"","attrs":{}}
+{"ts":"2026-12-03T10:00:01.000000000Z","service":"payment","severity":"WARN","body":"Payment request failed. Invalid token.","trace_id":"","attrs":{}}
+{"ts":"2026-12-03T10:00:02.000000000Z","service":"checkout","severity":"ERROR","body":"upstream timeout","trace_id":"","attrs":{}}
+{"ts":"2026-12-03T10:00:03.000000000Z","service":"ad","severity":"INFO","body":"served 3 ads","trace_id":"","attrs":{}}
