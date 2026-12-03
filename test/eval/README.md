@@ -198,7 +198,7 @@ line, `{"id", "class", "query", "fault", "split"}`, where `fault` names an entry
 `otel-demo/faults.json` and the relevant lines come from `labels.json`: the fault's labeled
 lines, or for `exact_id` only those that contain the token. An empty set for a file means the
 query is not scored on that file. `ad-manual-gc` left no lines and has no queries; the volume per
-fault is small. `scripts/eval-retrieval` does not read this file yet. The test queries and the fault rules are frozen by `scripts/check-otel-demo-split` in
+fault is small. `scripts/eval-retrieval --dataset all-otel-demo --split dev` scores it on both files. The test queries and the fault rules are frozen by `scripts/check-otel-demo-split` in
 `otel-demo-split.sha256`. See [docs/eval.md](../../docs/eval.md#opentelemetry-demo-with-injected-faults).
 
 `otel-demo/tasks/*.jsonl` holds the scripted agent tasks for `scripts/eval-agent-tasks`, which compares

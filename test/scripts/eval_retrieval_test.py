@@ -2486,5 +2486,222 @@ class EvalRetrievalQualityRepeatTest(unittest.TestCase):
         self.assertEqual(combined["overall"]["metrics"]["mrr"], 0.5)
 
 
+TRACE = "aaaabbbbccccdddd0000111122223333"
+SHA = "f" * 64
+FAKE_NESSO_RECORDING = """\
+#!/usr/bin/env python3
+import json
+import sys
+
+args = sys.argv[1:]
+with open(sys.argv[0] + ".argv", "a", encoding="utf-8") as handle:
+    handle.write(json.dumps(args) + "\\n")
+if args[0] == "index":
+    open(args[args.index("-o") + 1], "w", encoding="utf-8").write("corpus\\n")
+    sys.exit(0)
+for rank, line in enumerate([2, 1, 3], start=1):
+    print(json.dumps({"schema_version": 2, "rank": rank, "source": "s", "kind": "line", "line": line,
+                      "score": 1.0, "text": "t", "occurrences": 1, "mode": "dense", "dense": 1.0, "lexical": None}))
+"""
+
+
+class EvalRetrievalOtelDemoTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.mod = load_eval()
+
+    def make_demo(self, directory: pathlib.Path, *, status: str = "captured", source_sha: str = SHA) -> dict:
+        data = directory / "data"
+        data.mkdir()
+        # Line 2 has an escaped newline in its body and a trace id outside the body; line 3 has an empty body.
+        otlp = [
+            {"service": "pay", "body": "Payment failed", "trace_id": "x"},
+            {"service": "pay", "body": "first\nsecond", "trace_id": TRACE},
+            {"service": "pay", "body": "", "trace_id": "y"},
+            {"service": "pay", "body": "Payment failed again " + TRACE + "9", "trace_id": "z"},
+        ]
+        (data / "otel_demo_otlp.jsonl").write_text(
+            "".join(json.dumps(item, separators=(",", ":")) + "\n" for item in otlp), encoding="utf-8"
+        )
+        (data / "otel_demo_containers.log").write_text(
+            f"pay\tt\tcharge refused\npay\tt\ttrace {TRACE} refused\nweb\tt\tok\n", encoding="utf-8"
+        )
+        faults = {
+            "pay-fault": {"status": "captured", "otlp_lines": [1, 2, 4], "container_lines": [1, 2]},
+            "lock-fault": {"status": "captured", "otlp_lines": [3], "container_lines": []},
+        }
+        (data / "labels.json").write_text(
+            json.dumps({"schema": 1, "faults": faults, "source_sha256": SHA}), encoding="utf-8"
+        )
+        manifest = directory / "manifest.json"
+        manifest.write_text(
+            json.dumps({"status": status, "archive": {"name": "a.tar.gz", "sha256": source_sha}}), encoding="utf-8"
+        )
+        queries = directory / "queries.jsonl"
+        rows = [
+            ("e1", "exact_id", TRACE, "pay-fault", "dev"),
+            ("e2", "exact_id", "Payment", "lock-fault", "dev"),
+            ("p1", "paraphrase", "card refused", "pay-fault", "dev"),
+            ("c1", "cause", "why lock", "lock-fault", "dev"),
+            ("t1", "paraphrase", "card refused", "pay-fault", "test"),
+        ]
+        queries.write_text(
+            "# comment\n"
+            + "".join(
+                json.dumps({"id": i, "class": c, "query": q, "fault": f, "split": s}) + "\n"
+                for i, c, q, f, s in rows
+            ),
+            encoding="utf-8",
+        )
+        return {"data": data, "manifest": manifest, "queries": queries}
+
+    def run_script(self, directory: pathlib.Path, paths: dict, *extra: str, dataset: str = "all-otel-demo"):
+        fake = directory / "fake-nesso"
+        if not fake.exists():
+            fake.write_text(FAKE_NESSO_RECORDING, encoding="utf-8")
+            fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+        command = [
+            sys.executable, str(SCRIPT), "--binary", str(fake), "--model-dir", str(directory),
+            "--dataset", dataset, "--otel-demo-dir", str(paths["data"]),
+            "--otel-demo-queries", str(paths["queries"]), "--otel-demo-manifest", str(paths["manifest"]),
+            "--workdir", str(directory / "work"), "--out", str(directory / "out.json"), "--skip-fetch",
+            "--modes", "dense", *extra,
+        ]
+        return subprocess.run(command, capture_output=True, text=True, check=False)
+
+    def test_relevance_rule(self) -> None:
+        lines = ["Payment failed", f'{{"body":"x","trace_id":"{TRACE}"}}', f"id {TRACE}9 other"]
+        exact = {"class": "exact_id", "query": TRACE}
+        self.assertEqual(self.mod.otel_demo_relevant(exact, [1, 2, 3], lines), frozenset({2}))
+        para = {"class": "paraphrase", "query": "anything"}
+        self.assertEqual(self.mod.otel_demo_relevant(para, [1, 3], lines), frozenset({1, 3}))
+
+    def test_empty_set_is_skipped_and_counted_per_file(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            directory = pathlib.Path(temp)
+            paths = self.make_demo(directory)
+            done = self.run_script(directory, paths, "--split", "dev")
+            self.assertEqual(done.returncode, 0, done.stderr)
+            report = json.loads((directory / "out.json").read_text(encoding="utf-8"))
+            by_name = {item["dataset"]: item for item in report["datasets"]}
+            # e2 asks for "Payment" on the lock fault, whose only OTLP line has an empty body and no such token.
+            self.assertEqual(by_name["otel-demo-otlp"]["skipped_queries"], ["e2"])
+            self.assertEqual(by_name["otel-demo-otlp"]["query_count"], 3)
+            # No container line holds the lock fault, so e2 and c1 are not scored there.
+            self.assertEqual(by_name["otel-demo-containers"]["skipped_queries"], ["c1", "e2"])
+            self.assertEqual(by_name["otel-demo-containers"]["query_count"], 2)
+            self.assertIn("not scored here (empty relevant set): 2 c1, e2", done.stdout)
+
+    def test_json_field_only_for_the_otlp_file(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            directory = pathlib.Path(temp)
+            paths = self.make_demo(directory)
+            self.assertEqual(self.run_script(directory, paths, "--split", "dev").returncode, 0)
+            calls = [
+                json.loads(line)
+                for line in (directory / "fake-nesso.argv").read_text(encoding="utf-8").splitlines()
+            ]
+            indexes = [call for call in calls if call[0] == "index"]
+            self.assertEqual(len(indexes), 2)
+            otlp = next(call for call in indexes if "otlp" in call[call.index("-o") + 1])
+            self.assertEqual(otlp[otlp.index("--json-field") + 1], "body")
+            other = next(call for call in indexes if "containers" in call[call.index("-o") + 1])
+            self.assertNotIn("--json-field", other)
+
+    def test_other_engines_rank_physical_lines(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            directory = pathlib.Path(temp)
+            paths = self.make_demo(directory)
+            done = self.run_script(directory, paths, "--split", "dev", "--engine", "grep", "--engine", "bm25", dataset="otel-demo-otlp")
+            self.assertEqual(done.returncode, 0, done.stderr)
+            report = json.loads((directory / "out.json").read_text(encoding="utf-8"))
+            engines = {item["engine"]: item for item in report["datasets"][0]["engines"]}
+            ranked = {row["id"]: row["ranked_lines"] for row in engines["grep"]["queries"]}
+            # The trace id sits in line 2 (trace_id field); line 4 holds it as a longer token, which grep -F also
+            # returns. Line numbers are the file's physical lines although line 2's body has a newline.
+            self.assertEqual(ranked["e1"], [2, 4])
+            self.assertEqual(self.mod.otel_demo_file_lines(paths["data"] / "otel_demo_otlp.jsonl").__len__(), 4)
+
+    def test_deterministic(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            directory = pathlib.Path(temp)
+            paths = self.make_demo(directory)
+            self.run_script(directory, paths, "--split", "dev")
+            first = (directory / "out.json").read_bytes()
+            self.run_script(directory, paths, "--split", "dev")
+            self.assertEqual(first, (directory / "out.json").read_bytes())
+
+    def test_dataset_selection(self) -> None:
+        names = [spec.name for spec in self.mod.parse_datasets("all-otel-demo")]
+        self.assertEqual(names, ["otel-demo-otlp", "otel-demo-containers"])
+        mixed = [spec.name for spec in self.mod.parse_datasets("hdfs-2k,otel-demo-containers")]
+        self.assertEqual(mixed, ["hdfs-2k", "otel-demo-containers"])
+        with self.assertRaises(SystemExit) as raised:
+            self.mod.parse_datasets("otel-demo-nope")
+        self.assertIn("all-otel-demo", str(raised.exception))
+        specs = self.mod.parse_datasets("all-otel-demo")
+        for split in ("all", "heldout", "multiline"):
+            with self.assertRaises(SystemExit):
+                self.mod.check_heldout_split(specs, split)
+                self.mod.check_multiline_split(specs, split)
+                self.mod.check_otel_demo_split(specs, split)
+        self.mod.check_otel_demo_split(specs, "dev")
+        self.mod.check_otel_demo_split(specs, "test")
+
+    def test_refusals(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            directory = pathlib.Path(temp)
+            paths = self.make_demo(directory)
+            default_split = self.run_script(directory, paths)
+            self.assertNotEqual(default_split.returncode, 0)
+            self.assertIn("explicit --split dev", default_split.stderr)
+            measured = self.run_script(directory, paths, "--split", "dev", "--measure")
+            self.assertNotEqual(measured.returncode, 0)
+            self.assertIn("quality only", measured.stderr)
+            paths["manifest"].write_text(json.dumps({"status": "placeholder", "archive": {}}), encoding="utf-8")
+            placeholder = self.run_script(directory, paths, "--split", "dev")
+            self.assertIn("not 'captured'", placeholder.stderr)
+            paths["manifest"].write_text(
+                json.dumps({"status": "captured", "archive": {"name": "a", "sha256": "0" * 64}}), encoding="utf-8"
+            )
+            mismatch = self.run_script(directory, paths, "--split", "dev")
+            self.assertIn("was not derived from the archive", mismatch.stderr)
+
+    def test_missing_files_with_skip_fetch_name_the_commands(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            directory = pathlib.Path(temp)
+            paths = self.make_demo(directory)
+            (paths["data"] / "labels.json").unlink()
+            done = self.run_script(directory, paths, "--split", "dev")
+            self.assertNotEqual(done.returncode, 0)
+            self.assertIn("scripts/fetch-otel-demo", done.stderr)
+            self.assertIn("scripts/derive-otel-demo-labels", done.stderr)
+
+    def test_label_and_query_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            directory = pathlib.Path(temp)
+            paths = self.make_demo(directory)
+            labels = json.loads((paths["data"] / "labels.json").read_text(encoding="utf-8"))
+            labels["faults"]["pay-fault"]["otlp_lines"] = [1, 99]
+            (paths["data"] / "labels.json").write_text(json.dumps(labels), encoding="utf-8")
+            self.assertIn("1..4", self.run_script(directory, paths, "--split", "dev").stderr)
+            second = directory / "second"
+            second.mkdir()
+            paths = self.make_demo(second)
+            paths["queries"].write_text(
+                '{"id":"a","class":"cause","query":"q","fault":"pay-fault","split":"heldout"}\n', encoding="utf-8"
+            )
+            self.assertIn("split must be one of", self.run_script(directory, paths, "--split", "dev").stderr)
+            paths["queries"].write_text(
+                '{"id":"a","class":"cause","query":"q","fault":"pay-fault","split":"dev","relevant_lines":[1]}\n',
+                encoding="utf-8",
+            )
+            self.assertIn("exactly", self.run_script(directory, paths, "--split", "dev").stderr)
+            paths["queries"].write_text(
+                '{"id":"a","class":"cause","query":"q","fault":"nope","split":"dev"}\n', encoding="utf-8"
+            )
+            self.assertIn("not captured", self.run_script(directory, paths, "--split", "dev").stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
