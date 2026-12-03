@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""Check that no hard query shares a word with the lines it is about, and print how far grep floods.
+
+    scripts/check-hard-queries [--queries FILE] [--data-dir build/bench/hard]
+
+The hard agent tasks (docs/eval.md, "Hard agent tasks") are paraphrased and "unknown token" questions: the person
+asking does not know a word that is in the log. This script holds the queries to that, from the data. For each
+query and dataset it takes the query's relevant lines (the labelled lines of its fault in labels.json) and fails
+when one of them shares a word with the query. A line's text is the "body" field of a derived OTLP record, or the
+message of a BGL line (what follows the eight leading fields: node, time, severity and so on), because every BGL
+line carries the same fields and a query that says "kernel" has not leaked the cause.
+
+  - Words are runs of ASCII letters and digits, lowercased. Words of fewer than 3 characters and the words of
+    STOPWORDS are ignored.
+  - Two words overlap when they are equal, when one of at least 4 characters begins the other, or when both have
+    at least 5 characters and begin with the same 5, so "communicating" overlaps "communication".
+
+For BGL it also fails when an untagged line of the window has the same message as a relevant line: the administrators
+did not tag it, so an agent that cites it would count as a miss for finding the right text. It also prints, per query, the grep pattern the generated task uses (the query's rarest word in the file, see
+docs/eval.md "Agent tasks") and how many lines of the file hold it: a pattern that matches thousands of lines is
+the flood the hard set is for, and one that matches none is a grep that finds nothing. Nothing is scored here.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.machinery
+import importlib.util
+import json
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_QUERIES = ROOT / "test" / "eval" / "hard" / "queries" / "hard.jsonl"
+DEFAULT_DATA_DIR = ROOT / "build" / "bench" / "hard"
+WORD_RE = re.compile(r"[a-z0-9]+")
+MIN_WORD = 3
+SHARED_PREFIX = 5
+BGL_FIELDS = 8  # timestamp, date, node, time, node, type, component, severity precede the message
+STOPWORDS = frozenset(
+    "the and for with that this from was were are has have not its why did does how what which when who some each "
+    "other there their they been into than then out any can could would should may too all one two off per via".split()
+)
+
+
+def load_tasks_module():
+    loader = importlib.machinery.SourceFileLoader("eval_agent_tasks_for_hard", str(ROOT / "scripts" / "eval-agent-tasks"))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[loader.name] = module
+    loader.exec_module(module)
+    return module
+
+
+def words(text: str) -> set[str]:
+    return {word for word in WORD_RE.findall(text.lower()) if len(word) >= MIN_WORD and word not in STOPWORDS}
+
+
+def overlaps(left: str, right: str) -> bool:
+    if left == right:
+        return True
+    short, long = sorted((left, right), key=len)
+    if len(short) >= 4 and long.startswith(short):
+        return True
+    return len(left) >= SHARED_PREFIX and len(right) >= SHARED_PREFIX and left[:SHARED_PREFIX] == right[:SHARED_PREFIX]
+
+
+def line_text(dataset: str, raw: bytes) -> str:
+    """The text of a line that counts for the overlap rule."""
+    text = raw.decode("utf-8", errors="replace")
+    if dataset == "otlp":
+        try:
+            body = json.loads(text)["body"]
+        except (ValueError, KeyError, TypeError) as exc:
+            raise ValueError(f"not a derived OTLP record: {text[:80]!r}") from exc
+        return body if isinstance(body, str) else json.dumps(body)
+    if dataset == "bgl":
+        parts = text.split(" ", BGL_FIELDS)
+        return parts[BGL_FIELDS] if len(parts) > BGL_FIELDS else text
+    return text
+
+
+def check(queries_path: Path, data_dir: Path) -> tuple[list[str], list[str]]:
+    """(problems, report rows)."""
+    eat = load_tasks_module()
+    queries = eat.read_queries(queries_path)
+    _, label_faults = eat.load_label_faults(data_dir)
+    lines: dict[str, list[bytes]] = {}
+    lowered: dict[str, list[bytes]] = {}
+    problems: list[str] = []
+    rows: list[str] = []
+    tagged: set[int] = {
+        number for entry in label_faults.values() if isinstance(entry, dict) for number in entry.get("bgl_lines", [])
+    }
+    for query in queries:
+        query_words = words(query["query"])
+        for dataset in query.get("datasets", eat.DEFAULT_QUERY_DATASETS):
+            where = f"{query['id']} on {dataset}"
+            labelled = eat.labelled_lines(label_faults, query["fault"], dataset, where)
+            if dataset not in lines:
+                lines[dataset] = eat.physical_lines(data_dir / eat.DATASETS[dataset][0])
+                lowered[dataset] = [line.lower() for line in lines[dataset]]
+            if not labelled:
+                problems.append(f"{where}: fault {query['fault']} has no relevant line")
+                continue
+            vocabulary: set[str] = set()
+            for number in labelled:
+                vocabulary |= words(line_text(dataset, lines[dataset][number - 1]))
+            shared = sorted(word for word in query_words if any(overlaps(word, other) for other in vocabulary))
+            if shared:
+                problems.append(f"{where}: shares {', '.join(shared)} with the relevant lines")
+            if dataset == "bgl":
+                messages = {line_text(dataset, lines[dataset][number - 1]) for number in labelled}
+                twins = sum(
+                    1
+                    for number, raw in enumerate(lines[dataset], start=1)
+                    if number not in tagged and line_text(dataset, raw) in messages
+                )
+                if twins:
+                    problems.append(f"{where}: {twins} untagged lines have the same message as a relevant line")
+            pattern = eat.grep_pattern(query, lowered[dataset], where)
+            matches = eat.token_frequency(lowered[dataset], pattern)
+            rows.append(
+                f"{query['id']:<14} {query['split']:<4} {dataset:<5} {query['fault']:<32} relevant {len(labelled):>5}  "
+                f"grep {pattern!r} matches {matches} of {len(lines[dataset])} lines"
+            )
+    return problems, rows
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--queries", type=Path, default=DEFAULT_QUERIES, help="Hard queries (default: the committed file)")
+    parser.add_argument("--data-dir", type=Path, default=DEFAULT_DATA_DIR, help="Output of scripts/derive-hard-labels")
+    args = parser.parse_args(argv)
+    try:
+        problems, rows = check(args.queries, args.data_dir)
+    except (OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except Exception as exc:  # the UsageError of scripts/eval-agent-tasks
+        if type(exc).__name__ == "UsageError":
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        raise
+    print("\n".join(rows))
+    for problem in problems:
+        print(f"error: {problem}", file=sys.stderr)
+    print(f"check-hard-queries: {len(rows)} query/dataset pairs, {len(problems)} problems", file=sys.stderr)
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

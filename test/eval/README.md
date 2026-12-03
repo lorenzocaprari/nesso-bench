@@ -207,3 +207,7 @@ committed, and it is kept apart from `queries/` so the frozen digest does not co
 is in [docs/eval.md](../../docs/eval.md#agent-tasks).
 `scripts/eval-agent-llm` runs the same tasks with Claude Code as the agent; it calls a model and never runs in CI
 ([docs/eval.md](../../docs/eval.md#agent-benchmark-with-a-language-model)).
+
+## Hard agent tasks
+
+`hard/` holds queries, faults, source pins and generated task files for the hard agent tasks: paraphrased and "unknown token" questions on the full OpenTelemetry demo capture and a labelled 100,000-line BGL window, where no query word occurs in the lines it is about. The test queries, faults and pins are frozen by `scripts/check-hard-split` in `hard-split.sha256`. See [docs/eval.md](../../docs/eval.md#hard-agent-tasks).

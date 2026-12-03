@@ -35,6 +35,10 @@ query and dataset whose relevant set is non-empty (docs/eval.md, "Agent tasks");
 committed file is not what --write-tasks would write. --build-corpora runs `nesso index` for the corpora the
 `search` steps read.
 
+The hard set (docs/eval.md, "Hard agent tasks") adds the dataset "bgl", a labelled 100,000-line BGL window whose relevant
+lines are an alert category's tagged lines, and an optional "datasets" key on a query to narrow its tasks; it is run
+with --tasks, --queries, --data-dir, --manifest and --faults of test/eval/hard/ and build/bench/hard/.
+
 The scorer refuses while manifest.json says "placeholder": nothing has been captured. Passing --manifest,
 --faults, --data-dir and --tasks of a test fixture is the only way to run before a capture exists.
 """
@@ -74,7 +78,7 @@ SEARCH_TOP_K = 10
 GREP_MAX_LINES = SEARCH_TOP_K
 GREP_TOKEN_MIN = 3
 # One corpus per dataset, written next to the data by --build-corpora and read by the generated `search` steps.
-CORPUS_NAMES = {"otlp": "otel_demo_otlp.nesso", "containers": "otel_demo_containers.nesso"}
+CORPUS_NAMES = {"otlp": "otel_demo_otlp.nesso", "containers": "otel_demo_containers.nesso", "bgl": "bgl_loghub2_100k.nesso"}
 # The characters of a token, as in scripts/eval-retrieval (TOKEN_CHARS): a whole-token match is not inside a longer one.
 TOKEN_BYTES = frozenset(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_")
 PROTOCOL_VERSION = "2025-11-25"
@@ -84,7 +88,17 @@ MODES = ("auto", "hybrid", "dense", "lexical")
 DATASETS = {
     "otlp": ("otel_demo_otlp.jsonl", "otlp_lines"),
     "containers": ("otel_demo_containers.log", "container_lines"),
+    # The labelled 100,000-line BGL window of Loghub 2.0 (scripts/derive-hard-labels writes its lines into labels.json).
+    "bgl": ("BGL_loghub2_4100001_100000.log", "bgl_lines"),
 }
+# What the header of a generated task file calls each dataset.
+DATASET_SOURCES = {
+    "otlp": "the OpenTelemetry demo fault logs",
+    "containers": "the OpenTelemetry demo fault logs",
+    "bgl": "a labelled 100,000-line window of the BGL log",
+}
+# The datasets a query makes tasks on unless its "datasets" key narrows them.
+DEFAULT_QUERY_DATASETS = ("otlp", "containers")
 # The text of every line of the derived OTLP file is in "body" (see scripts/derive-otel-demo-labels), while nesso
 # reads "message" unless told otherwise. Every overview and grep step on these datasets passes this field. A `search`
 # step reads a corpus whose field was fixed when `nesso index` wrote it: build it with `--json-field body`.
@@ -340,7 +354,7 @@ def read_queries(path: Path) -> list[dict]:
             raise UsageError(f"{where}: invalid JSON: {exc.msg}") from exc
         if not isinstance(query, dict):
             raise UsageError(f"{where}: expected a JSON object")
-        _keys(query, {"id", "class", "query", "fault", "split"}, set(), where)
+        _keys(query, {"id", "class", "query", "fault", "split"}, {"datasets"}, where)
         if not isinstance(query["id"], str) or not QUERY_ID_RE.match(query["id"]) or query["id"] in seen:
             raise UsageError(f"{where}: id must be unique and match {QUERY_ID_RE.pattern}")
         seen.add(query["id"])
@@ -352,6 +366,10 @@ def read_queries(path: Path) -> list[dict]:
             raise UsageError(f"{where}: query and fault must be non-empty single-line strings")
         if len(query["query"].split()) > MAX_PATTERNS:
             raise UsageError(f"{where}: the query has more than {MAX_PATTERNS} tokens")
+        if "datasets" in query:
+            names = query["datasets"]
+            if not isinstance(names, list) or not names or len(set(names)) != len(names) or not all(name in DATASETS for name in names):
+                raise UsageError(f"{where}: datasets must be a non-empty list of distinct names from {', '.join(DATASETS)}")
         queries.append(query)
     return queries
 
@@ -401,8 +419,9 @@ SKIPPED_PREFIX = "# skipped (empty relevant set): "
 
 
 def render_tasks(tasks: list[dict], skipped: list[str], source_sha256: object) -> str:
+    sources = list(dict.fromkeys(DATASET_SOURCES[task["dataset"]] for task in tasks)) or [DATASET_SOURCES["otlp"]]
     header = [
-        "# Agent tasks on the OpenTelemetry demo fault logs. Written by `scripts/eval-agent-tasks --write-tasks`; do not edit by hand.",
+        f"# Agent tasks on {' and '.join(sources)}. Written by `scripts/eval-agent-tasks --write-tasks`; do not edit by hand.",
         '# The rule is in docs/eval.md, "Agent tasks": one task per query and dataset whose relevant set is non-empty.',
         "# One JSON object per line: id, fault, dataset, split, relevant_token (exact_id queries only), grep, steps.",
         "# grep is one fixed-string pattern (the id, or the query's rarest token in that file) capped at max_lines.",
@@ -421,7 +440,7 @@ def generate_tasks(queries_path: Path, data_dir: Path) -> str:
     tasks: list[dict] = []
     skipped: list[str] = []
     for query in queries:
-        for dataset in DATASETS:
+        for dataset in query.get("datasets", DEFAULT_QUERY_DATASETS):
             where = f"query {query['id']} on {dataset}"
             labelled = labelled_lines(label_faults, query["fault"], dataset, where)
             if dataset not in lines:
