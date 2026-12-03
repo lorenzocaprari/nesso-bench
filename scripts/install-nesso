@@ -19,7 +19,7 @@
 #
 # stdout is shell `export` lines for NESSO_BINARY and NESSO_MODEL_DIR, which
 # scripts/eval-retrieval reads, and PATH, so
-#   eval "$(scripts/install-nesso 0.3.1)"
+#   eval "$(scripts/install-nesso 0.4.0)"
 # sets up the current shell. --env-file and --path-file append the same values
 # in the GITHUB_ENV and GITHUB_PATH formats. Tool output goes to stderr.
 set -euo pipefail
@@ -34,6 +34,8 @@ declare -A DEB_SHA256=(
   ["0.3.0/arm64"]="015082a20c4f9f57b5e0ccde2f9840cb481f29557837c766a29dd3cc78a95c9d"
   ["0.3.1/amd64"]="f0a94abfe158be24e229d7cd68a9b14d9b622f2139db9c87607d3694cc15e2db"
   ["0.3.1/arm64"]="56d6f8f4cf5f8e5283c0657ac2e4b20f928926c3e4ba4937a825cc54f373aa65"
+  ["0.4.0/amd64"]="5d60a58d2ed2cf493a451736a0cf59ced63524a5d22e9631442d47913871bddc"
+  ["0.4.0/arm64"]="1b564d85a4b6fe2c019232bf2ed23f0a2ff3e1180b24f9f4b7a60c781d0fdb19"
 )
 
 # The fp32 model and the vocabulary, as nesso's scripts/fetch-model pins them.
