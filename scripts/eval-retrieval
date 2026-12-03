@@ -32,6 +32,16 @@ thunderbird-needle-1m, all-needle) score each engine on Loghub 2.0 windows
 whose relevance labels are the system administrators' alert tags, not ours.
 They write a separate report kind ("kind": "needle").
 
+OpenTelemetry demo datasets (--dataset otel-demo-otlp, otel-demo-containers,
+all-otel-demo, with an explicit --split dev or --split test, never the default
+all) score test/eval/otel-demo/queries/otel_demo.jsonl on the two derived files.
+Relevance comes from labels.json (docs/eval.md); a query whose relevant set is
+empty for a file is not scored on it and is listed in the dataset's
+"skipped_queries". Every engine ranks the physical lines of the file as on disk;
+nesso indexes the OTLP file with --json-field body. Reports without these
+datasets are unchanged: the extra key and the --json-field argument appear only
+for them.
+
 Optional --measure (off by default) adds wall time, peak RSS (GNU time), index
 size, and cold time-to-first-result. Quality-only JSON stays byte-identical.
 With --measure the report is machine-dependent. Never a CI or nightly gate.
@@ -265,6 +275,38 @@ MULTILINE_CHECKSUMS = ROOT / "test" / "eval" / "multiline-logs.sha256"
 DATASETS_MULTILINE: dict[str, DatasetSpec] = {
     "java-traces": DatasetSpec("java-traces", "JavaTraces_2k.log", "java_traces.jsonl"),
     "python-traces": DatasetSpec("python-traces", "PythonTraces_2k.log", "python_traces.jsonl"),
+}
+
+
+# The OpenTelemetry demo fault logs (scripts/fetch-otel-demo, scripts/derive-otel-demo-labels): two files, one
+# query set. Relevance is not in the query file; it comes from labels.json (docs/eval.md, otel-demo section).
+# Every engine ranks the physical lines of the file as they are on disk; nesso indexes the OTLP file with
+# --json-field body, the field that holds each record's text. The demo queries are scored only with an explicit
+# --split dev or --split test, never with the default all.
+OTEL_DEMO_DIR = BENCH_DIR / "otel-demo"
+OTEL_DEMO_QUERIES = ROOT / "test" / "eval" / "otel-demo" / "queries" / "otel_demo.jsonl"
+OTEL_DEMO_MANIFEST = ROOT / "test" / "eval" / "otel-demo" / "manifest.json"
+OTEL_DEMO_LABELS = "labels.json"
+ALL_OTEL_DEMO = "all-otel-demo"
+OTEL_DEMO_SPLITS = ("dev", "test")
+OTEL_DEMO_QUERY_KEYS = frozenset({"id", "class", "query", "fault", "split"})
+
+
+@dataclass(frozen=True)
+class OtelDemoSpec:
+    name: str
+    file_name: str
+    labels_key: str
+    json_field: str | None
+
+    @property
+    def corpus_name(self) -> str:
+        return self.name.replace("-", "_") + ".nesso"
+
+
+DATASETS_OTEL_DEMO: dict[str, OtelDemoSpec] = {
+    "otel-demo-otlp": OtelDemoSpec("otel-demo-otlp", "otel_demo_otlp.jsonl", "otlp_lines", "body"),
+    "otel-demo-containers": OtelDemoSpec("otel-demo-containers", "otel_demo_containers.log", "container_lines", None),
 }
 
 
@@ -1001,6 +1043,8 @@ class NessoEngine:
     # When True, each search subprocess gets NESSO_THREADS=1 so --jobs can
     # parallelize processes without oversubscribing the ONNX runtime.
     force_single_thread: bool = False
+    # JSON object field nesso reads as each line's text (nesso index --json-field); None keeps its default.
+    json_field: str | None = None
 
     def availability(self) -> tuple[bool, str]:
         return True, ""
@@ -1034,18 +1078,18 @@ class NessoEngine:
                 cwd=self.bundle.root,
             )
             return
-        run_checked(
-            [
-                str(self.binary),
-                "index",
-                "-o",
-                str(self.corpus),
-                str(log_path),
-                "--model-dir",
-                str(self.model_dir),
-            ],
-            label="nesso index",
-        )
+        command = [
+            str(self.binary),
+            "index",
+            "-o",
+            str(self.corpus),
+            str(log_path),
+            "--model-dir",
+            str(self.model_dir),
+        ]
+        if self.json_field is not None:
+            command.extend(["--json-field", self.json_field])
+        run_checked(command, label="nesso index")
 
     def rank(self, query: str, *, k: int = K) -> list[int]:
         return self.rank_mode(query, "dense", k=k)
@@ -2395,12 +2439,21 @@ def format_opensearch_metadata_lines(payload: dict) -> list[str]:
     return lines
 
 
+def format_skipped_lines(dataset: dict) -> list[str]:
+    """One line for a demo dataset: the queries not scored on it because no line of the file is relevant."""
+    skipped = dataset.get("skipped_queries")
+    if skipped is None:
+        return []
+    return [f"not scored here (empty relevant set): {len(skipped)} {', '.join(skipped)}".rstrip()]
+
+
 def format_report(payload: dict) -> str:
     sections: list[str] = []
     schema = payload.get("schema_version", SCHEMA_VERSION)
     if schema >= SCHEMA_VERSION_ENGINES:
         for dataset in payload["datasets"]:
             sections.append(f"=== {dataset['dataset']} ===")
+            sections.extend(format_skipped_lines(dataset))
             sections.append(format_engine_table(dataset["engines"]))
         sections.append("=== overall ===")
         sections.append(format_engine_table(payload["overall"]["engines"]))
@@ -2410,6 +2463,7 @@ def format_report(payload: dict) -> str:
         return "\n".join(sections)
     for dataset in payload["datasets"]:
         sections.append(f"=== {dataset['dataset']} ===")
+        sections.extend(format_skipped_lines(dataset))
         sections.append(format_mode_table(dataset["modes"]))
     sections.append("=== overall ===")
     sections.append(format_mode_table(payload["overall"]["modes"]))
@@ -2443,7 +2497,7 @@ def parse_full_datasets(raw: str | None) -> list[FullDatasetSpec]:
     return ordered
 
 
-def parse_datasets(raw: str | None) -> list[DatasetSpec] | None:
+def parse_datasets(raw: str | None) -> list[DatasetSpec | OtelDemoSpec] | None:
     if raw is None:
         return None
     parts = [part.strip() for part in raw.split(",") if part.strip()]
@@ -2467,21 +2521,25 @@ def parse_datasets(raw: str | None) -> list[DatasetSpec] | None:
         if part == ALL_MULTILINE:
             names.extend(DATASETS_MULTILINE)
             continue
+        if part == ALL_OTEL_DEMO:
+            names.extend(DATASETS_OTEL_DEMO)
+            continue
         if (
             part not in DATASETS_2K
             and part not in DATASETS_FORMATS
             and part not in DATASETS_ENCODED
             and part not in DATASETS_HELDOUT
             and part not in DATASETS_MULTILINE
+            and part not in DATASETS_OTEL_DEMO
         ):
             raise SystemExit(
                 f"error: unknown dataset {part!r}; expected one of "
-                f"{sorted(DATASETS_2K) + sorted(DATASETS_FORMATS) + sorted(DATASETS_ENCODED) + sorted(DATASETS_HELDOUT) + sorted(DATASETS_MULTILINE) + [ALL_2K, ALL_FORMATS, ALL_HELDOUT, ALL_MULTILINE, SUPPORT_BUNDLE]}"
+                f"{sorted(DATASETS_2K) + sorted(DATASETS_FORMATS) + sorted(DATASETS_ENCODED) + sorted(DATASETS_HELDOUT) + sorted(DATASETS_MULTILINE) + sorted(DATASETS_OTEL_DEMO) + [ALL_2K, ALL_FORMATS, ALL_HELDOUT, ALL_MULTILINE, ALL_OTEL_DEMO, SUPPORT_BUNDLE]}"
             )
         names.append(part)
     # Preserve order, drop duplicates.
     seen: set[str] = set()
-    ordered: list[DatasetSpec] = []
+    ordered: list[DatasetSpec | OtelDemoSpec] = []
     for name in names:
         if name in seen:
             continue
@@ -2491,12 +2549,13 @@ def parse_datasets(raw: str | None) -> list[DatasetSpec] | None:
             or DATASETS_FORMATS.get(name)
             or DATASETS_HELDOUT.get(name)
             or DATASETS_MULTILINE.get(name)
+            or DATASETS_OTEL_DEMO.get(name)
             or DATASETS_ENCODED[name]
         )
     return ordered
 
 
-def check_heldout_split(specs: list[DatasetSpec] | None, split: str) -> None:
+def check_heldout_split(specs: list[DatasetSpec | OtelDemoSpec] | None, split: str) -> None:
     """Held-out datasets go with --split heldout and nothing else, so a dev or
     default run never scores them and a release run scores only them."""
     if specs is None:
@@ -2512,7 +2571,7 @@ def check_heldout_split(specs: list[DatasetSpec] | None, split: str) -> None:
         )
 
 
-def check_multiline_split(specs: list[DatasetSpec] | None, split: str) -> None:
+def check_multiline_split(specs: list[DatasetSpec | OtelDemoSpec] | None, split: str) -> None:
     """Multi-line trace datasets go with --split multiline and nothing else."""
     if specs is None:
         return
@@ -2554,6 +2613,196 @@ def verify_generated(spec: DatasetSpec) -> None:
                 f"error: {path} does not match {MULTILINE_CHECKSUMS.name} (sha256 {actual}); "
                 "delete it and run scripts/gen-multiline"
             )
+
+
+def otel_demo_file_lines(path: Path) -> list[str]:
+    """The physical lines of a derived demo file, split on newline only, as grep and nesso count them."""
+    try:
+        text = path.read_bytes().decode("utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise SystemExit(f"error: cannot read {path}: {exc}") from exc
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return lines
+
+
+def load_json_object(path: Path, what: str) -> dict:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise SystemExit(f"error: cannot read {what} {path}: {exc}") from exc
+    if not isinstance(payload, dict):
+        raise SystemExit(f"error: {what} {path} must be a JSON object")
+    return payload
+
+
+def require_captured_manifest(manifest: dict, path: Path) -> None:
+    if manifest.get("status") != "captured":
+        raise SystemExit(f"error: {path} is {manifest.get('status')!r}, not 'captured'; there is no capture to score")
+    archive = manifest.get("archive")
+    if not isinstance(archive, dict) or not isinstance(archive.get("sha256"), str) or not archive.get("name"):
+        raise SystemExit(f"error: {path}: archive needs a name and a sha256")
+
+
+def ensure_otel_demo(directory: Path, manifest_path: Path, *, skip_fetch: bool) -> None:
+    """Fetch and derive the demo files (scripts/fetch-otel-demo, scripts/derive-otel-demo-labels) when missing."""
+    needed = [directory / spec.file_name for spec in DATASETS_OTEL_DEMO.values()] + [directory / OTEL_DEMO_LABELS]
+    missing = [path for path in needed if not path.is_file()]
+    if not missing:
+        return
+    commands = (
+        f"python3 scripts/fetch-otel-demo --out-dir {directory} && "
+        f"python3 scripts/derive-otel-demo-labels --out-dir {directory}"
+    )
+    if skip_fetch:
+        raise SystemExit(
+            f"error: {', '.join(str(path) for path in missing)} missing and --skip-fetch is set; run: {commands}"
+        )
+    manifest = load_json_object(manifest_path, "manifest")
+    require_captured_manifest(manifest, manifest_path)
+    archive = directory / str(manifest["archive"]["name"])
+    if not archive.is_file():
+        run_checked(
+            [sys.executable, str(ROOT / "scripts" / "fetch-otel-demo"), "--out-dir", str(directory)],
+            label="fetch-otel-demo",
+        )
+    run_checked(
+        [sys.executable, str(ROOT / "scripts" / "derive-otel-demo-labels"), "--out-dir", str(directory)],
+        label="derive-otel-demo-labels",
+    )
+    still = [path for path in needed if not path.is_file()]
+    if still:
+        raise SystemExit(f"error: still missing after derive-otel-demo-labels: {', '.join(str(path) for path in still)}")
+
+
+def load_otel_demo_labels(directory: Path, manifest_path: Path) -> dict:
+    """labels.json, checked against the committed manifest: it must come from the archive the manifest pins."""
+    manifest = load_json_object(manifest_path, "manifest")
+    require_captured_manifest(manifest, manifest_path)
+    labels_path = directory / OTEL_DEMO_LABELS
+    labels = load_json_object(labels_path, "labels file")
+    if labels.get("schema") != 1 or not isinstance(labels.get("faults"), dict):
+        raise SystemExit(f"error: {labels_path}: expected schema 1 with a faults object")
+    if labels.get("source_sha256") != manifest["archive"]["sha256"]:
+        raise SystemExit(
+            f"error: {labels_path} was not derived from the archive in {manifest_path} "
+            f"(source_sha256 {labels.get('source_sha256')!r}, manifest {manifest['archive']['sha256']!r}); "
+            "delete the files and run scripts/fetch-otel-demo and scripts/derive-otel-demo-labels"
+        )
+    return labels
+
+
+def labelled_lines(labels: dict, fault: str, spec: OtelDemoSpec, line_count: int, source: Path) -> list[int]:
+    """The fault's labelled line ids for one file, checked to be sorted, unique, and inside the file."""
+    entry = labels["faults"].get(fault)
+    if not isinstance(entry, dict) or entry.get("status") != "captured":
+        raise SystemExit(f"error: fault {fault!r} is not captured in {OTEL_DEMO_LABELS}")
+    ids = entry.get(spec.labels_key)
+    if not isinstance(ids, list) or any(isinstance(item, bool) or not isinstance(item, int) for item in ids):
+        raise SystemExit(f"error: {OTEL_DEMO_LABELS}: {fault}.{spec.labels_key} must be a list of integers")
+    if ids != sorted(set(ids)) or any(item < 1 or item > line_count for item in ids):
+        raise SystemExit(
+            f"error: {OTEL_DEMO_LABELS}: {fault}.{spec.labels_key} must be sorted unique line ids in 1..{line_count} of {source}"
+        )
+    return ids
+
+
+def load_otel_demo_query_records(path: Path) -> list[dict]:
+    """The demo query file: id, class, query, fault, split (dev or test), nothing else."""
+    if not path.is_file():
+        raise SystemExit(f"error: query file not found: {path}")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise SystemExit(f"error: cannot read {path}: {exc}") from exc
+    records: list[dict] = []
+    seen: set[str] = set()
+    for lineno, raw in enumerate(text.splitlines(), start=1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        try:
+            payload = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise SystemExit(f"error: {path}:{lineno}: invalid JSON: {exc}") from exc
+        if not isinstance(payload, dict) or set(payload) != OTEL_DEMO_QUERY_KEYS:
+            raise SystemExit(f"error: {path}:{lineno}: a query must be an object with exactly {sorted(OTEL_DEMO_QUERY_KEYS)}")
+        for key in ("id", "query", "fault"):
+            if not isinstance(payload[key], str) or not payload[key]:
+                raise SystemExit(f"error: {path}:{lineno}: {key} must be a non-empty string")
+        if payload["id"] in seen:
+            raise SystemExit(f"error: {path}:{lineno}: duplicate id {payload['id']!r}")
+        seen.add(payload["id"])
+        if payload["class"] not in VALID_CLASSES:
+            raise SystemExit(f"error: {path}:{lineno}: class must be one of {sorted(VALID_CLASSES)}")
+        if payload["split"] not in OTEL_DEMO_SPLITS:
+            raise SystemExit(f"error: {path}:{lineno}: split must be one of {list(OTEL_DEMO_SPLITS)}")
+        records.append(payload)
+    if not records:
+        raise SystemExit(f"error: {path}: no queries")
+    return records
+
+
+def otel_demo_relevant(record: dict, labelled: list[int], lines: list[str]) -> frozenset[int]:
+    """paraphrase and cause: every labelled line. exact_id: the labelled lines whose physical line holds the query as a whole token."""
+    if record["class"] == "exact_id":
+        return frozenset(line_id for line_id in labelled if contains_whole_token(lines[line_id - 1], record["query"]))
+    return frozenset(labelled)
+
+
+def otel_demo_queries(
+    records: list[dict],
+    spec: OtelDemoSpec,
+    labels: dict,
+    lines: list[str],
+    split: str,
+    source: Path,
+) -> tuple[list[Query], list[str]]:
+    """The scored queries of one split on one file, and the ids of those skipped because their relevant set is empty."""
+    chosen = [record for record in records if record["split"] == split]
+    if not chosen:
+        raise SystemExit(f"error: no {split} queries in {source}")
+    queries: list[Query] = []
+    skipped: list[str] = []
+    for record in chosen:
+        labelled = labelled_lines(labels, record["fault"], spec, len(lines), source)
+        relevant = otel_demo_relevant(record, labelled, lines)
+        if not relevant:
+            skipped.append(record["id"])
+            continue
+        queries.append(
+            Query(
+                id=record["id"],
+                class_name=record["class"],
+                query=record["query"],
+                relevant_lines=relevant,
+                relevant_events=None,
+                split=record["split"],
+            )
+        )
+    if not queries:
+        raise SystemExit(f"error: every {split} query has an empty relevant set on {spec.name}")
+    return queries, sorted(skipped)
+
+
+def check_otel_demo_split(specs: list | None, split: str) -> None:
+    """The demo datasets need an explicit --split dev (or --split test, at release): never the default all."""
+    if specs is None:
+        return
+    demo = [spec.name for spec in specs if isinstance(spec, OtelDemoSpec)]
+    if demo and split not in OTEL_DEMO_SPLITS:
+        raise SystemExit(
+            f"error: {', '.join(demo)} {'is' if len(demo) == 1 else 'are'} scored with an explicit --split dev "
+            "(--split test only at release, never while tuning), not --split " + split
+        )
+
+
+def is_otel_demo_request(raw: str | None) -> bool:
+    if raw is None:
+        return False
+    parts = [part.strip() for part in raw.split(",")]
+    return any(part in DATASETS_OTEL_DEMO or part == ALL_OTEL_DEMO for part in parts)
 
 
 def parse_engines(raw: list[str] | None) -> list[str]:
@@ -2687,6 +2936,7 @@ def evaluate_modes(
     corpus: Path,
     bundle: SupportBundle | None = None,
     jobs: int = 1,
+    json_field: str | None = None,
 ) -> list[dict]:
     engine = NessoEngine(
         binary=binary,
@@ -2694,6 +2944,7 @@ def evaluate_modes(
         corpus=corpus,
         bundle=bundle,
         force_single_thread=jobs > 1,
+        json_field=json_field,
     )
     engine.prepare(log_path, read_log_lines(log_path), corpus.parent)
     mode_results = []
@@ -2961,6 +3212,7 @@ def evaluate_dataset(
     quality_repeat: int = 1,
     bundle: SupportBundle | None = None,
     jobs: int = 1,
+    json_field: str | None = None,
 ) -> dict:
     workdir.mkdir(parents=True, exist_ok=True)
     nesso_only = engines == ["nesso"]
@@ -2976,6 +3228,7 @@ def evaluate_dataset(
             corpus=workdir / corpus_name,
             bundle=bundle,
             jobs=jobs,
+            json_field=json_field,
         )
         return {
             "dataset": dataset_name,
@@ -2997,6 +3250,7 @@ def evaluate_dataset(
                 corpus=workdir / corpus_name,
                 bundle=bundle,
                 jobs=jobs,
+                json_field=json_field,
             )
             engine_payloads.append(
                 {
@@ -4840,7 +5094,9 @@ def main(argv: list[str] | None = None) -> None:
         "or support-bundle "
         "(nesso reads a directory of logs, gz, tar, tgz, and zip files; the others read it decoded); "
         "with --measure/--log-prefix-lines also hdfs-v1,bgl,thunderbird,all-full; "
-        "or needle windows bgl-needle-100k,bgl-needle-1m,thunderbird-needle-1m,all-needle",
+        "or needle windows bgl-needle-100k,bgl-needle-1m,thunderbird-needle-1m,all-needle; "
+        "otel-demo-otlp, otel-demo-containers or all-otel-demo (OpenTelemetry demo fault logs) "
+        "with --split dev or test only",
     )
     parser.add_argument("--queries", type=Path, default=DEFAULT_QUERIES, help="JSONL query set")
     parser.add_argument("--log", type=Path, default=DEFAULT_LOG, help="Loghub 2k log path")
@@ -4951,6 +5207,24 @@ def main(argv: list[str] | None = None) -> None:
         default=None,
         help="Extracted OpenSearch tarball to spawn (default: $OPENSEARCH_HOME)",
     )
+    parser.add_argument(
+        "--otel-demo-dir",
+        type=Path,
+        default=OTEL_DEMO_DIR,
+        help="Directory of the derived demo files and labels.json (scripts/derive-otel-demo-labels)",
+    )
+    parser.add_argument(
+        "--otel-demo-queries",
+        type=Path,
+        default=OTEL_DEMO_QUERIES,
+        help="Demo query file (id, class, query, fault, split)",
+    )
+    parser.add_argument(
+        "--otel-demo-manifest",
+        type=Path,
+        default=OTEL_DEMO_MANIFEST,
+        help="Committed capture manifest that labels.json is checked against",
+    )
     args = parser.parse_args(argv_list)
     if args.repeat is not None and not args.measure:
         raise SystemExit("error: --repeat requires --measure")
@@ -4973,6 +5247,8 @@ def main(argv: list[str] | None = None) -> None:
             raise SystemExit(
                 f"error: {SUPPORT_BUNDLE} scores quality only; --measure and --log-prefix-lines are not supported for it yet"
             )
+    if is_otel_demo_request(args.dataset) and (args.measure or args.measure_only or args.log_prefix_lines is not None):
+        raise SystemExit("error: the otel-demo datasets score quality only; --measure and --log-prefix-lines are not supported for them")
     if args.log_prefix_lines is not None and args.log_prefix_lines <= 0:
         raise SystemExit("error: --log-prefix-lines must be a positive integer")
     measure_repeats = DEFAULT_MEASURE_REPEAT if args.repeat is None else args.repeat
@@ -5041,6 +5317,14 @@ def main(argv: list[str] | None = None) -> None:
             dataset_specs = parse_datasets(args.dataset)
             check_heldout_split(dataset_specs, args.split)
             check_multiline_split(dataset_specs, args.split)
+            check_otel_demo_split(dataset_specs, args.split)
+            demo_inputs: tuple[dict, list[dict]] | None = None
+            if dataset_specs is not None and any(isinstance(spec, OtelDemoSpec) for spec in dataset_specs):
+                ensure_otel_demo(args.otel_demo_dir, args.otel_demo_manifest, skip_fetch=args.skip_fetch)
+                demo_inputs = (
+                    load_otel_demo_labels(args.otel_demo_dir, args.otel_demo_manifest),
+                    load_otel_demo_query_records(args.otel_demo_queries),
+                )
             if dataset_specs is None:
                 queries = select_split(load_queries(args.queries), args.split, args.queries)
                 if not args.skip_fetch:
@@ -5076,6 +5360,35 @@ def main(argv: list[str] | None = None) -> None:
                 )
             else:
                 for spec in dataset_specs:
+                    if isinstance(spec, OtelDemoSpec):
+                        assert demo_inputs is not None
+                        source = args.otel_demo_dir / spec.file_name
+                        lines = otel_demo_file_lines(source)
+                        queries, skipped = otel_demo_queries(
+                            demo_inputs[1], spec, demo_inputs[0], lines, args.split, args.otel_demo_queries
+                        )
+                        progress(f"{spec.name}: {len(queries)} queries scored, {len(skipped)} skipped (empty relevant set)")
+                        result = evaluate_dataset(
+                            binary=binary,
+                            model_dir=model_dir,
+                            queries=queries,
+                            event_by_line={},
+                            log_path=source,
+                            lines=lines,
+                            modes=modes,
+                            engines=engines,
+                            workdir=args.workdir,
+                            corpus_name=spec.corpus_name,
+                            dataset_name=spec.name,
+                            xerj=xerj,
+                            opensearch=opensearch,
+                            quality_repeat=args.quality_repeat,
+                            jobs=args.jobs,
+                            json_field=spec.json_field,
+                        )
+                        result["skipped_queries"] = skipped
+                        dataset_results.append(result)
+                        continue
                     bundle = None
                     if spec is BUNDLE_SPEC:
                         if not args.skip_fetch:
