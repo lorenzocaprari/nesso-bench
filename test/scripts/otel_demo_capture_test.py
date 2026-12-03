@@ -109,7 +109,26 @@ class CaptureTest(unittest.TestCase):
         large = self.mod.committed_manifest(manifest, "a" * 64, 600 * 1024, "owner/repo")
         self.assertEqual(large["storage"], "release")
         self.assertEqual(large["archive"]["url"], "https://github.com/owner/repo/releases/download/data-demo-faults-v1/otel-demo-faults-v1.tar.gz")
+        self.assertEqual(large["archive"]["name"], "otel-demo-faults-v1.tar.gz")
+        v2 = self.mod.committed_manifest(manifest, "a" * 64, 600 * 1024, "owner/repo", "otel-demo-faults-v2.tar.gz")
+        self.assertEqual(v2["archive"]["name"], "otel-demo-faults-v2.tar.gz")
+        self.assertEqual(v2["archive"]["url"], "https://github.com/owner/repo/releases/download/data-demo-faults-v2/otel-demo-faults-v2.tar.gz")
         self.assertIsNone(manifest["archive"]["sha256"])
+
+    def test_the_archive_name_must_be_a_plain_tar_gz_file_name(self) -> None:
+        self.assertEqual(self.mod.release_tag("otel-demo-faults-v2.tar.gz"), "data-demo-faults-v2")
+        self.assertEqual(self.mod.archive_filename("otel-demo-faults-v2.tar.gz"), "otel-demo-faults-v2.tar.gz")
+        with self.assertRaises(self.mod.argparse.ArgumentTypeError):
+            self.mod.archive_filename("../otel-demo-faults-v2.tar.gz")
+        with self.assertRaises(self.mod.argparse.ArgumentTypeError):
+            self.mod.archive_filename("otel-demo-faults-v2.zip")
+        completed = subprocess.run(
+            [sys.executable, str(SCRIPT), "run", "--demo-dir", str(DEMO), "--archive-name", "not a path"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(completed.returncode, 2)
 
     def test_container_logs_lose_terminal_escapes_and_unstamped_lines(self) -> None:
         raw = "2026-12-02T23:00:00.123456789Z first\r\n\x1b[Kad\n\x1b[K2026-12-02T23:00:01Z second\n\n2026-12-02T23:00:02Z\n"
@@ -243,6 +262,57 @@ class GateTest(unittest.TestCase):
             with otlp.open("a", encoding="utf-8") as handle:
                 handle.write(line[40:])
             self.assertEqual(watcher.poll(), 1)
+
+    def test_the_watcher_starts_at_a_line_boundary_when_the_file_ends_mid_line(self) -> None:
+        # The collector can flush a partial OTLP line. Starting at the current size would later
+        # parse the second half as JSON and abort; starting at the last newline keeps the line whole.
+        rule = self.faults["payment-unreachable"]["rule"]
+        with tempfile.TemporaryDirectory() as temp:
+            work = self.watcher_dir(temp)
+            otlp = work / "capture" / "logs.jsonl"
+            prior = otlp_line("frontend", "INFO", "Order placed successfully", 1_000)
+            matching = otlp_line("frontend", "ERROR", "Checkout failed to place order", 2_000)
+            otlp.write_text(prior + matching[:40], encoding="utf-8")
+            warnings: list[str] = []
+            watcher = self.mod.LineWatcher(self.derive, rule, work, since_ns=0, log=warnings.append)
+            self.assertEqual(watcher.poll(), 0)
+            with otlp.open("a", encoding="utf-8") as handle:
+                handle.write(matching[40:])
+            self.assertEqual(watcher.poll(), 1)
+            self.assertEqual(warnings, [])
+
+    def test_the_watcher_buffers_a_trailing_partial_line_written_after_it_started(self) -> None:
+        rule = self.faults["payment-unreachable"]["rule"]
+        with tempfile.TemporaryDirectory() as temp:
+            work = self.watcher_dir(temp)
+            otlp = work / "capture" / "logs.jsonl"
+            first = otlp_line("frontend", "ERROR", "Checkout failed to place order", 1_000)
+            second = otlp_line("frontend", "ERROR", "Checkout failed to place order", 2_000)
+            otlp.write_text(first, encoding="utf-8")
+            watcher = self.mod.LineWatcher(self.derive, rule, work, since_ns=0)
+            # The complete line already in the file is before the start and is not counted.
+            self.assertEqual(watcher.poll(), 0)
+            with otlp.open("a", encoding="utf-8") as handle:
+                handle.write(second[:55])
+            self.assertEqual(watcher.poll(), 0)
+            self.assertTrue(watcher.partial[otlp])
+            with otlp.open("a", encoding="utf-8") as handle:
+                handle.write(second[55:])
+            self.assertEqual(watcher.poll(), 1)
+            self.assertEqual(watcher.partial[otlp], b"")
+
+    def test_the_watcher_skips_a_malformed_line_and_keeps_going(self) -> None:
+        rule = self.faults["payment-unreachable"]["rule"]
+        with tempfile.TemporaryDirectory() as temp:
+            work = self.watcher_dir(temp)
+            otlp = work / "capture" / "logs.jsonl"
+            warnings: list[str] = []
+            watcher = self.mod.LineWatcher(self.derive, rule, work, since_ns=0, log=warnings.append)
+            with otlp.open("a", encoding="utf-8") as handle:
+                handle.write("{not json}\n")
+                handle.write(otlp_line("frontend", "ERROR", "Checkout failed to place order", 1_000))
+            self.assertEqual(watcher.poll(), 1)
+            self.assertTrue(any("skipping malformed OTLP line" in message for message in warnings))
 
     def test_the_watcher_reads_container_lines_by_service_and_body(self) -> None:
         rule = self.faults["ad-manual-gc"]["rule"]

@@ -3,7 +3,8 @@
 
     scripts/otel-demo-capture run --demo-dir DIR [--work-dir DIR] [--flags all|a,b]
         [--probe] [--baseline-seconds N] [--window-seconds N] [--settle-seconds N]
-        [--warmup-seconds N] [--gate-seconds N] [--out-dir build/otel-demo/out]
+        [--warmup-seconds N] [--gate-seconds N] [--archive-name NAME]
+        [--out-dir build/otel-demo/out]
 
 Needs docker with compose. DIR is the demo cloned by `scripts/fetch-otel-demo
 --clone-demo DIR`. It writes a compose override that pins every image by digest
@@ -29,9 +30,11 @@ the load reaches) is not gated; the run warns when its window holds no line.
 fault rule matches, so a flag whose lines do not show up can be dropped before
 a full capture. Its output is small and is not a dataset.
 
-A full run writes otel-demo-faults-v1.tar.gz (sorted members, mtime 0, uid 0,
-gzip without a name, so the same files pack to the same bytes), prints its
-sha256, and writes manifest.committed.json for test/eval/otel-demo/manifest.json.
+A full run writes the archive named by --archive-name (default otel-demo-faults-v1.tar.gz;
+sorted members, mtime 0, uid 0, gzip without a name, so the same files pack to the same
+bytes), prints its sha256, and writes manifest.committed.json. A later data release uses
+a new name (otel-demo-faults-v2.tar.gz); the release tag is derived from it
+(data-demo-faults-v2).
 Archives up to 500 KB can be committed under test/eval/otel-demo/data/; larger
 ones are release assets uploaded by hand (see docs/eval.md).
 
@@ -63,6 +66,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 ARCHIVE_NAME = "otel-demo-faults-v1.tar.gz"
+ARCHIVE_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9._-]{0,80}\.tar\.gz$")
 PROJECT = "otel-demo"
 PROBE_SECONDS = 60
 GATE_SECONDS = 60
@@ -83,6 +87,45 @@ def load_script(name: str):
     sys.modules[loader.name] = module
     loader.exec_module(module)
     return module
+
+
+
+def archive_filename(value: str) -> str:
+    """A packed-archive file name with no path, for example otel-demo-faults-v2.tar.gz."""
+    name = Path(value).name
+    if name != value.strip() or not ARCHIVE_NAME_RE.fullmatch(name):
+        raise argparse.ArgumentTypeError("expected a file name like otel-demo-faults-v2.tar.gz, with no path")
+    return name
+
+
+def release_tag(name: str) -> str:
+    """The GitHub release tag for a packed archive: otel-demo-faults-v2.tar.gz -> data-demo-faults-v2."""
+    stem = name[: -len(".tar.gz")] if name.endswith(".tar.gz") else name
+    if stem.startswith("otel-"):
+        return "data-" + stem[len("otel-") :]
+    return stem
+
+
+def open_at_line_boundary(path: Path, chunk: int = 65536) -> tuple[int, bytes]:
+    """The byte offset after the last newline, and any trailing bytes of a partial line."""
+    if not path.is_file():
+        return 0, b""
+    size = path.stat().st_size
+    if size == 0:
+        return 0, b""
+    with path.open("rb") as handle:
+        start = max(0, size - chunk)
+        handle.seek(start)
+        tail = handle.read()
+        index = tail.rfind(b"\n")
+        if index != -1:
+            return start + index + 1, tail[index + 1 :]
+        if start == 0:
+            return 0, tail
+        handle.seek(0)
+        data = handle.read()
+        index = data.rfind(b"\n")
+        return (index + 1, data[index + 1 :]) if index != -1 else (0, data)
 
 
 def fail(message: str) -> "SystemExit":
@@ -210,16 +253,16 @@ def build_manifest(pins: dict, windows: list[dict], load: dict, runner: dict, pr
     }
 
 
-def committed_manifest(manifest: dict, sha256: str, size: int, repository: str) -> dict:
+def committed_manifest(manifest: dict, sha256: str, size: int, repository: str, archive: str = ARCHIVE_NAME) -> dict:
     """The manifest to commit: the capture's, with the storage and archive filled in."""
     result = json.loads(json.dumps(manifest))
     if size <= REPO_LIMIT_BYTES:
         result["storage"] = "repo"
-        result["archive"] = {"name": ARCHIVE_NAME, "path": f"test/eval/otel-demo/data/{ARCHIVE_NAME}", "url": None, "sha256": sha256, "bytes": size}
+        result["archive"] = {"name": archive, "path": f"test/eval/otel-demo/data/{archive}", "url": None, "sha256": sha256, "bytes": size}
     else:
-        url = f"https://github.com/{repository}/releases/download/data-demo-faults-v1/{ARCHIVE_NAME}"
+        url = f"https://github.com/{repository}/releases/download/{release_tag(archive)}/{archive}"
         result["storage"] = "release"
-        result["archive"] = {"name": ARCHIVE_NAME, "path": None, "url": url, "sha256": sha256, "bytes": size}
+        result["archive"] = {"name": archive, "path": None, "url": url, "sha256": sha256, "bytes": size}
     return result
 
 
@@ -387,40 +430,75 @@ class LineWatcher:
     """Counts the lines of the capture streams that match one fault rule and were written after a start time.
 
     It reads each stream only past the offset it reached before, and only up to the last complete line, so a
-    poll stays cheap while the OTLP file grows to tens of megabytes. Create it before the flag is switched,
-    so that it starts at the end of the files as they were then.
+    poll stays cheap while the OTLP file grows to tens of megabytes. The collector's file exporter can flush
+    a partial line, so the watcher starts at the last newline (not at the current size) and keeps any trailing
+    bytes until their newline arrives. A malformed complete line is skipped with a warning, so a torn write
+    cannot abort the capture. Create it before the flag is switched, so that it starts at the end of the files
+    as they were then. The gate uses the OTLP file; container logs can lag it by up to about a minute.
     """
 
-    def __init__(self, derive, rule: dict, work_dir: Path, since_ns: int) -> None:
+    def __init__(self, derive, rule: dict, work_dir: Path, since_ns: int, log=None) -> None:
         self.derive = derive
         self.rule = rule
         self.since_ns = since_ns
+        self.log = log or (lambda text: print(text, file=sys.stderr))
         self.otlp = work_dir / "capture" / "logs.jsonl"
         self.container = work_dir / "containers" / f"{rule['service']}.log"
-        self.offsets = {path: (path.stat().st_size if path.is_file() else 0) for path in (self.otlp, self.container)}
+        self.offsets: dict[Path, int] = {}
+        self.partial: dict[Path, bytes] = {}
+        for path in (self.otlp, self.container):
+            offset, partial = open_at_line_boundary(path)
+            self.offsets[path] = offset
+            self.partial[path] = partial
         self.count = 0
 
     def new_text(self, path: Path) -> str:
-        if not path.is_file():
-            return ""
-        with path.open("rb") as handle:
-            handle.seek(self.offsets[path])
-            data = handle.read()
+        extra = b""
+        if path.is_file():
+            with path.open("rb") as handle:
+                handle.seek(self.offsets[path] + len(self.partial[path]))
+                extra = handle.read()
+        data = self.partial[path] + extra
         end = data.rfind(b"\n") + 1
+        if end == 0:
+            self.partial[path] = data
+            return ""
         self.offsets[path] += end
+        self.partial[path] = data[end:]
         return data[:end].decode("utf-8", errors="replace")
+
+    def otlp_records(self, text: str) -> list[dict]:
+        records: list[dict] = []
+        for raw in text.splitlines():
+            if not raw.strip():
+                continue
+            try:
+                records.extend(self.derive.parse_otlp(raw + "\n", "capture/logs.jsonl"))
+            except SystemExit as exc:
+                self.log(f"capture: warning: skipping malformed OTLP line: {exc}")
+        return records
+
+    def container_records(self, text: str) -> list[dict]:
+        records: list[dict] = []
+        source = f"containers/{self.rule['service']}.log"
+        cleaned, _ = clean_container_log(self.rule["service"], text)
+        for line in cleaned.splitlines(keepends=True):
+            try:
+                records.extend(self.derive.parse_container(line, self.rule["service"], source))
+            except SystemExit as exc:
+                self.log(f"capture: warning: skipping malformed container line: {exc}")
+        return records
 
     def poll(self) -> int:
         """Matches seen so far (cumulative)."""
         text = self.new_text(self.otlp)
         if text:
-            for record in self.derive.parse_otlp(text, "capture/logs.jsonl"):
+            for record in self.otlp_records(text):
                 if record["ns"] >= self.since_ns and self.derive.otlp_matches(self.rule, record):
                     self.count += 1
         text = self.new_text(self.container)
         if text:
-            cleaned, _ = clean_container_log(self.rule["service"], text)
-            for record in self.derive.parse_container(cleaned, self.rule["service"], f"containers/{self.rule['service']}.log"):
+            for record in self.container_records(text):
                 if record["ns"] >= self.since_ns and self.derive.container_matches(self.rule, record):
                     self.count += 1
         return self.count
@@ -566,13 +644,14 @@ def run_capture(args: argparse.Namespace) -> int:
     members = {"manifest.json": (json.dumps(manifest, indent=2) + "\n").encode("utf-8"), "otlp/logs.jsonl": otlp_text.encode("utf-8")}
     members.update({f"containers/{name}.log": text.encode("utf-8") for name, text in containers.items()})
     members.update(flag_files)
-    sha256, size = pack(members, out_dir / ARCHIVE_NAME)
+    archive = args.archive_name
+    sha256, size = pack(members, out_dir / archive)
     repository = os.environ.get("GITHUB_REPOSITORY", "lorenzocaprari/nesso-bench")
-    target = committed_manifest(manifest, sha256, size, repository)
+    target = committed_manifest(manifest, sha256, size, repository, archive)
     (out_dir / "manifest.committed.json").write_text(json.dumps(target, indent=2) + "\n", encoding="utf-8")
-    print(f"sha256 {sha256}  {ARCHIVE_NAME}")
+    print(f"sha256 {sha256}  {archive}")
     print(f"bytes  {size}")
-    print(f"storage {target['storage']}: " + ("commit it as " + target["archive"]["path"] if target["storage"] == "repo" else "upload it as a release asset with the tag data-demo-faults-v1"))
+    print(f"storage {target['storage']}: " + ("commit it as " + target["archive"]["path"] if target["storage"] == "repo" else "upload it as a release asset with the tag " + release_tag(archive)))
     return 0
 
 
@@ -616,6 +695,7 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--settle-seconds", type=positive, default=20)
     run.add_argument("--warmup-seconds", type=positive, default=60)
     run.add_argument("--gate-seconds", type=positive, default=GATE_SECONDS, help="wait this long for a line of the fault after switching it on (0: do not wait)")
+    run.add_argument("--archive-name", type=archive_filename, default=ARCHIVE_NAME, help="name of the packed archive (default: otel-demo-faults-v1.tar.gz)")
     run.set_defaults(func=run_capture)
     override = sub.add_parser("override", help="Write the compose override and collector layer")
     override.add_argument("--demo-dir", type=Path, required=True)
