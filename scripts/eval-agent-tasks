@@ -14,7 +14,9 @@ scripted tool calls. Nothing chooses a step: the order in the task file is the o
              that task's steps and is recorded as the task's error; the next task still runs. A timeout, bad
              response, JSON-RPC error, or server exit ends the session. overview and grep on the derived
              OTLP file pass json_field "body".
-  grep arm   runs the task's pattern(s) through `grep -n -a` with LC_ALL=C over the same file.
+  grep arm   runs the task's pattern(s) through `grep -n -a [-m N]` with LC_ALL=C over the same file. The
+             generated tasks carry one pattern (the id for an exact_id query, else the query's rarest token
+             in that file) and `max_lines` 10, the rows the nesso arm's one search returns.
 
 A task has a split, "dev" (the default) or "test". Only the tasks of --split are scored, "dev" unless told
 otherwise; the test tasks are read at release and at no other time (docs/method.md, rule 1).
@@ -46,6 +48,7 @@ import os
 import queue
 import re
 import statistics
+import string
 import subprocess
 import sys
 import threading
@@ -67,6 +70,9 @@ DEFAULT_TASKS_OUT = OTEL / "tasks" / "agent_tasks.jsonl"
 QUERY_CLASSES = ("exact_id", "paraphrase", "cause")
 QUERY_ID_RE = re.compile(r"^[a-z0-9]+(_[a-z0-9]+)*$")
 SEARCH_TOP_K = 10
+# The grep arm of a generated task stops after as many matching lines as the search step returns rows.
+GREP_MAX_LINES = SEARCH_TOP_K
+GREP_TOKEN_MIN = 3
 # One corpus per dataset, written next to the data by --build-corpora and read by the generated `search` steps.
 CORPUS_NAMES = {"otlp": "otel_demo_otlp.nesso", "containers": "otel_demo_containers.nesso"}
 # The characters of a token, as in scripts/eval-retrieval (TOKEN_CHARS): a whole-token match is not inside a longer one.
@@ -93,7 +99,7 @@ ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 
 TASK_REQUIRED = {"id", "fault", "dataset", "grep", "steps"}
 TASK_KEYS = TASK_REQUIRED | {"split", "relevant_token"}
-GREP_KEYS = {"pattern", "ignore_case", "fixed"}
+GREP_KEYS = {"pattern", "ignore_case", "fixed", "max_lines"}
 STEP_KEYS = {"tool", "top_k", "query", "index", "mode", "privacy"}
 
 
@@ -140,7 +146,13 @@ def _parse_grep(spec: object, where: str) -> dict:
     for key in ("ignore_case", "fixed"):
         if key in spec and not isinstance(spec[key], bool):
             raise UsageError(f"{where}: grep.{key} must be true or false")
-    return {"patterns": list(patterns), "ignore_case": spec.get("ignore_case", False), "fixed": spec.get("fixed", False)}
+    parsed = {"patterns": list(patterns), "ignore_case": spec.get("ignore_case", False), "fixed": spec.get("fixed", False)}
+    if "max_lines" in spec:
+        max_lines = spec["max_lines"]
+        if not _is_int(max_lines) or not 1 <= max_lines <= TOP_K_MAX:
+            raise UsageError(f"{where}: grep.max_lines must be an integer from 1 to {TOP_K_MAX}")
+        parsed["max_lines"] = max_lines
+    return parsed
 
 
 def _parse_step(step: object, where: str) -> dict:
@@ -344,9 +356,34 @@ def read_queries(path: Path) -> list[dict]:
     return queries
 
 
-def task_for(query: dict, dataset: str) -> dict:
-    """The task of one query on one dataset. It depends on the query only, not on the data."""
-    tokens = query["query"].split()
+def query_tokens(query: str) -> list[str]:
+    """The grep candidates of a query: whitespace tokens, edge ASCII punctuation stripped, ASCII-lowercased, at least
+    GREP_TOKEN_MIN characters, each once, in lexical order."""
+    tokens = {token.strip(string.punctuation).lower() for token in query.split()}
+    return sorted(token for token in tokens if len(token) >= GREP_TOKEN_MIN)
+
+
+def token_frequency(lowered_lines: list[bytes], token: str) -> int:
+    """The number of physical lines holding the token, as `grep -c -F -i` counts them under LC_ALL=C."""
+    needle = token.encode("utf-8").lower()
+    return sum(1 for line in lowered_lines if needle in line)
+
+
+def grep_pattern(query: dict, lowered_lines: list[bytes], where: str) -> str:
+    """exact_id: the query. Otherwise the candidate with the lowest non-zero frequency, the lexically first on a tie,
+    and the lexically first candidate when every frequency is zero (grep then returns nothing)."""
+    if query["class"] == "exact_id":
+        return query["query"]
+    tokens = query_tokens(query["query"])
+    if not tokens:
+        raise UsageError(f"{where}: the query has no token of at least {GREP_TOKEN_MIN} characters to grep")
+    frequency = {token: token_frequency(lowered_lines, token) for token in tokens}
+    nonzero = [token for token in tokens if frequency[token] > 0]
+    return min(nonzero, key=lambda token: (frequency[token], token)) if nonzero else tokens[0]
+
+
+def task_for(query: dict, dataset: str, pattern: str) -> dict:
+    """The task of one query on one dataset; `pattern` is what grep_pattern chose on that dataset's file."""
     task: dict = {
         "id": f"{query['id'].replace('_', '-')}-{dataset}",
         "fault": query["fault"],
@@ -355,10 +392,7 @@ def task_for(query: dict, dataset: str) -> dict:
     }
     if query["class"] == "exact_id":
         task["relevant_token"] = query["query"]
-    # eval-retrieval's grep engine runs the exact query and, when that matches nothing, the OR of its tokens. A task
-    # cannot say "else", so it carries the OR; generate_tasks checks that the exact query never matches, which makes
-    # the two the same command (a one-token query is its own token).
-    task["grep"] = {"pattern": tokens[0] if len(tokens) == 1 else tokens, "fixed": True, "ignore_case": True}
+    task["grep"] = {"pattern": pattern, "fixed": True, "ignore_case": True, "max_lines": GREP_MAX_LINES}
     task["steps"] = [{"tool": "search", "query": query["query"], "top_k": SEARCH_TOP_K, "index": CORPUS_NAMES[dataset]}]
     return task
 
@@ -371,6 +405,7 @@ def render_tasks(tasks: list[dict], skipped: list[str], source_sha256: object) -
         "# Agent tasks on the OpenTelemetry demo fault logs. Written by `scripts/eval-agent-tasks --write-tasks`; do not edit by hand.",
         '# The rule is in docs/eval.md, "Agent tasks": one task per query and dataset whose relevant set is non-empty.',
         "# One JSON object per line: id, fault, dataset, split, relevant_token (exact_id queries only), grep, steps.",
+        "# grep is one fixed-string pattern (the id, or the query's rarest token in that file) capped at max_lines.",
         f"# labels source_sha256: {source_sha256}",
     ]
     header += [SKIPPED_PREFIX + task_id for task_id in skipped]
@@ -382,12 +417,11 @@ def generate_tasks(queries_path: Path, data_dir: Path) -> str:
     queries = read_queries(queries_path)
     labels, label_faults = load_label_faults(data_dir)
     lines: dict[str, list[bytes]] = {}
-    lowered: dict[str, bytes] = {}
+    lowered: dict[str, list[bytes]] = {}
     tasks: list[dict] = []
     skipped: list[str] = []
     for query in queries:
         for dataset in DATASETS:
-            task = task_for(query, dataset)
             where = f"query {query['id']} on {dataset}"
             labelled = labelled_lines(label_faults, query["fault"], dataset, where)
             if dataset not in lines:
@@ -395,13 +429,12 @@ def generate_tasks(queries_path: Path, data_dir: Path) -> str:
                 if not path.is_file():
                     raise UsageError(f"missing data file {path}")
                 lines[dataset] = physical_lines(path)
-                lowered[dataset] = path.read_bytes().lower()  # ASCII lower, like grep -i under LC_ALL=C
-            if not relevant_set(labelled, task.get("relevant_token"), lines[dataset], where):
-                skipped.append(task["id"])
+                lowered[dataset] = [line.lower() for line in lines[dataset]]  # ASCII lower, like grep -i under LC_ALL=C
+            token = query["query"] if query["class"] == "exact_id" else None
+            if not relevant_set(labelled, token, lines[dataset], where):
+                skipped.append(f"{query['id'].replace('_', '-')}-{dataset}")
                 continue
-            if len(query["query"].split()) > 1 and query["query"].encode("utf-8").lower() in lowered[dataset]:
-                raise UsageError(f"{where}: the whole query matches the data, so grep's exact-else-OR rule is not the OR of its tokens")
-            tasks.append(task)
+            tasks.append(task_for(query, dataset, grep_pattern(query, lowered[dataset], where)))
     return render_tasks(tasks, skipped, labels.get("source_sha256"))
 
 
@@ -662,6 +695,8 @@ def run_nesso_task(
 
 def grep_command(spec: dict, path: Path) -> list[str]:
     command = ["grep", "-n", "-a"]
+    if "max_lines" in spec:
+        command += ["-m", str(spec["max_lines"])]
     if spec["fixed"]:
         command.append("-F")
     if spec["ignore_case"]:
