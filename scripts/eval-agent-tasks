@@ -9,7 +9,10 @@ container log from scripts/derive-otel-demo-labels), one fixed grep command, and
 scripted tool calls. Nothing chooses a step: the order in the task file is the order of the calls.
 
   nesso arm  starts `nesso mcp` once, sends initialize, notifications/initialized, then every tools/call
-             of every task in file order, and parses the rows of each result.
+             of every task in file order, and parses the rows of each result. A result with isError ends
+             that task's steps and is recorded as the task's error; the next task still runs. A timeout, bad
+             response, JSON-RPC error, or server exit ends the session. overview and grep on the derived
+             OTLP file pass json_field "body".
   grep arm   runs the task's pattern(s) through `grep -n -a` with LC_ALL=C over the same file.
 
 Per task and arm it records whether a line that labels.json marks as showing the fault is returned, the
@@ -54,6 +57,12 @@ DATASETS = {
     "otlp": ("otel_demo_otlp.jsonl", "otlp_lines"),
     "containers": ("otel_demo_containers.log", "container_lines"),
 }
+# The text of every line of the derived OTLP file is in "body" (see scripts/derive-otel-demo-labels), while nesso
+# reads "message" unless told otherwise. Every overview and grep step on these datasets passes this field. A `search`
+# step reads a corpus whose field was fixed when `nesso index` wrote it: build it with `--json-field body`.
+DERIVED_OTLP_TEXT_FIELD = "body"
+DATASET_JSON_FIELD = {"otlp": DERIVED_OTLP_TEXT_FIELD}
+ERROR_TEXT_KEEP = 300
 MAX_STEPS = 8
 MAX_PATTERNS = 8
 TOP_K_MAX = 1000
@@ -348,7 +357,7 @@ class McpSession:
         return bytes(self.stderr).decode("utf-8", errors="replace")
 
 
-def step_arguments(step: dict, data_file: Path, data_dir: Path) -> dict:
+def step_arguments(step: dict, data_file: Path, data_dir: Path, dataset: str) -> dict:
     arguments: dict = {}
     if step["tool"] == "search":
         arguments["query"] = step["query"]
@@ -358,6 +367,8 @@ def step_arguments(step: dict, data_file: Path, data_dir: Path) -> dict:
         arguments["files"] = [str(data_file)]
     else:
         arguments["files"] = [str(data_file)]
+    if step["tool"] != "search" and dataset in DATASET_JSON_FIELD:
+        arguments["json_field"] = DATASET_JSON_FIELD[dataset]
     arguments["top_k"] = step["top_k"]
     for key in ("mode", "privacy"):
         if key in step:
@@ -382,20 +393,33 @@ def text_bytes(texts: list[str]) -> int:
     return len("\n".join(texts).encode("utf-8"))
 
 
-def run_nesso_task(session: McpSession, task: dict, data_file: Path, data_dir: Path) -> tuple[list[tuple[str, int]], int, str | None]:
-    """Rows, bytes and an error text (None when every call returned a result)."""
+def clip_text(texts: list[str]) -> str:
+    """The text of an error result, cut to a fixed length so reports stay small and stable."""
+    text = "\n".join(texts)
+    return text if len(text) <= ERROR_TEXT_KEEP else text[:ERROR_TEXT_KEEP] + "…"
+
+
+def run_nesso_task(
+    session: McpSession, task: dict, data_file: Path, data_dir: Path
+) -> tuple[list[tuple[str, int]], int, str | None, bool]:
+    """Rows, bytes, an error text (None when every call returned a result), and whether the session is lost.
+
+    A tool result with isError is a normal result of a healthy server: it is recorded for this task, its
+    bytes count, it yields no rows, and the remaining steps of the task are not called. Only a transport or
+    protocol failure (McpError) makes the session unusable for the next tasks.
+    """
     rows: list[tuple[str, int]] = []
     total = 0
     for index, step in enumerate(task["steps"], start=1):
         try:
-            texts, is_error = session.call_tool(step["tool"], step_arguments(step, data_file, data_dir))
+            texts, is_error = session.call_tool(step["tool"], step_arguments(step, data_file, data_dir, task["dataset"]))
         except McpError as exc:
-            return rows, total, f"step {index}: {exc}"
+            return rows, total, f"step {index}: {exc}", True
         total += text_bytes(texts)
         if is_error:
-            return rows, total, f"step {index}: the tool returned an error result"
+            return rows, total, f"step {index}: the tool returned an error result: {clip_text(texts)}", False
         rows += rows_of(texts)
-    return rows, total, None
+    return rows, total, None, False
 
 
 # ---------------------------------------------------------------------------------------------
@@ -607,8 +631,8 @@ def run(args: argparse.Namespace) -> tuple[dict, bool]:
         labelled = set(label_faults[task["fault"]][DATASETS[task["dataset"]][1]])
         if unavailable is None:
             assert session is not None
-            rows, size, error = run_nesso_task(session, task, data_file, args.data_dir.resolve())
-            if error is not None:
+            rows, size, error, lost = run_nesso_task(session, task, data_file, args.data_dir.resolve())
+            if lost:
                 unavailable = "server unavailable after an earlier failure"
         else:
             rows, size, error = [], 0, unavailable

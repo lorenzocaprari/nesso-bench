@@ -3,9 +3,16 @@
 
 It speaks newline-delimited JSON-RPC on stdio and answers `overview`, `grep`, and `search` from the
 file in the call: `grep` and `search` return the lines that contain the query (case-insensitive), in
-file order, and `overview` the first distinct lines. Rows are `--json`-shaped. FAKE_MCP_MODE picks a
-fault to inject, FAKE_MCP_LOG names a file that gets one JSON line per received message, and
-FAKE_MCP_PID names a file that gets the process id.
+file order, and `overview` the first distinct lines. Rows are `--json`-shaped.
+
+Like the real server, `overview` and `grep` read a `.jsonl` file as JSON Lines whose text is in the field
+`json_field` (default "message"); a file with no such field in any line is a tool error ("no indexable
+lines"), a healthy server's `isError` result. `search` takes no `json_field` and, unlike the real server,
+accepts any text file as its index.
+
+FAKE_MCP_MODE picks a fault to inject. The mode `error_result` makes the FAKE_MCP_ERROR_CALL-th tools/call
+(default 1) an `isError` result and leaves the server healthy. FAKE_MCP_LOG names a file that gets one JSON
+line per received message, and FAKE_MCP_PID names a file that gets the process id.
 """
 
 import json
@@ -33,12 +40,25 @@ def send(payload):
     sys.stdout.flush()
 
 
+class ToolError(Exception):
+    pass
+
+
 def rows_for(name, arguments):
     path = arguments["index"] if name == "search" else arguments["files"][0]
     with open(path, encoding="utf-8") as handle:
         lines = handle.read().split("\n")
     if lines and lines[-1] == "":
         lines.pop()
+    if name != "search" and path.endswith(".jsonl"):
+        field = arguments.get("json_field", "message")
+        texts = []
+        for line in lines:
+            value = json.loads(line).get(field)
+            texts.append(value if isinstance(value, str) else "")
+        if not any(texts):
+            raise ToolError("nothing to search in '" + os.path.basename(path) + "': no indexable lines")
+        lines = texts
     top_k = arguments["top_k"]
     if name == "overview":
         picked, seen = [], set()
@@ -67,6 +87,7 @@ def rows_for(name, arguments):
 
 def main():
     initialized = False
+    calls = 0
     for raw in sys.stdin:
         raw = raw.strip()
         if not raw:
@@ -97,6 +118,7 @@ def main():
             )
         elif method == "tools/call" and initialized:
             params = message["params"]
+            calls += 1
             if MODE == "hang":
                 time.sleep(60)
             if MODE == "crash":
@@ -121,12 +143,16 @@ def main():
             if MODE == "bad_content":
                 send({"jsonrpc": "2.0", "id": reply_id, "result": {"content": [{"type": "image"}]}})
                 continue
-            if MODE == "error_result":
+            if MODE == "error_result" and calls == int(os.environ.get("FAKE_MCP_ERROR_CALL", "1")):
                 send({"jsonrpc": "2.0", "id": reply_id, "result": {"content": [{"type": "text", "text": "boom"}], "isError": True}})
                 continue
             if MODE == "blank_lines":
                 sys.stdout.write("\n\n")
-            blocks = rows_for(params["name"], params["arguments"])
+            try:
+                blocks = rows_for(params["name"], params["arguments"])
+            except ToolError as exc:
+                send({"jsonrpc": "2.0", "id": reply_id, "result": {"content": [{"type": "text", "text": str(exc)}], "isError": True}})
+                continue
             send({"jsonrpc": "2.0", "id": reply_id, "result": {"content": [{"type": "text", "text": text} for text in blocks]}})
         else:
             send({"jsonrpc": "2.0", "id": reply_id, "error": {"code": -32601, "message": "unknown method or not initialized"}})

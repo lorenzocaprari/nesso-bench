@@ -89,7 +89,7 @@ class RunTest(unittest.TestCase):
     def test_exit_and_shape(self) -> None:
         self.assertEqual(self.completed.returncode, 0, self.completed.stderr)
         self.assertEqual(self.report["schema_version"], 1)
-        self.assertEqual([task["id"] for task in self.report["tasks"]], ["pay-containers", "gc-containers", "pay-otlp", "pay-case", "gc-otlp", "gc-search"])
+        self.assertEqual([task["id"] for task in self.report["tasks"]], ["pay-containers", "gc-containers", "pay-otlp", "pay-case", "gc-otlp", "gc-search-raw-log"])
         self.assertEqual(self.report["server"], {"exit_code": 0, "info": {"name": "fake-nesso", "version": "0.0.0"}, "shutdown": "exited"})
         self.assertNotIn("stderr_tail", self.report["server"])
         self.assertIn("6 tasks", self.completed.stderr)
@@ -102,7 +102,7 @@ class RunTest(unittest.TestCase):
             "pay-otlp": (False, None, True, 1),  # "timeout" matches line 3 only, the fault is line 2
             "pay-case": (True, 1, False, None),  # grep -F is case-sensitive: "Payment" is not "payment"
             "gc-otlp": (False, None, False, None),  # no label lines, no match
-            "gc-search": (True, 1, True, 1),
+            "gc-search-raw-log": (True, 1, True, 1),
         }
         for task_id, (nesso_hit, nesso_at, grep_hit, grep_at) in expected.items():
             task = self.tasks[task_id]
@@ -120,7 +120,7 @@ class RunTest(unittest.TestCase):
         # "3:ad<TAB>ts<TAB>Feature Flag adManualGc enabled, performing a manual gc now\n" is 96 bytes.
         self.assertEqual(self.tasks["gc-containers"]["grep"]["bytes"], 96)
         self.assertEqual(self.tasks["pay-case"]["grep"]["bytes"], 0)
-        self.assertEqual(self.tasks["gc-search"]["grep"]["bytes"], 96)  # two patterns, -i, one matching line
+        self.assertEqual(self.tasks["gc-search-raw-log"]["grep"]["bytes"], 96)  # two patterns, -i, one matching line
         # nesso: the text blocks of a call joined by one newline, summed over the steps.
         overview = [row_json("event_type", rank, rank, CONTAINER_LINES[rank - 1]) for rank in (1, 2, 3)]
         grep_one = [row_json("match", 1, 2, CONTAINER_LINES[1])]
@@ -138,7 +138,7 @@ class RunTest(unittest.TestCase):
             self.report["summary"],
             {
                 "tasks": 6,
-                "nesso": {"tasks_with_fault_line": 4, "errors": 0, "total_bytes": 1948, "median_bytes": 222.5},
+                "nesso": {"tasks_with_fault_line": 4, "errors": 0, "total_bytes": 1812, "median_bytes": 196},
                 "grep": {"tasks_with_fault_line": 4, "errors": 0, "total_bytes": 505, "median_bytes": 96},
                 "paired_nesso_vs_grep": {"win": 1, "tie": 1, "loss": 4},
             },
@@ -174,7 +174,12 @@ class ProtocolTest(unittest.TestCase):
         self.assertEqual(calls[0]["params"]["arguments"], {"files": [containers], "top_k": 3})
         self.assertEqual(calls[1]["params"]["arguments"], {"query": "request failed", "files": [containers], "top_k": 1})
         self.assertEqual(calls[2]["params"]["arguments"], {"query": "manual gc", "files": [containers], "top_k": 1, "mode": "lexical"})
-        self.assertEqual(calls[3]["params"]["arguments"], {"query": "timeout", "files": [otlp], "top_k": 2})
+        # The derived OTLP file keeps its text in "body"; the containers log has no JSON field to name.
+        self.assertEqual(calls[3]["params"]["arguments"], {"query": "timeout", "files": [otlp], "json_field": "body", "top_k": 2})
+        self.assertEqual(calls[5]["params"]["arguments"]["json_field"], "body")
+        self.assertEqual(eat.DERIVED_OTLP_TEXT_FIELD, "body")
+        self.assertEqual(eat.DATASET_JSON_FIELD, {"otlp": "body"})
+        self.assertEqual([call["params"]["arguments"].get("json_field") for call in calls], [None, None, None, "body", None, "body", None])
         self.assertEqual(calls[6]["params"]["arguments"], {"query": "manual gc", "index": containers, "top_k": 5, "privacy": False})
 
     def test_server_started_as_nesso_mcp_with_model_dir(self) -> None:
@@ -263,9 +268,78 @@ class FailureTest(unittest.TestCase):
                     self.assertEqual(task["nesso"]["error"], "server unavailable after an earlier failure")
                     self.assertEqual(task["nesso"]["bytes"], 0)
 
-    def test_error_result_counts_its_bytes(self) -> None:
-        report = self.check_failure("error_result", "step 1: the tool returned an error result", first_bytes=len("boom"))
-        self.assertEqual(report["summary"]["nesso"]["errors"], 6)
+    def test_error_result_is_a_task_result_and_the_session_continues(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            log = pathlib.Path(temp) / "messages.log"
+            completed = run_script("--timeout", "5", "--shutdown-timeout", "1", mode="error_result", env={"FAKE_MCP_LOG": str(log)})
+            calls = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()][2:]
+        self.assertEqual(completed.returncode, 1, completed.stderr)  # an arm errored
+        report = report_of(completed)
+        first = report["tasks"][0]["nesso"]
+        self.assertEqual(first["status"], "error")
+        self.assertEqual(first["error"], "step 1: the tool returned an error result: boom")
+        self.assertEqual(first["bytes"], len("boom"))
+        self.assertEqual((first["fault_line_returned"], first["rows_returned"]), (False, 0))
+        # The second step of the failed task was not called; every later task ran on the same, healthy server.
+        self.assertEqual(len(calls), 6)
+        for task in report["tasks"][1:]:
+            self.assertEqual(task["nesso"]["status"], "ok", task["id"])
+        self.assertEqual(report["summary"]["nesso"]["errors"], 1)
+        self.assertEqual(report["summary"]["nesso"]["tasks_with_fault_line"], 4 - 1)
+        self.assertEqual(report["server"]["shutdown"], "exited")
+        self.assertIn("stderr_tail", report["server"])
+
+    def test_error_in_a_later_step_keeps_the_rows_of_the_earlier_steps(self) -> None:
+        completed = run_script("--timeout", "5", "--shutdown-timeout", "1", mode="error_result", env={"FAKE_MCP_ERROR_CALL": "2"})
+        task = by_id(report_of(completed))["pay-containers"]["nesso"]
+        self.assertEqual(task["error"], "step 2: the tool returned an error result: boom")
+        self.assertEqual((task["fault_line_returned"], task["first_fault_line_position"], task["rows_returned"]), (True, 2, 3))
+        overview = "\n".join(row_json("event_type", rank, rank, CONTAINER_LINES[rank - 1]) for rank in (1, 2, 3))
+        self.assertEqual(task["bytes"], len(overview.encode()) + len("boom"))
+
+    def test_run_nesso_task_separates_tool_errors_from_transport_errors(self) -> None:
+        class Stub:
+            def __init__(self, outcomes: list) -> None:
+                self.outcomes = outcomes
+                self.calls = 0
+
+            def call_tool(self, name: str, arguments: dict):
+                outcome = self.outcomes[self.calls]
+                self.calls += 1
+                if isinstance(outcome, Exception):
+                    raise outcome
+                return outcome
+
+        task = {"dataset": "containers", "steps": [{"tool": "grep", "query": "x", "top_k": 1}] * 3}
+        path = pathlib.Path("log")
+        stub = Stub([(["ab"], False), (["é", "tool said no"], True), ([], False)])
+        self.assertEqual(eat.run_nesso_task(stub, task, path, path), ([], 2 + len("é\ntool said no".encode()), "step 2: the tool returned an error result: é\ntool said no", False))
+        self.assertEqual(stub.calls, 2)
+        stub = Stub([(["ab"], False), eat.McpError("timeout")])
+        self.assertEqual(eat.run_nesso_task(stub, task, path, path), ([], 2, "step 2: timeout", True))
+
+    def test_error_text_is_cut_at_a_fixed_length(self) -> None:
+        self.assertEqual(eat.clip_text(["a", "b"]), "a\nb")
+        self.assertEqual(eat.clip_text(["x" * eat.ERROR_TEXT_KEEP]), "x" * eat.ERROR_TEXT_KEEP)
+        self.assertEqual(eat.clip_text(["x" * (eat.ERROR_TEXT_KEEP + 5)]), "x" * eat.ERROR_TEXT_KEEP + "…")
+
+    def test_the_fake_rejects_a_jsonl_file_without_the_field_like_the_real_server(self) -> None:
+        otlp = str(FIXTURE / "data" / "otel_demo_otlp.jsonl")
+
+        def ask(arguments: dict) -> dict:
+            requests = [
+                {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "grep", "arguments": arguments}},
+            ]
+            stdin = "".join(json.dumps(request) + "\n" for request in requests)
+            completed = subprocess.run([sys.executable, str(FIXTURE / "fake_mcp_server.py"), "mcp"], input=stdin, capture_output=True, text=True, check=True)
+            return json.loads(completed.stdout.splitlines()[1])["result"]
+
+        base = {"query": "timeout", "files": [otlp], "top_k": 2}
+        failed = ask(base)
+        self.assertTrue(failed["isError"])
+        self.assertEqual(failed["content"][0]["text"], "nothing to search in 'otel_demo_otlp.jsonl': no indexable lines")
+        self.assertNotIn("isError", ask({**base, "json_field": "body"}))
 
     def test_missing_tools_capability(self) -> None:
         completed = run_script("--timeout", "5", "--shutdown-timeout", "1", mode="no_tools_capability")
@@ -401,7 +475,7 @@ class DeterminismTest(unittest.TestCase):
             lines = path.read_text(encoding="utf-8").split("\n")
         self.assertEqual(lines[2], "| pay-containers | payment-failure | containers | yes | 2 | 736 | yes | 1 | 160 | loss |")
         self.assertEqual(lines[5], "| pay-case | payment-failure | containers | yes | 1 | 546 | no | - | 0 | win |")
-        self.assertIn("| nesso | 4 / 6 | 0 | 1948 | 222.5 |", lines)
+        self.assertIn("| nesso | 4 / 6 | 0 | 1812 | 196 |", lines)
         self.assertIn("Paired per task, nesso against grep: 1 win, 1 tie, 4 loss.", lines)
         self.assertEqual(lines[-1], "")
 
@@ -613,6 +687,58 @@ class ArithmeticTest(unittest.TestCase):
         self.assertEqual((scored["fault_line_returned"], scored["first_fault_line_position"], scored["rows_returned"]), (True, 3, 3))
         self.assertFalse(eat.score_arm(rows, 9, None, "log.txt", {4})["fault_line_returned"])
         self.assertEqual(eat.score_arm([], 0, "timeout", "log.txt", {3})["error"], "timeout")
+
+
+@unittest.skipUnless(os.environ.get("NESSO_BINARY"), "set NESSO_BINARY (and optionally NESSO_MODEL_DIR) to run against a real `nesso mcp`")
+class RealBinaryTest(unittest.TestCase):
+    """The fixture tasks against a real server. It checks what a real server must do, not exact bytes or ranks."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.temp.cleanup)
+        cls.data = pathlib.Path(cls.temp.name) / "data"
+        shutil.copytree(FIXTURE / "data", cls.data)
+        cls.binary = str(pathlib.Path(os.environ["NESSO_BINARY"]).resolve())
+        cls.model_dir = os.environ.get("NESSO_MODEL_DIR")
+        model = ["--model-dir", cls.model_dir] if cls.model_dir else []
+        # A `search` corpus of the containers log; a corpus of the otlp file would need `--json-field body`.
+        subprocess.run(
+            [cls.binary, "index", "--quiet", *model, "-o", str(cls.data / "containers.nesso"), str(cls.data / "otel_demo_containers.log")],
+            check=True,
+            capture_output=True,
+        )
+
+    def run_real(self, out: pathlib.Path):
+        arguments = [
+            "--binary", self.binary,
+            "--tasks", str(FIXTURE / "tasks_real.jsonl"),
+            "--manifest", str(FIXTURE / "manifest.json"),
+            "--faults", str(FIXTURE / "faults.json"),
+            "--data-dir", str(self.data),
+            "--out", str(out),
+        ]  # fmt: skip
+        if self.model_dir:
+            arguments += ["--model-dir", self.model_dir]
+        environment = {key: value for key, value in os.environ.items() if key != "FAKE_MCP_MODE"}
+        return subprocess.run([sys.executable, str(SCRIPT), *arguments], capture_output=True, text=True, check=False, env=environment)
+
+    def test_every_task_runs_and_otlp_returns_rows(self) -> None:
+        out = pathlib.Path(self.temp.name) / "report.json"
+        completed = self.run_real(out)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        report = json.loads(out.read_text(encoding="utf-8"))
+        tasks = by_id(report)
+        self.assertEqual(list(tasks), ["pay-containers", "gc-containers", "pay-otlp", "pay-case", "gc-otlp", "gc-search-real"])
+        for task in report["tasks"]:
+            self.assertEqual(task["nesso"]["status"], "ok", (task["id"], task["nesso"].get("error")))
+            self.assertNotIn("server unavailable", task["nesso"].get("error", ""))
+        self.assertGreaterEqual(tasks["pay-otlp"]["nesso"]["rows_returned"], 1)
+        self.assertGreaterEqual(tasks["gc-search-real"]["nesso"]["rows_returned"], 1)
+        # Same inputs, same server: the same bytes.
+        again = pathlib.Path(self.temp.name) / "again.json"
+        self.assertEqual(self.run_real(again).returncode, 0)
+        self.assertEqual(out.read_bytes(), again.read_bytes())
 
 
 class DocsAndModeTest(unittest.TestCase):
