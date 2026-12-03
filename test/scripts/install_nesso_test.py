@@ -23,6 +23,7 @@ class InstallNessoTest(unittest.TestCase):
     def test_pins_are_sha256_for_both_architectures(self) -> None:
         table = pins()
         self.assertIn("0.3.1/amd64", table)
+        self.assertIn("0.4.0/amd64", table)
         versions = {key.split("/")[0] for key in table}
         for version in versions:
             self.assertRegex(version, r"^\d+\.\d+\.\d+$")
