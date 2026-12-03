@@ -253,10 +253,38 @@ class EndToEndTest(unittest.TestCase):
                 self.mod.read_archive(path)
             self.assertIn("unsafe", str(raised.exception))
 
-    def test_the_committed_placeholder_is_refused(self) -> None:
-        completed = subprocess.run([sys.executable, str(DERIVE)], capture_output=True, text=True, check=False)
-        self.assertNotEqual(completed.returncode, 0)
-        self.assertIn("placeholder", completed.stderr)
+    def test_a_placeholder_manifest_is_refused(self) -> None:
+        # The committed manifest is a capture, so the placeholder is built here.
+        with tempfile.TemporaryDirectory() as temp:
+            directory = pathlib.Path(temp)
+            placeholder = {
+                "schema": 1,
+                "status": "placeholder",
+                "note": "PLACEHOLDER: nothing has been captured yet.",
+                "demo": {key: self.pins["demo"][key] for key in ("repo", "tag", "commit")},
+                "storage": None,
+                "archive": {"name": None, "path": None, "url": None, "sha256": None, "bytes": None},
+                "windows": [],
+                "load": {"LOCUST_USERS": None, "LOCUST_SPAWN_RATE": None},
+                "runner": None,
+                "probe": False,
+            }
+            path = directory / "manifest.json"
+            path.write_text(json.dumps(placeholder), encoding="utf-8")
+            completed = subprocess.run(
+                [sys.executable, str(DERIVE), "--manifest", str(path), "--out-dir", str(directory / "out")],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(completed.returncode, 0)
+            self.assertIn("placeholder", completed.stderr)
+            self.assertFalse((directory / "out").exists())
+
+    def test_the_committed_manifest_is_a_capture(self) -> None:
+        manifest = json.loads((DATA / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["status"], "captured")
+        self.mod.load_fetch_module().require_captured(manifest)  # does not raise
 
 
 if __name__ == "__main__":

@@ -306,6 +306,14 @@ Limits:
 - One application with about a dozen services of its own, driven by the demo's synthetic load generator. Its logs are not typical of any production system, and the windows are minutes long, so a fault leaves tens to hundreds of lines, not thousands.
 - A rule can label a line that another cause also produces, and miss lines of the fault that the rule's regex does not match. The baseline count shows the first; nothing here measures the second.
 - Hosted-runner and laptop captures are development-only. The load, and so the number of lines, depends on the machine, so a re-capture is a new dataset with a new digest, not a repeat of the same one.
-- The set is a placeholder until a capture is committed (see `test/eval/otel-demo/manifest.json`); nothing is scored on it yet.
+- There is one capture, made on 2026-12-02 on a hosted runner and committed as a manifest plus a release asset (`scripts/fetch-otel-demo`). Four faults were captured; `ad-manual-gc` left no line and has no queries, although a 60-second probe of the same flag saw ten, so the cause is open. It is tracked with the three excluded candidates in issue 52 of this repository. Nothing is scored on the set yet.
+- Per fault the volume is small: 4 lines (payment), 3 (lock contention), and 204 OTLP / 102 container lines (recommendation cache, where each OTLP event is written twice).
+
+How queries are scored:
+
+- `paraphrase` and `cause` queries: every labeled line of the fault is relevant, in each file separately.
+- `exact_id` queries: only the fault's labeled lines that contain the token as a whole token are relevant. Unlabeled lines of other services with the same trace id count as not relevant, which penalizes an engine that returns them.
+- A query with no relevant line in a file is not scored on that file.
+- The baseline window (about four minutes, every flag off) labeled no line under any rule, so the capture shows no false labeling; the window is short, so this is a weak check.
 
 <!-- otel-demo-faults:end -->

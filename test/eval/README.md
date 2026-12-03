@@ -190,9 +190,13 @@ Keyword baselines (`--engine grep`, `ripgrep`, `bm25`), the optional DIY semanti
 ## OpenTelemetry demo faults
 
 `otel-demo/` holds the pins, fault rules and capture manifest of a dataset of OTLP JSON and
-container logs from the OpenTelemetry demo with injected faults. It is a placeholder until a
-capture is committed: `otel-demo/queries/otel_demo.jsonl` has no queries yet. Each query will be
-one JSON object per line, `{"id", "class", "query", "fault", "split"}`, where `fault` names an
-entry in `otel-demo/faults.json` and the relevant lines come from that fault's rule and window.
-The test queries and the fault rules are frozen by `scripts/check-otel-demo-split` in
+container logs from the OpenTelemetry demo with injected faults. The capture (2026-12-02, hosted
+runner, development-only) is a release asset: `python3 scripts/fetch-otel-demo` downloads it and
+`python3 scripts/derive-otel-demo-labels` writes the log files and `labels.json` under
+`build/bench/otel-demo/`. `otel-demo/queries/otel_demo.jsonl` has 15 queries, one JSON object per
+line, `{"id", "class", "query", "fault", "split"}`, where `fault` names an entry in
+`otel-demo/faults.json` and the relevant lines come from `labels.json`: the fault's labeled
+lines, or for `exact_id` only those that contain the token. An empty set for a file means the
+query is not scored on that file. `ad-manual-gc` left no lines and has no queries; the volume per
+fault is small. `scripts/eval-retrieval` does not read this file yet. The test queries and the fault rules are frozen by `scripts/check-otel-demo-split` in
 `otel-demo-split.sha256`. See [docs/eval.md](../../docs/eval.md#opentelemetry-demo-with-injected-faults).

@@ -37,12 +37,31 @@ class CheckOtelDemoSplitTest(unittest.TestCase):
         # The check CI relies on: the committed fault rules and test queries are the frozen ones.
         completed = check(ROOT)
         self.assertEqual(completed.returncode, 0, completed.stderr)
-        self.assertRegex(completed.stdout, r"ok: \d+ test queries, 7 faults match test/eval/otel-demo-split.sha256")
+        self.assertRegex(completed.stdout, r"ok: 3 test queries, 4 faults match test/eval/otel-demo-split.sha256")
+
+    def test_committed_queries_are_the_captured_ones(self) -> None:
+        rows = [
+            json.loads(line)
+            for line in (ROOT / "test" / "eval" / "otel-demo" / "queries" / "otel_demo.jsonl").read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.startswith("#")
+        ]
+        self.assertEqual(len(rows), 15)
+        for kind in ("exact_id", "paraphrase", "cause"):
+            splits = [row["split"] for row in rows if row["class"] == kind]
+            self.assertEqual(splits, ["dev", "dev", "dev", "dev", "test"], kind)
+        faults = json.loads((ROOT / "test" / "eval" / "otel-demo" / "faults.json").read_text(encoding="utf-8"))["faults"]
+        self.assertEqual(len(faults), 4)
+        # ad-manual-gc left no line in the capture, so it has no queries.
+        self.assertEqual({row["fault"] for row in rows}, {fault["id"] for fault in faults} - {"ad-manual-gc"})
 
     def test_zero_queries_is_valid(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = copy_data(pathlib.Path(temp))
             (root / "test" / "eval" / "otel-demo" / "queries" / "otel_demo.jsonl").write_text("# no queries yet\n", encoding="utf-8")
+            # The committed digest covers the committed test queries, so dropping them is a change until --update.
+            self.assertEqual(check(root).returncode, 1)
+            self.assertEqual(check(root, "--update").returncode, 0)
+            self.assertIn("0 test queries", (root / "test" / "eval" / "otel-demo-split.sha256").read_text(encoding="utf-8"))
             self.assertEqual(check(root).returncode, 0)
             shutil.rmtree(root / "test" / "eval" / "otel-demo" / "queries")
             self.assertEqual(check(root).returncode, 0)
