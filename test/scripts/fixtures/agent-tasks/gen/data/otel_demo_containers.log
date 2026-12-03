@@ -1,0 +1,4 @@
+ad	2026-12-03T10:00:00Z	manual gc enabled
+payment	2026-12-03T10:00:01Z	Payment request failed. trace abc123def456
+payment	2026-12-03T10:00:02Z	Payment request failed. trace abc123def4567
+checkout	2026-12-03T10:00:03Z	order placed trace abc123def456

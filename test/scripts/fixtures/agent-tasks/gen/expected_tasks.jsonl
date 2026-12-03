@@ -1,0 +1,12 @@
+# Agent tasks on the OpenTelemetry demo fault logs. Written by `scripts/eval-agent-tasks --write-tasks`; do not edit by hand.
+# The rule is in docs/eval.md, "Agent tasks": one task per query and dataset whose relevant set is non-empty.
+# One JSON object per line: id, fault, dataset, split, relevant_token (exact_id queries only), grep, steps.
+# labels source_sha256: 1111111111111111111111111111111111111111111111111111111111111111
+# skipped (empty relevant set): exact-02-otlp
+# skipped (empty relevant set): exact-02-containers
+# skipped (empty relevant set): cause-01-containers
+{"id":"exact-01-otlp","fault":"payment-failure","dataset":"otlp","split":"dev","relevant_token":"abc123def456","grep":{"pattern":"abc123def456","fixed":true,"ignore_case":true},"steps":[{"tool":"search","query":"abc123def456","top_k":10,"index":"otel_demo_otlp.nesso"}]}
+{"id":"exact-01-containers","fault":"payment-failure","dataset":"containers","split":"dev","relevant_token":"abc123def456","grep":{"pattern":"abc123def456","fixed":true,"ignore_case":true},"steps":[{"tool":"search","query":"abc123def456","top_k":10,"index":"otel_demo_containers.nesso"}]}
+{"id":"para-01-otlp","fault":"payment-failure","dataset":"otlp","split":"test","grep":{"pattern":["card","charge","rejected"],"fixed":true,"ignore_case":true},"steps":[{"tool":"search","query":"card charge rejected","top_k":10,"index":"otel_demo_otlp.nesso"}]}
+{"id":"para-01-containers","fault":"payment-failure","dataset":"containers","split":"test","grep":{"pattern":["card","charge","rejected"],"fixed":true,"ignore_case":true},"steps":[{"tool":"search","query":"card charge rejected","top_k":10,"index":"otel_demo_containers.nesso"}]}
+{"id":"cause-01-otlp","fault":"ad-manual-gc","dataset":"otlp","split":"dev","grep":{"pattern":["why","did","the","ad","service","pause"],"fixed":true,"ignore_case":true},"steps":[{"tool":"search","query":"why did the ad service pause","top_k":10,"index":"otel_demo_otlp.nesso"}]}

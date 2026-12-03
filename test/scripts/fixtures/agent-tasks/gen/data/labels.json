@@ -1,0 +1,16 @@
+{
+  "faults": {
+    "ad-manual-gc": {
+      "container_lines": [],
+      "otlp_lines": [1],
+      "status": "captured"
+    },
+    "payment-failure": {
+      "container_lines": [2, 3],
+      "otlp_lines": [2, 3],
+      "status": "captured"
+    }
+  },
+  "schema": 1,
+  "source_sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+}

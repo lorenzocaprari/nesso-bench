@@ -1,0 +1,5 @@
+# Fixture queries for the task generator test.
+{"id":"exact_01","class":"exact_id","query":"abc123def456","fault":"payment-failure","split":"dev"}
+{"id":"exact_02","class":"exact_id","query":"zzz999","fault":"ad-manual-gc","split":"dev"}
+{"id":"para_01","class":"paraphrase","query":"card charge rejected","fault":"payment-failure","split":"test"}
+{"id":"cause_01","class":"cause","query":"why did the ad service pause","fault":"ad-manual-gc","split":"dev"}

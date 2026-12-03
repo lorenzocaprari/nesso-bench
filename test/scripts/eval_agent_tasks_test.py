@@ -491,18 +491,22 @@ class RefusalTest(unittest.TestCase):
         self.assertEqual(refused.returncode, 2)
         self.assertIn("placeholder", refused.stderr)
         self.assertEqual(refused.stdout, "")
-        self.assertEqual(run_script(base=["--binary", str(FIXTURE / "fake_mcp_server.py")]).returncode, 2)
+        # With the committed defaults and an empty data directory nothing can be scored, whatever build/ holds.
+        with tempfile.TemporaryDirectory() as temp:
+            empty = run_script(base=["--binary", str(FIXTURE / "fake_mcp_server.py"), "--data-dir", temp])
+        self.assertEqual(empty.returncode, 2)
+        self.assertIn("labels file", empty.stderr)
 
-    def test_the_committed_manifest_is_still_a_placeholder_and_the_task_file_is_empty(self) -> None:
-        manifest = json.loads((ROOT / "test" / "eval" / "otel-demo" / "manifest.json").read_text(encoding="utf-8"))
-        if manifest["status"] == "placeholder":
-            self.assertEqual(eat.parse_tasks(SHIPPED_TASKS.read_text(encoding="utf-8"), SHIPPED_TASKS.name, {"payment-failure"}, set()), [])
-        # Whatever the status, the committed task file validates against the committed faults.
+    def test_the_committed_task_file_validates_against_the_committed_faults(self) -> None:
         faults = {fault["id"] for fault in json.loads((ROOT / "test" / "eval" / "otel-demo" / "faults.json").read_text(encoding="utf-8"))["faults"]}
-        eat.parse_tasks(SHIPPED_TASKS.read_text(encoding="utf-8"), SHIPPED_TASKS.name, faults, set())
+        tasks = eat.parse_tasks(SHIPPED_TASKS.read_text(encoding="utf-8"), SHIPPED_TASKS.name, faults, set())
+        self.assertTrue(tasks)
 
     def test_an_empty_task_file_is_refused(self) -> None:
-        refused = run_script(base=fixture_args(tasks=SHIPPED_TASKS))
+        with tempfile.TemporaryDirectory() as temp:
+            empty = pathlib.Path(temp) / "empty.jsonl"
+            empty.write_text("# no tasks\n", encoding="utf-8")
+            refused = run_script(base=fixture_args(tasks=empty))
         self.assertEqual(refused.returncode, 2)
         self.assertIn("no tasks", refused.stderr)
 
@@ -581,7 +585,8 @@ class ValidationTest(unittest.TestCase):
         for top_k in (1, 1000):
             parse(self.step_task({"tool": "overview", "top_k": top_k}))
         parse(good_task(steps=[{"tool": "overview", "top_k": 1}] * 8))
-        parse(good_task(grep={"pattern": ["a"] * 8, "fixed": True, "ignore_case": True}))
+        parse(good_task(grep={"pattern": ["a"] * 16, "fixed": True, "ignore_case": True}))
+        parse(good_task(split="test", relevant_token="abc"), good_task(id="t2", split="dev"))
         parse(self.step_task({"tool": "search", "query": "q", "index": "sub/c.nesso", "top_k": 3, "mode": "dense", "privacy": True}))
 
     def test_task_level_errors(self) -> None:
@@ -593,6 +598,12 @@ class ValidationTest(unittest.TestCase):
         self.assert_rejected("duplicate id 't1'", good_task(), good_task())
         self.assert_rejected("fault 'nope' is not in faults.json", good_task(fault="nope"))
         self.assert_rejected("dataset must be one of", good_task(dataset="syslog"))
+        for split in ("all", "Dev", "heldout", None, 1):
+            with self.subTest(split=split):
+                self.assert_rejected("split must be one of dev, test", good_task(split=split))
+        for token in ("", "a\nb", 5, None):
+            with self.subTest(token=token):
+                self.assert_rejected("relevant_token must be a non-empty single-line string", good_task(relevant_token=token))
         self.assert_rejected("steps must be a list of 1 to 8", good_task(steps=[]))
         self.assert_rejected("steps must be a list of 1 to 8", good_task(steps=[{"tool": "overview", "top_k": 1}] * 9))
         self.assert_rejected("steps must be a list of 1 to 8", good_task(steps="overview"))
@@ -629,8 +640,8 @@ class ValidationTest(unittest.TestCase):
         self.assert_rejected("grep must be an object", good_task(grep="failed"))
         self.assert_rejected("missing pattern", good_task(grep={}))
         self.assert_rejected("unknown key 'regex'", good_task(grep={"pattern": "a", "regex": True}))
-        self.assert_rejected("grep.pattern must be a string or a list of 1 to 8", good_task(grep={"pattern": []}))
-        self.assert_rejected("grep.pattern must be a string or a list of 1 to 8", good_task(grep={"pattern": ["a"] * 9}))
+        self.assert_rejected("grep.pattern must be a string or a list of 1 to 16", good_task(grep={"pattern": []}))
+        self.assert_rejected("grep.pattern must be a string or a list of 1 to 16", good_task(grep={"pattern": ["a"] * 17}))
         self.assert_rejected("non-empty single-line", good_task(grep={"pattern": ""}))
         self.assert_rejected("non-empty single-line", good_task(grep={"pattern": "a\nb"}))
         self.assert_rejected("non-empty single-line", good_task(grep={"pattern": ["a", 3]}))
@@ -742,6 +753,352 @@ class RealBinaryTest(unittest.TestCase):
         self.assertEqual(self.run_real(again).returncode, 0)
         self.assertEqual(out.read_bytes(), again.read_bytes())
 
+    def test_generated_tasks_with_build_corpora(self) -> None:
+        data = pathlib.Path(self.temp.name) / "gen-data"
+        shutil.copytree(GEN / "data", data)
+        arguments = [*gen_args(data), "--build-corpora", "--binary", self.binary]
+        if self.model_dir:
+            arguments += ["--model-dir", self.model_dir]
+        environment = {key: value for key, value in os.environ.items() if key != "FAKE_MCP_MODE"}
+        completed = subprocess.run([sys.executable, str(SCRIPT), *arguments], capture_output=True, text=True, check=False, env=environment)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        report = json.loads(completed.stdout)
+        self.assertEqual([task["id"] for task in report["tasks"]], ["exact-01-otlp", "exact-01-containers", "cause-01-otlp"])
+        for task in report["tasks"]:
+            self.assertEqual(task["nesso"]["status"], "ok", (task["id"], task["nesso"].get("error")))
+            self.assertGreaterEqual(task["nesso"]["rows_returned"], 1, task["id"])
+
+
+GEN = FIXTURE / "gen"
+GEN_TASKS = GEN / "expected_tasks.jsonl"
+QUERIES = ROOT / "test" / "eval" / "otel-demo" / "queries" / "otel_demo.jsonl"
+BUILT_DATA = ROOT / "build" / "bench" / "otel-demo"
+FAKE = FIXTURE / "fake_mcp_server.py"
+
+
+def gen_args(data: pathlib.Path, tasks: pathlib.Path = GEN_TASKS) -> list[str]:
+    return [
+        "--binary", str(FAKE),
+        "--tasks", str(tasks),
+        "--manifest", str(FIXTURE / "manifest.json"),
+        "--faults", str(FIXTURE / "faults.json"),
+        "--data-dir", str(data),
+    ]  # fmt: skip
+
+
+def task_line(**changes: object) -> str:
+    task: dict = {
+        "id": "x",
+        "fault": "payment-failure",
+        "dataset": "otlp",
+        "grep": {"pattern": "def4567", "fixed": True},
+        "steps": [{"tool": "overview", "top_k": 1}],
+    }
+    task.update(changes)
+    return json.dumps(task)
+
+
+class GeneratorTest(unittest.TestCase):
+    def generate(self, data: pathlib.Path = GEN / "data", queries: pathlib.Path = GEN / "queries.jsonl") -> str:
+        return eat.generate_tasks(queries, data)
+
+    def test_output_equals_the_golden_file_and_is_deterministic(self) -> None:
+        golden = GEN_TASKS.read_text(encoding="utf-8")
+        self.assertEqual(self.generate(), golden)
+        self.assertEqual(self.generate(), golden)
+        with tempfile.TemporaryDirectory() as temp:
+            out = pathlib.Path(temp) / "deep" / "tasks.jsonl"
+            args = ["--write-tasks", "--queries", str(GEN / "queries.jsonl"), "--data-dir", str(GEN / "data"), "--tasks-out", str(out)]
+            completed = subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, check=False, cwd=temp)
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            self.assertIn("wrote 5 tasks", completed.stderr)
+            self.assertEqual(out.read_text(encoding="utf-8"), golden)
+
+    def test_the_rule(self) -> None:
+        tasks = eat.parse_tasks(GEN_TASKS.read_text(encoding="utf-8"), "g.jsonl", {"payment-failure", "ad-manual-gc"}, set())
+        self.assertEqual(
+            [(task["id"], task["split"], task["relevant_token"]) for task in tasks],
+            [
+                ("exact-01-otlp", "dev", "abc123def456"),
+                ("exact-01-containers", "dev", "abc123def456"),
+                ("para-01-otlp", "test", None),
+                ("para-01-containers", "test", None),
+                ("cause-01-otlp", "dev", None),
+            ],
+        )
+        self.assertEqual(tasks[2]["grep"], {"patterns": ["card", "charge", "rejected"], "ignore_case": True, "fixed": True})
+        self.assertEqual(tasks[0]["grep"]["patterns"], ["abc123def456"])
+        step = tasks[1]["steps"][0]
+        self.assertEqual((step["tool"], step["top_k"], step["index"], "privacy" in step), ("search", 10, "otel_demo_containers.nesso", False))
+        text = GEN_TASKS.read_text(encoding="utf-8")
+        # An exact_id query with no labelled line holding it, and a fault with no container lines, are skipped and named.
+        for task_id in ("exact-02-otlp", "exact-02-containers", "cause-01-containers"):
+            self.assertIn(eat.SKIPPED_PREFIX + task_id + "\n", text)
+
+    def test_check_tasks_reports_the_first_differing_line(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            copy = pathlib.Path(temp) / "tasks.jsonl"
+            base = ["--check-tasks", "--queries", str(GEN / "queries.jsonl"), "--data-dir", str(GEN / "data"), "--tasks-out", str(copy)]
+            copy.write_text(GEN_TASKS.read_text(encoding="utf-8"), encoding="utf-8")
+            self.assertEqual(subprocess.run([sys.executable, str(SCRIPT), *base], capture_output=True, text=True, check=False).returncode, 0)
+            copy.write_text(GEN_TASKS.read_text(encoding="utf-8").replace('"top_k":10', '"top_k":9', 1), encoding="utf-8")
+            completed = subprocess.run([sys.executable, str(SCRIPT), *base], capture_output=True, text=True, check=False)
+            self.assertEqual(completed.returncode, 1)
+            self.assertIn("tasks.jsonl is not what --write-tasks writes: line 8", completed.stderr)
+            both = subprocess.run([sys.executable, str(SCRIPT), "--write-tasks", *base], capture_output=True, text=True, check=False)
+            self.assertEqual(both.returncode, 2)
+
+    def test_a_query_that_matches_as_a_whole_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            data = pathlib.Path(temp) / "data"
+            shutil.copytree(GEN / "data", data)
+            log = data / "otel_demo_containers.log"
+            log.write_text(log.read_text(encoding="utf-8") + "payment\tts\tCARD charge REJECTED here\n", encoding="utf-8")
+            with self.assertRaises(eat.UsageError) as raised:
+                self.generate(data)
+        self.assertIn("exact-else-OR", str(raised.exception))
+
+    def test_query_file_errors(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = pathlib.Path(temp) / "q.jsonl"
+            good = {"id": "exact_01", "class": "exact_id", "query": "a", "fault": "payment-failure", "split": "dev"}
+            cases = [
+                ({**good, "class": "other"}, "class must be one of"),
+                ({**good, "split": "heldout"}, "split must be one of"),
+                ({**good, "id": "Exact 1"}, "id must be unique"),
+                ({**good, "query": " ".join(["w"] * 17)}, "more than 16 tokens"),
+                ({**good, "extra": 1}, "unknown key"),
+            ]
+            for query, message in cases:
+                path.write_text(json.dumps(query) + "\n", encoding="utf-8")
+                with self.assertRaises(eat.UsageError, msg=message) as raised:
+                    eat.read_queries(path)
+                self.assertIn(message, str(raised.exception))
+            path.write_text(json.dumps(good) + "\n" + json.dumps(good) + "\n", encoding="utf-8")
+            with self.assertRaises(eat.UsageError):
+                eat.read_queries(path)
+
+
+class CommittedTasksTest(unittest.TestCase):
+    """The committed task file is what the generator writes: nobody picks tasks by hand."""
+
+    def test_structure_matches_the_queries(self) -> None:
+        text = SHIPPED_TASKS.read_text(encoding="utf-8")
+        self.assertTrue(text.endswith("\n"))
+        lines = text.split("\n")[:-1]
+        skipped = [line[len(eat.SKIPPED_PREFIX) :] for line in lines if line.startswith(eat.SKIPPED_PREFIX)]
+        body = [line for line in lines if line and not line.startswith("#")]
+        expected: dict[str, str] = {}
+        for query in eat.read_queries(QUERIES):
+            for dataset in eat.DATASETS:
+                task = eat.task_for(query, dataset)
+                expected[task["id"]] = json.dumps(task, ensure_ascii=False, separators=(",", ":"))
+        self.assertEqual([json.loads(line)["id"] for line in body], [task_id for task_id in expected if task_id not in skipped])
+        self.assertEqual(sorted(set(skipped) | {json.loads(line)["id"] for line in body}), sorted(expected))
+        self.assertEqual(len(skipped), len(set(skipped)))
+        for line in body:
+            self.assertEqual(line, expected[json.loads(line)["id"]])
+        faults = {fault["id"] for fault in json.loads((ROOT / "test" / "eval" / "otel-demo" / "faults.json").read_text(encoding="utf-8"))["faults"]}
+        tasks = eat.parse_tasks(text, SHIPPED_TASKS.name, faults, set())
+        queries = {query["id"].replace("_", "-"): query["split"] for query in eat.read_queries(QUERIES)}
+        for task in tasks:
+            self.assertEqual(task["split"], queries[task["id"].rsplit("-", 1)[0]])
+
+    @unittest.skipUnless((BUILT_DATA / "labels.json").is_file(), "needs build/bench/otel-demo (scripts/fetch-otel-demo, scripts/derive-otel-demo-labels)")
+    def test_equals_the_generator_output_on_the_derived_data(self) -> None:
+        self.assertIsNone(eat.check_text(eat.generate_tasks(QUERIES, BUILT_DATA), SHIPPED_TASKS.read_text(encoding="utf-8"), SHIPPED_TASKS.name))
+
+
+class RelevanceTest(unittest.TestCase):
+    def test_whole_token_cases(self) -> None:
+        cases = [
+            (b"trace abc here", b"abc", True),
+            (b"abc", b"abc", True),
+            (b'"trace_id":"abc"', b"abc", True),
+            (b"abcd", b"abc", False),
+            (b"xabc", b"abc", False),
+            (b"abc_def", b"abc", False),
+            (b"abcd abc", b"abc", True),  # the second occurrence counts
+            (b"catalog.products x", b"catalog.products", True),
+            (b"mycatalog.products", b"catalog.products", False),
+            (b"abc", b"", False),
+        ]
+        for line, token, expected in cases:
+            self.assertEqual(eat.contains_whole_token(line, token), expected, (line, token))
+
+    def test_agrees_with_eval_retrieval(self) -> None:
+        loader = importlib.machinery.SourceFileLoader("eval_retrieval_for_relevance", str(ROOT / "scripts" / "eval-retrieval"))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[loader.name] = module
+        try:
+            loader.exec_module(module)
+        except Exception as exc:  # the other script is not ours to fix here
+            self.skipTest(f"cannot load scripts/eval-retrieval: {exc}")
+        lines = ["a abc b", "abcd", "x_abc", "(abc)", "ABC", "abc", "ab abcd abc", "é abc é", "abc-def", "catalog.products"]
+        for token in ("abc", "catalog.products", "ab"):
+            for line in lines:
+                self.assertEqual(eat.contains_whole_token(line.encode(), token.encode()), module.contains_whole_token(line, token), (line, token))
+
+    def test_physical_lines_split_on_newline_only(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = pathlib.Path(temp) / "f"
+            path.write_bytes(b"a\x0bb\nc\xe2\x80\xa8d\n\nlast")
+            self.assertEqual(eat.physical_lines(path), [b"a\x0bb", b"c\xe2\x80\xa8d", b"", b"last"])
+            path.write_bytes(b"one\ntwo\n")
+            self.assertEqual(eat.physical_lines(path), [b"one", b"two"])
+
+    def test_relevant_token_narrows_the_labelled_lines(self) -> None:
+        # Labelled otlp lines of payment-failure are 2 and 3; line 3 holds only "abc123def4567" and line 4 is unlabelled.
+        with tempfile.TemporaryDirectory() as temp:
+            tasks = pathlib.Path(temp) / "t.jsonl"
+            tasks.write_text(
+                "\n".join(
+                    [
+                        task_line(id="plain"),
+                        task_line(id="token", relevant_token="abc123def456", grep={"pattern": "def4567", "fixed": True}),
+                        task_line(id="both", relevant_token="abc123def456", grep={"pattern": "abc123def456", "fixed": True}),
+                        task_line(id="unlabelled", fault="ad-manual-gc", grep={"pattern": "order placed", "fixed": True}),
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            report = report_of(run_script(base=gen_args(GEN / "data", tasks)))
+        found = by_id(report)
+        # Line 3 is labelled, so "plain" counts it; with the token it does not.
+        self.assertEqual((found["plain"]["grep"]["fault_line_returned"], found["plain"]["relevant_lines"]), (True, 2))
+        self.assertEqual((found["token"]["grep"]["fault_line_returned"], found["token"]["relevant_lines"]), (False, 1))
+        self.assertEqual((found["token"]["grep"]["rows_returned"], found["token"]["grep"]["first_fault_line_position"]), (1, None))
+        # The grep of "both" returns lines 2, 3 and 4; line 2 is the only relevant one and comes first.
+        self.assertEqual((found["both"]["grep"]["rows_returned"], found["both"]["grep"]["first_fault_line_position"]), (3, 1))
+        # Line 4 holds the trace id too but is not labelled, so it is not relevant.
+        self.assertFalse(found["unlabelled"]["grep"]["fault_line_returned"])
+        self.assertEqual(found["unlabelled"]["relevant_lines"], 1)
+
+    def test_a_token_no_labelled_line_holds_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            tasks = pathlib.Path(temp) / "t.jsonl"
+            tasks.write_text(task_line(id="nothing", relevant_token="nope") + "\n", encoding="utf-8")
+            refused = run_script(base=gen_args(GEN / "data", tasks))
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn("no labelled line holds 'nope'", refused.stderr)
+        self.assertEqual(refused.stdout, "")
+
+    def test_the_token_is_tested_on_the_raw_line(self) -> None:
+        # The trace id is in the trace_id field, not in the body, and still counts.
+        with tempfile.TemporaryDirectory() as temp:
+            data = pathlib.Path(temp) / "data"
+            shutil.copytree(GEN / "data", data)
+            lines = (data / "otel_demo_otlp.jsonl").read_text(encoding="utf-8").split("\n")
+            self.assertNotIn("abc123def456", json.loads(lines[1])["body"])
+            self.assertIn("abc123def456", lines[1])
+            tasks = pathlib.Path(temp) / "t.jsonl"
+            tasks.write_text(task_line(id="raw", relevant_token="abc123def456") + "\n", encoding="utf-8")
+            report = report_of(run_script(base=gen_args(data, tasks)))
+        self.assertEqual(by_id(report)["raw"]["relevant_lines"], 1)
+
+
+class SplitTest(unittest.TestCase):
+    def run_split(self, *extra: str):
+        with tempfile.TemporaryDirectory() as temp:
+            data = pathlib.Path(temp) / "data"
+            shutil.copytree(GEN / "data", data)
+            return run_script("--build-corpora", *extra, base=gen_args(data))
+
+    def test_dev_is_the_default_and_test_needs_the_flag(self) -> None:
+        default = self.run_split()
+        self.assertEqual(default.returncode, 0, default.stderr)
+        report = report_of(default)
+        self.assertEqual([task["id"] for task in report["tasks"]], ["exact-01-otlp", "exact-01-containers", "cause-01-otlp"])
+        self.assertEqual((report["split"], report["development_only"]), ("dev", True))
+        self.assertEqual({task["split"] for task in report["tasks"]}, {"dev"})
+        explicit = report_of(self.run_split("--split", "dev"))
+        self.assertEqual(explicit, report)
+        test = report_of(self.run_split("--split", "test"))
+        self.assertEqual([task["id"] for task in test["tasks"]], ["para-01-otlp", "para-01-containers"])
+        self.assertEqual((test["split"], test["summary"]["tasks"]), ("test", 2))
+        self.assertEqual([entry["name"] for entry in test["inputs"]["tasks"]], ["expected_tasks.jsonl"])  # the file is hashed whole
+
+    def test_bad_or_empty_splits_are_refused(self) -> None:
+        self.assertEqual(self.run_split("--split", "all").returncode, 2)
+        self.assertEqual(self.run_split("--split", "heldout").returncode, 2)
+        # Every task of the shipped fixtures is dev, so the test split is empty there.
+        refused = run_script("--split", "test")
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn("no tasks in the test split", refused.stderr)
+
+    def test_a_task_of_the_other_split_is_still_validated(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            tasks = pathlib.Path(temp) / "t.jsonl"
+            tasks.write_text(task_line(id="a") + "\n" + task_line(id="b", split="test", fault="nope") + "\n", encoding="utf-8")
+            refused = run_script(base=gen_args(GEN / "data", tasks))
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn("t.jsonl:2", refused.stderr)
+
+    def test_markdown_says_development_only(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            data = pathlib.Path(temp) / "data"
+            shutil.copytree(GEN / "data", data)
+            md = pathlib.Path(temp) / "r.md"
+            self.assertEqual(run_script("--build-corpora", "--markdown", str(md), base=gen_args(data)).returncode, 0)
+            self.assertIn("Development-only report of the dev split; not a published result.", md.read_text(encoding="utf-8"))
+
+
+class BuildCorporaTest(unittest.TestCase):
+    def test_index_commands_and_names(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            data = pathlib.Path(temp) / "data"
+            shutil.copytree(GEN / "data", data)
+            log = pathlib.Path(temp) / "index.log"
+            completed = run_script("--build-corpora", "--model-dir", "/models", base=gen_args(data), env={"FAKE_INDEX_LOG": str(log)})
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            calls = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(
+                calls,
+                [
+                    ["--quiet", "--model-dir", "/models", "-o", str((data / "otel_demo_containers.nesso").resolve()), str((data / "otel_demo_containers.log").resolve())],
+                    ["--quiet", "--model-dir", "/models", "--json-field", "body", "-o", str((data / "otel_demo_otlp.nesso").resolve()), str((data / "otel_demo_otlp.jsonl").resolve())],
+                ],
+            )
+            self.assertEqual(sorted(path.name for path in data.glob("*.nesso")), ["otel_demo_containers.nesso", "otel_demo_otlp.nesso"])
+            # Rebuilt, not reused: a second run indexes again, and the report bytes do not change.
+            first = completed.stdout
+            again = run_script("--build-corpora", "--model-dir", "/models", base=gen_args(data), env={"FAKE_INDEX_LOG": str(log)})
+            self.assertEqual(again.stdout, first)
+            self.assertEqual(len(log.read_text(encoding="utf-8").splitlines()), 4)
+
+    def test_without_the_flag_a_missing_corpus_is_refused_and_nothing_is_built(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            data = pathlib.Path(temp) / "data"
+            shutil.copytree(GEN / "data", data)
+            refused = run_script(base=gen_args(data))
+            self.assertEqual(refused.returncode, 2)
+            self.assertIn("missing index", refused.stderr)
+            self.assertIn("--build-corpora", refused.stderr)
+            self.assertEqual(list(data.glob("*.nesso")), [])
+
+    def test_a_failing_index_is_a_usage_error(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            data = pathlib.Path(temp) / "data"
+            shutil.copytree(GEN / "data", data)
+            refused = run_script("--build-corpora", base=gen_args(data), env={"FAKE_INDEX_STATUS": "3"})
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn("exited with status 3", refused.stderr)
+        self.assertIn("fake index: failing on request", refused.stderr)
+        self.assertEqual(refused.stdout, "")
+
+    def test_one_corpus_cannot_serve_two_datasets(self) -> None:
+        step = {"tool": "search", "query": "q", "top_k": 1, "index": "shared.nesso"}
+        with tempfile.TemporaryDirectory() as temp:
+            data = pathlib.Path(temp) / "data"
+            shutil.copytree(GEN / "data", data)
+            tasks = pathlib.Path(temp) / "t.jsonl"
+            tasks.write_text(task_line(id="a", steps=[step]) + "\n" + task_line(id="b", dataset="containers", steps=[step]) + "\n", encoding="utf-8")
+            refused = run_script("--build-corpora", base=gen_args(data, tasks))
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn("used for two datasets", refused.stderr)
+
 
 class DocsAndModeTest(unittest.TestCase):
     def test_scripts_are_executable(self) -> None:
@@ -759,6 +1116,8 @@ class DocsAndModeTest(unittest.TestCase):
             self.assertIn(name, section, name)
         self.assertIn("**No language model is involved**", section)
         self.assertIn("1 to 1000", section)
+        for name in ("--split", "--build-corpora", "--write-tasks", "--check-tasks", "development-only", "whole token", "raw physical line", "`dev`", "`test`"):
+            self.assertIn(name, section, name)
         self.assertIn("a language model takes no part", METHOD_DOC.read_text(encoding="utf-8"))
 
 
