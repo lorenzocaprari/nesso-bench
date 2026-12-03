@@ -1,0 +1,5604 @@
+{
+  "agent": {
+    "client": "Claude Code",
+    "model_requested": "sonnet",
+    "version": "2.1.330 (Claude Code)"
+  },
+  "arms": [
+    "nesso",
+    "grep"
+  ],
+  "development_only": true,
+  "inputs": {
+    "datasets": {
+      "containers": {
+        "name": "otel_demo_containers.log",
+        "sha256": "a5627672f8119ccd388d81fa32a3d827d4bb58fc7399544233f508be8c1c8bb5"
+      },
+      "otlp": {
+        "name": "otel_demo_otlp.jsonl",
+        "sha256": "bd3c289a5ecc735108919b67524dc7adbbf8169776c658a14d00d7d320642e0a"
+      }
+    },
+    "labels_source_sha256": "41b82788b55a1fe87052fc6e69e7da508f5ac44c87ef7e3dfb60e0469da4e2d1",
+    "queries": {
+      "name": "otel_demo.jsonl",
+      "sha256": "fa7f3b89048de5c0e75a7ca64dfb5726133c79a86b9a0501cd9825ff52dde985"
+    },
+    "tasks": [
+      {
+        "name": "agent_tasks.jsonl",
+        "sha256": "4a73d5bc93be588cc1c4dc13bab63776f9ba51455093007b5210c008e3ce914a"
+      }
+    ]
+  },
+  "nondeterminism": "The agent is a language model and the CLI exposes no seed or temperature: results vary from run to run. Read every repeat, not one run.",
+  "report_only": true,
+  "schema_version": 1,
+  "settings": {
+    "max_turns": 12,
+    "repeat": 3,
+    "session_timeout_seconds": 300.0
+  },
+  "split": "dev",
+  "summary": {
+    "grep": {
+      "cited_hit_runs": 61,
+      "error_runs": 0,
+      "median_cache_creation_tokens": 7094,
+      "median_cache_read_tokens": 10717,
+      "median_input_tokens": 6,
+      "median_input_total_tokens": 17806,
+      "median_output_tokens": 501,
+      "median_tool_calls": 2,
+      "median_tool_result_bytes": 8490,
+      "median_wall_seconds": 7.5,
+      "returned_hit_runs": 61,
+      "runs": 63
+    },
+    "nesso": {
+      "cited_hit_runs": 59,
+      "error_runs": 0,
+      "median_cache_creation_tokens": 4792,
+      "median_cache_read_tokens": 8306,
+      "median_input_tokens": 4,
+      "median_input_total_tokens": 14138,
+      "median_output_tokens": 391,
+      "median_tool_calls": 1,
+      "median_tool_result_bytes": 3462,
+      "median_wall_seconds": 7.4,
+      "returned_hit_runs": 62,
+      "runs": 63
+    }
+  },
+  "tasks": [
+    {
+      "arms": {
+        "grep": {
+          "runs": [
+            {
+              "cited_first_hit_position": 2,
+              "cited_hit": true,
+              "cited_lines": [
+                24339,
+                24340,
+                24343,
+                24349
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 3,
+              "repeat": 1,
+              "returned_distinct_lines": 11,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 8333,
+                "cache_read": 9499,
+                "input": 6,
+                "input_total": 17838,
+                "output": 544
+              },
+              "tool_calls": 2,
+              "tool_result_bytes": 8490,
+              "unexpected_tools": [],
+              "wall_seconds": 7.6
+            },
+            {
+              "cited_first_hit_position": 2,
+              "cited_hit": true,
+              "cited_lines": [
+                24339,
+                24340,
+                24343,
+                24349
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 3,
+              "repeat": 2,
+              "returned_distinct_lines": 11,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 7094,
+                "cache_read": 10714,
+                "input": 6,
+                "input_total": 17814,
+                "output": 519
+              },
+              "tool_calls": 2,
+              "tool_result_bytes": 8490,
+              "unexpected_tools": [],
+              "wall_seconds": 7.1
+            },
+            {
+              "cited_first_hit_position": 2,
+              "cited_hit": true,
+              "cited_lines": [
+                24339,
+                24340,
+                24349
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 3,
+              "repeat": 3,
+              "returned_distinct_lines": 11,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 7078,
+                "cache_read": 10722,
+                "input": 6,
+                "input_total": 17806,
+                "output": 407
+              },
+              "tool_calls": 2,
+              "tool_result_bytes": 8490,
+              "unexpected_tools": [],
+              "wall_seconds": 6.1
+            }
+          ],
+          "summary": {
+            "cited_hit_runs": 3,
+            "error_runs": 0,
+            "median_cache_creation_tokens": 7094,
+            "median_cache_read_tokens": 10714,
+            "median_input_tokens": 6,
+            "median_input_total_tokens": 17814,
+            "median_output_tokens": 519,
+            "median_tool_calls": 2,
+            "median_tool_result_bytes": 8490,
+            "median_wall_seconds": 7.1,
+            "returned_hit_runs": 3,
+            "runs": 3
+          }
+        },
+        "nesso": {
+          "runs": [
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                24340,
+                24341,
+                24342,
+                24343,
+                24344
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 3,
+              "repeat": 1,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 7301,
+                "cache_read": 12375,
+                "input": 6,
+                "input_total": 19682,
+                "output": 741
+              },
+              "tool_calls": 2,
+              "tool_result_bytes": 2838,
+              "unexpected_tools": [],
+              "wall_seconds": 10.1
+            },
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                24340,
+                24341,
+                24342,
+                24343,
+                24344,
+                24345
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 3,
+              "repeat": 2,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 4322,
+                "cache_read": 15320,
+                "input": 6,
+                "input_total": 19648,
+                "output": 835
+              },
+              "tool_calls": 2,
+              "tool_result_bytes": 2838,
+              "unexpected_tools": [],
+              "wall_seconds": 10.8
+            },
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                24340,
+                24341,
+                24342,
+                24343,
+                24344,
+                24345,
+                24346,
+                24347,
+                24348,
+                24349
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 3,
+              "repeat": 3,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 4235,
+                "cache_read": 15261,
+                "input": 6,
+                "input_total": 19502,
+                "output": 599
+              },
+              "tool_calls": 2,
+              "tool_result_bytes": 2836,
+              "unexpected_tools": [],
+              "wall_seconds": 7.4
+            }
+          ],
+          "summary": {
+            "cited_hit_runs": 3,
+            "error_runs": 0,
+            "median_cache_creation_tokens": 4322,
+            "median_cache_read_tokens": 15261,
+            "median_input_tokens": 6,
+            "median_input_total_tokens": 19648,
+            "median_output_tokens": 741,
+            "median_tool_calls": 2,
+            "median_tool_result_bytes": 2838,
+            "median_wall_seconds": 10.1,
+            "returned_hit_runs": 3,
+            "runs": 3
+          }
+        }
+      },
+      "dataset": "otlp",
+      "fault": "recommendation-cache-failure",
+      "id": "exact-01-otlp",
+      "relevant_lines": 2,
+      "split": "dev"
+    },
+    {
+      "arms": {
+        "grep": {
+          "runs": [
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                11149,
+                11150,
+                11151
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 1,
+              "returned_distinct_lines": 3,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 2952,
+                "cache_read": 4815,
+                "input": 4,
+                "input_total": 7771,
+                "output": 335
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 965,
+              "unexpected_tools": [],
+              "wall_seconds": 5.4
+            },
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                11149,
+                11150,
+                11151
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 3,
+              "repeat": 2,
+              "returned_distinct_lines": 19,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 6913,
+                "cache_read": 4811,
+                "input": 4,
+                "input_total": 11728,
+                "output": 518
+              },
+              "tool_calls": 2,
+              "tool_result_bytes": 9303,
+              "unexpected_tools": [],
+              "wall_seconds": 6.0
+            },
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                11149,
+                11150,
+                11151
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 3,
+              "returned_distinct_lines": 3,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 2956,
+                "cache_read": 4815,
+                "input": 4,
+                "input_total": 7775,
+                "output": 345
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 965,
+              "unexpected_tools": [],
+              "wall_seconds": 4.8
+            }
+          ],
+          "summary": {
+            "cited_hit_runs": 3,
+            "error_runs": 0,
+            "median_cache_creation_tokens": 2956,
+            "median_cache_read_tokens": 4815,
+            "median_input_tokens": 4,
+            "median_input_total_tokens": 7775,
+            "median_output_tokens": 345,
+            "median_tool_calls": 1,
+            "median_tool_result_bytes": 965,
+            "median_wall_seconds": 5.4,
+            "returned_hit_runs": 3,
+            "runs": 3
+          }
+        },
+        "nesso": {
+          "runs": [
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                11149,
+                11150,
+                11151
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 4,
+              "repeat": 1,
+              "returned_distinct_lines": 23,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 9415,
+                "cache_read": 19503,
+                "input": 6,
+                "input_total": 28924,
+                "output": 743
+              },
+              "tool_calls": 3,
+              "tool_result_bytes": 12999,
+              "unexpected_tools": [],
+              "wall_seconds": 9.3
+            },
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                11149,
+                11150,
+                11151
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 2,
+              "returned_distinct_lines": 3,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 3427,
+                "cache_read": 8265,
+                "input": 4,
+                "input_total": 11696,
+                "output": 391
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 1714,
+              "unexpected_tools": [],
+              "wall_seconds": 7.3
+            },
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                11149,
+                11150,
+                11151
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 3,
+              "repeat": 3,
+              "returned_distinct_lines": 3,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 3676,
+                "cache_read": 14673,
+                "input": 6,
+                "input_total": 18355,
+                "output": 615
+              },
+              "tool_calls": 2,
+              "tool_result_bytes": 1747,
+              "unexpected_tools": [],
+              "wall_seconds": 7.9
+            }
+          ],
+          "summary": {
+            "cited_hit_runs": 3,
+            "error_runs": 0,
+            "median_cache_creation_tokens": 3676,
+            "median_cache_read_tokens": 14673,
+            "median_input_tokens": 6,
+            "median_input_total_tokens": 18355,
+            "median_output_tokens": 615,
+            "median_tool_calls": 2,
+            "median_tool_result_bytes": 1747,
+            "median_wall_seconds": 7.9,
+            "returned_hit_runs": 3,
+            "runs": 3
+          }
+        }
+      },
+      "dataset": "containers",
+      "fault": "recommendation-cache-failure",
+      "id": "exact-01-containers",
+      "relevant_lines": 1,
+      "split": "dev"
+    },
+    {
+      "arms": {
+        "grep": {
+          "runs": [
+            {
+              "cited_first_hit_position": 2,
+              "cited_hit": true,
+              "cited_lines": [
+                11720,
+                11734,
+                11736
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 3,
+              "repeat": 1,
+              "returned_distinct_lines": 46,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 13538,
+                "cache_read": 10772,
+                "input": 6,
+                "input_total": 24316,
+                "output": 539
+              },
+              "tool_calls": 2,
+              "tool_result_bytes": 21553,
+              "unexpected_tools": [],
+              "wall_seconds": 7.5
+            },
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                11734,
+                11736,
+                11720,
+                11735
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 4,
+              "repeat": 2,
+              "returned_distinct_lines": 46,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 13593,
+                "cache_read": 16765,
+                "input": 8,
+                "input_total": 30366,
+                "output": 501
+              },
+              "tool_calls": 3,
+              "tool_result_bytes": 21569,
+              "unexpected_tools": [],
+              "wall_seconds": 7.9
+            },
+            {
+              "cited_first_hit_position": 2,
+              "cited_hit": true,
+              "cited_lines": [
+                11720,
+                11734,
+                11735,
+                11736
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 3,
+              "repeat": 3,
+              "returned_distinct_lines": 46,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 13478,
+                "cache_read": 10723,
+                "input": 6,
+                "input_total": 24207,
+                "output": 521
+              },
+              "tool_calls": 2,
+              "tool_result_bytes": 21553,
+              "unexpected_tools": [],
+              "wall_seconds": 7.0
+            }
+          ],
+          "summary": {
+            "cited_hit_runs": 3,
+            "error_runs": 0,
+            "median_cache_creation_tokens": 13538,
+            "median_cache_read_tokens": 10772,
+            "median_input_tokens": 6,
+            "median_input_total_tokens": 24316,
+            "median_output_tokens": 521,
+            "median_tool_calls": 2,
+            "median_tool_result_bytes": 21553,
+            "median_wall_seconds": 7.5,
+            "returned_hit_runs": 3,
+            "runs": 3
+          }
+        },
+        "nesso": {
+          "runs": [
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                11734,
+                11736,
+                11733,
+                11738
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 4,
+              "repeat": 1,
+              "returned_distinct_lines": 15,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 5423,
+                "cache_read": 22878,
+                "input": 8,
+                "input_total": 28309,
+                "output": 981
+              },
+              "tool_calls": 3,
+              "tool_result_bytes": 4473,
+              "unexpected_tools": [],
+              "wall_seconds": 13.5
+            },
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                11734,
+                11736
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 4,
+              "repeat": 2,
+              "returned_distinct_lines": 39,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 9323,
+                "cache_read": 25303,
+                "input": 8,
+                "input_total": 34634,
+                "output": 767
+              },
+              "tool_calls": 3,
+              "tool_result_bytes": 13409,
+              "unexpected_tools": [],
+              "wall_seconds": 11.5
+            },
+            {
+              "cited_first_hit_position": null,
+              "cited_hit": false,
+              "cited_lines": [
+                11738,
+                11737,
+                11733,
+                11731,
+                11691,
+                11701,
+                11712,
+                11690,
+                11700,
+                11711
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 4,
+              "repeat": 3,
+              "returned_distinct_lines": 20,
+              "returned_hit": false,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 6401,
+                "cache_read": 22906,
+                "input": 8,
+                "input_total": 29315,
+                "output": 1119
+              },
+              "tool_calls": 3,
+              "tool_result_bytes": 6170,
+              "unexpected_tools": [],
+              "wall_seconds": 15.2
+            }
+          ],
+          "summary": {
+            "cited_hit_runs": 2,
+            "error_runs": 0,
+            "median_cache_creation_tokens": 6401,
+            "median_cache_read_tokens": 22906,
+            "median_input_tokens": 8,
+            "median_input_total_tokens": 29315,
+            "median_output_tokens": 981,
+            "median_tool_calls": 3,
+            "median_tool_result_bytes": 6170,
+            "median_wall_seconds": 13.5,
+            "returned_hit_runs": 2,
+            "runs": 3
+          }
+        }
+      },
+      "dataset": "otlp",
+      "fault": "payment-failure",
+      "id": "exact-02-otlp",
+      "relevant_lines": 1,
+      "split": "dev"
+    },
+    {
+      "arms": {
+        "grep": {
+          "runs": [
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                5622,
+                5623,
+                5624
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 1,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 4184,
+                "cache_read": 4812,
+                "input": 4,
+                "input_total": 9000,
+                "output": 380
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 3724,
+              "unexpected_tools": [],
+              "wall_seconds": 5.6
+            },
+            {
+              "cited_first_hit_position": 2,
+              "cited_hit": true,
+              "cited_lines": [
+                5621,
+                5622,
+                5623,
+                5624
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 2,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 4197,
+                "cache_read": 4806,
+                "input": 4,
+                "input_total": 9007,
+                "output": 216
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 3724,
+              "unexpected_tools": [],
+              "wall_seconds": 4.0
+            },
+            {
+              "cited_first_hit_position": 2,
+              "cited_hit": true,
+              "cited_lines": [
+                5621,
+                5622,
+                5623,
+                5624
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 3,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 4197,
+                "cache_read": 4806,
+                "input": 4,
+                "input_total": 9007,
+                "output": 354
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 3724,
+              "unexpected_tools": [],
+              "wall_seconds": 5.2
+            }
+          ],
+          "summary": {
+            "cited_hit_runs": 3,
+            "error_runs": 0,
+            "median_cache_creation_tokens": 4197,
+            "median_cache_read_tokens": 4806,
+            "median_input_tokens": 4,
+            "median_input_total_tokens": 9007,
+            "median_output_tokens": 354,
+            "median_tool_calls": 1,
+            "median_tool_result_bytes": 3724,
+            "median_wall_seconds": 5.2,
+            "returned_hit_runs": 3,
+            "runs": 3
+          }
+        },
+        "nesso": {
+          "runs": [
+            {
+              "cited_first_hit_position": 2,
+              "cited_hit": true,
+              "cited_lines": [
+                5621,
+                5622,
+                5623,
+                5624
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 1,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 5866,
+                "cache_read": 8266,
+                "input": 4,
+                "input_total": 14136,
+                "output": 388
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 6474,
+              "unexpected_tools": [],
+              "wall_seconds": 5.3
+            },
+            {
+              "cited_first_hit_position": 2,
+              "cited_hit": true,
+              "cited_lines": [
+                5621,
+                5622,
+                5623,
+                5624
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 2,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 5868,
+                "cache_read": 8266,
+                "input": 4,
+                "input_total": 14138,
+                "output": 355
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 6474,
+              "unexpected_tools": [],
+              "wall_seconds": 4.9
+            },
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                5622,
+                5623,
+                5624,
+                5621
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 3,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 5866,
+                "cache_read": 8266,
+                "input": 4,
+                "input_total": 14136,
+                "output": 376
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 6474,
+              "unexpected_tools": [],
+              "wall_seconds": 5.2
+            }
+          ],
+          "summary": {
+            "cited_hit_runs": 3,
+            "error_runs": 0,
+            "median_cache_creation_tokens": 5866,
+            "median_cache_read_tokens": 8266,
+            "median_input_tokens": 4,
+            "median_input_total_tokens": 14136,
+            "median_output_tokens": 376,
+            "median_tool_calls": 1,
+            "median_tool_result_bytes": 6474,
+            "median_wall_seconds": 5.2,
+            "returned_hit_runs": 3,
+            "runs": 3
+          }
+        }
+      },
+      "dataset": "containers",
+      "fault": "payment-failure",
+      "id": "exact-02-containers",
+      "relevant_lines": 1,
+      "split": "dev"
+    },
+    {
+      "arms": {
+        "grep": {
+          "runs": [
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                16554,
+                17175,
+                17877
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 4,
+              "repeat": 1,
+              "returned_distinct_lines": 3,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 3332,
+                "cache_read": 12874,
+                "input": 8,
+                "input_total": 16214,
+                "output": 590
+              },
+              "tool_calls": 3,
+              "tool_result_bytes": 1269,
+              "unexpected_tools": [],
+              "wall_seconds": 9.1
+            },
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                16554,
+                17175,
+                17877
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 4,
+              "repeat": 2,
+              "returned_distinct_lines": 3,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 3317,
+                "cache_read": 12880,
+                "input": 8,
+                "input_total": 16205,
+                "output": 546
+              },
+              "tool_calls": 3,
+              "tool_result_bytes": 1269,
+              "unexpected_tools": [],
+              "wall_seconds": 8.3
+            },
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                16554,
+                17175,
+                17877
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 4,
+              "repeat": 3,
+              "returned_distinct_lines": 3,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 3322,
+                "cache_read": 12868,
+                "input": 8,
+                "input_total": 16198,
+                "output": 612
+              },
+              "tool_calls": 3,
+              "tool_result_bytes": 1269,
+              "unexpected_tools": [],
+              "wall_seconds": 10.4
+            }
+          ],
+          "summary": {
+            "cited_hit_runs": 3,
+            "error_runs": 0,
+            "median_cache_creation_tokens": 3322,
+            "median_cache_read_tokens": 12874,
+            "median_input_tokens": 8,
+            "median_input_total_tokens": 16205,
+            "median_output_tokens": 590,
+            "median_tool_calls": 3,
+            "median_tool_result_bytes": 1269,
+            "median_wall_seconds": 9.1,
+            "returned_hit_runs": 3,
+            "runs": 3
+          }
+        },
+        "nesso": {
+          "runs": [
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                16554,
+                17175,
+                17877
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 1,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 3950,
+                "cache_read": 8294,
+                "input": 4,
+                "input_total": 12248,
+                "output": 344
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 2856,
+              "unexpected_tools": [],
+              "wall_seconds": 6.2
+            },
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                16554,
+                17175,
+                17877
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 2,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 3950,
+                "cache_read": 8294,
+                "input": 4,
+                "input_total": 12248,
+                "output": 334
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 2856,
+              "unexpected_tools": [],
+              "wall_seconds": 6.6
+            },
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                16554,
+                17175,
+                17877
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 3,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 3925,
+                "cache_read": 8292,
+                "input": 4,
+                "input_total": 12221,
+                "output": 305
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 2865,
+              "unexpected_tools": [],
+              "wall_seconds": 5.1
+            }
+          ],
+          "summary": {
+            "cited_hit_runs": 3,
+            "error_runs": 0,
+            "median_cache_creation_tokens": 3950,
+            "median_cache_read_tokens": 8294,
+            "median_input_tokens": 4,
+            "median_input_total_tokens": 12248,
+            "median_output_tokens": 334,
+            "median_tool_calls": 1,
+            "median_tool_result_bytes": 2856,
+            "median_wall_seconds": 6.2,
+            "returned_hit_runs": 3,
+            "runs": 3
+          }
+        }
+      },
+      "dataset": "otlp",
+      "fault": "product-catalog-lock-contention",
+      "id": "exact-03-otlp",
+      "relevant_lines": 3,
+      "split": "dev"
+    },
+    {
+      "arms": {
+        "grep": {
+          "runs": [
+            {
+              "cited_first_hit_position": 2,
+              "cited_hit": true,
+              "cited_lines": [
+                24352,
+                24357,
+                24362,
+                24369
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 3,
+              "repeat": 1,
+              "returned_distinct_lines": 11,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 7097,
+                "cache_read": 10717,
+                "input": 6,
+                "input_total": 17820,
+                "output": 569
+              },
+              "tool_calls": 2,
+              "tool_result_bytes": 8579,
+              "unexpected_tools": [],
+              "wall_seconds": 10.9
+            },
+            {
+              "cited_first_hit_position": 2,
+              "cited_hit": true,
+              "cited_lines": [
+                24352,
+                24357,
+                24358,
+                24362,
+                24363,
+                24369
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 3,
+              "repeat": 2,
+              "returned_distinct_lines": 11,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 7094,
+                "cache_read": 10709,
+                "input": 6,
+                "input_total": 17809,
+                "output": 592
+              },
+              "tool_calls": 2,
+              "tool_result_bytes": 8579,
+              "unexpected_tools": [],
+              "wall_seconds": 10.3
+            },
+            {
+              "cited_first_hit_position": 2,
+              "cited_hit": true,
+              "cited_lines": [
+                24352,
+                24357,
+                24358,
+                24369
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 3,
+              "repeat": 3,
+              "returned_distinct_lines": 11,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 7097,
+                "cache_read": 10713,
+                "input": 6,
+                "input_total": 17816,
+                "output": 496
+              },
+              "tool_calls": 2,
+              "tool_result_bytes": 8579,
+              "unexpected_tools": [],
+              "wall_seconds": 8.0
+            }
+          ],
+          "summary": {
+            "cited_hit_runs": 3,
+            "error_runs": 0,
+            "median_cache_creation_tokens": 7097,
+            "median_cache_read_tokens": 10713,
+            "median_input_tokens": 6,
+            "median_input_total_tokens": 17816,
+            "median_output_tokens": 569,
+            "median_tool_calls": 2,
+            "median_tool_result_bytes": 8579,
+            "median_wall_seconds": 10.3,
+            "returned_hit_runs": 3,
+            "runs": 3
+          }
+        },
+        "nesso": {
+          "runs": [
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                24357,
+                24358,
+                24361,
+                24362,
+                24363,
+                24366,
+                24367,
+                24368,
+                24369,
+                24370
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 1,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 4026,
+                "cache_read": 8304,
+                "input": 4,
+                "input_total": 12334,
+                "output": 467
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 2805,
+              "unexpected_tools": [],
+              "wall_seconds": 7.6
+            },
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                24357,
+                24358,
+                24361,
+                24362,
+                24363,
+                24366,
+                24367,
+                24368,
+                24369,
+                24370
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 3,
+              "repeat": 2,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 4275,
+                "cache_read": 15289,
+                "input": 6,
+                "input_total": 19570,
+                "output": 538
+              },
+              "tool_calls": 2,
+              "tool_result_bytes": 2838,
+              "unexpected_tools": [],
+              "wall_seconds": 10.9
+            },
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                24357,
+                24358,
+                24361,
+                24362,
+                24363
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 4,
+              "repeat": 3,
+              "returned_distinct_lines": 19,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 5866,
+                "cache_read": 22557,
+                "input": 8,
+                "input_total": 28431,
+                "output": 1007
+              },
+              "tool_calls": 3,
+              "tool_result_bytes": 5529,
+              "unexpected_tools": [],
+              "wall_seconds": 14.4
+            }
+          ],
+          "summary": {
+            "cited_hit_runs": 3,
+            "error_runs": 0,
+            "median_cache_creation_tokens": 4275,
+            "median_cache_read_tokens": 15289,
+            "median_input_tokens": 6,
+            "median_input_total_tokens": 19570,
+            "median_output_tokens": 538,
+            "median_tool_calls": 2,
+            "median_tool_result_bytes": 2838,
+            "median_wall_seconds": 10.9,
+            "returned_hit_runs": 3,
+            "runs": 3
+          }
+        }
+      },
+      "dataset": "otlp",
+      "fault": "recommendation-cache-failure",
+      "id": "exact-04-otlp",
+      "relevant_lines": 2,
+      "split": "dev"
+    },
+    {
+      "arms": {
+        "grep": {
+          "runs": [
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                11155,
+                11160,
+                11162
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 1,
+              "returned_distinct_lines": 3,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 2929,
+                "cache_read": 4812,
+                "input": 4,
+                "input_total": 7745,
+                "output": 391
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 965,
+              "unexpected_tools": [],
+              "wall_seconds": 5.5
+            },
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                11155,
+                11160,
+                11162
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 2,
+              "returned_distinct_lines": 3,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 2953,
+                "cache_read": 4813,
+                "input": 4,
+                "input_total": 7770,
+                "output": 366
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 965,
+              "unexpected_tools": [],
+              "wall_seconds": 5.0
+            },
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                11155,
+                11160,
+                11162
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 3,
+              "returned_distinct_lines": 3,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 2954,
+                "cache_read": 4814,
+                "input": 4,
+                "input_total": 7772,
+                "output": 358
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 965,
+              "unexpected_tools": [],
+              "wall_seconds": 4.9
+            }
+          ],
+          "summary": {
+            "cited_hit_runs": 3,
+            "error_runs": 0,
+            "median_cache_creation_tokens": 2953,
+            "median_cache_read_tokens": 4813,
+            "median_input_tokens": 4,
+            "median_input_total_tokens": 7770,
+            "median_output_tokens": 366,
+            "median_tool_calls": 1,
+            "median_tool_result_bytes": 965,
+            "median_wall_seconds": 5.0,
+            "returned_hit_runs": 3,
+            "runs": 3
+          }
+        },
+        "nesso": {
+          "runs": [
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                11155,
+                11160,
+                11162
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 4,
+              "repeat": 1,
+              "returned_distinct_lines": 3,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 4765,
+                "cache_read": 21302,
+                "input": 8,
+                "input_total": 26075,
+                "output": 863
+              },
+              "tool_calls": 3,
+              "tool_result_bytes": 3462,
+              "unexpected_tools": [],
+              "wall_seconds": 11.8
+            },
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                11155,
+                11160,
+                11162
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 4,
+              "repeat": 2,
+              "returned_distinct_lines": 3,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 4792,
+                "cache_read": 21331,
+                "input": 8,
+                "input_total": 26131,
+                "output": 850
+              },
+              "tool_calls": 3,
+              "tool_result_bytes": 3460,
+              "unexpected_tools": [],
+              "wall_seconds": 10.3
+            },
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                11155,
+                11160,
+                11162
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 5,
+              "repeat": 3,
+              "returned_distinct_lines": 3,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 4936,
+                "cache_read": 27194,
+                "input": 10,
+                "input_total": 32140,
+                "output": 975
+              },
+              "tool_calls": 4,
+              "tool_result_bytes": 3493,
+              "unexpected_tools": [],
+              "wall_seconds": 11.7
+            }
+          ],
+          "summary": {
+            "cited_hit_runs": 3,
+            "error_runs": 0,
+            "median_cache_creation_tokens": 4792,
+            "median_cache_read_tokens": 21331,
+            "median_input_tokens": 8,
+            "median_input_total_tokens": 26131,
+            "median_output_tokens": 863,
+            "median_tool_calls": 3,
+            "median_tool_result_bytes": 3462,
+            "median_wall_seconds": 11.7,
+            "returned_hit_runs": 3,
+            "runs": 3
+          }
+        }
+      },
+      "dataset": "containers",
+      "fault": "recommendation-cache-failure",
+      "id": "exact-04-containers",
+      "relevant_lines": 1,
+      "split": "dev"
+    },
+    {
+      "arms": {
+        "grep": {
+          "runs": [
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                11734,
+                11736,
+                12305,
+                12307,
+                12660,
+                12662,
+                14379,
+                14381
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 1,
+              "returned_distinct_lines": 8,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 4301,
+                "cache_read": 4831,
+                "input": 4,
+                "input_total": 9136,
+                "output": 366
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 4227,
+              "unexpected_tools": [],
+              "wall_seconds": 5.1
+            },
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                11734,
+                11736,
+                12305,
+                12307,
+                12660,
+                12662,
+                14379,
+                14381
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 2,
+              "returned_distinct_lines": 8,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 4299,
+                "cache_read": 4829,
+                "input": 4,
+                "input_total": 9132,
+                "output": 332
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 4227,
+              "unexpected_tools": [],
+              "wall_seconds": 5.5
+            },
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                11734,
+                11736,
+                12305,
+                12307,
+                12660,
+                12662,
+                14379,
+                14381
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 3,
+              "returned_distinct_lines": 8,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 4301,
+                "cache_read": 4831,
+                "input": 4,
+                "input_total": 9136,
+                "output": 370
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 4227,
+              "unexpected_tools": [],
+              "wall_seconds": 4.9
+            }
+          ],
+          "summary": {
+            "cited_hit_runs": 3,
+            "error_runs": 0,
+            "median_cache_creation_tokens": 4301,
+            "median_cache_read_tokens": 4831,
+            "median_input_tokens": 4,
+            "median_input_total_tokens": 9136,
+            "median_output_tokens": 366,
+            "median_tool_calls": 1,
+            "median_tool_result_bytes": 4227,
+            "median_wall_seconds": 5.1,
+            "returned_hit_runs": 3,
+            "runs": 3
+          }
+        },
+        "nesso": {
+          "runs": [
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                11734,
+                11736,
+                12305,
+                12307,
+                12660,
+                12662,
+                14379,
+                14381
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 1,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 3966,
+                "cache_read": 8298,
+                "input": 4,
+                "input_total": 12268,
+                "output": 365
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 2870,
+              "unexpected_tools": [],
+              "wall_seconds": 5.6
+            },
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                11734,
+                11736,
+                12305,
+                12307,
+                12660,
+                12662,
+                14379,
+                14381
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 2,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 3977,
+                "cache_read": 8306,
+                "input": 4,
+                "input_total": 12287,
+                "output": 357
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 2874,
+              "unexpected_tools": [],
+              "wall_seconds": 7.6
+            },
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                11734,
+                11736,
+                12305,
+                12307,
+                12660,
+                12662,
+                14379,
+                14381
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 3,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 3977,
+                "cache_read": 8306,
+                "input": 4,
+                "input_total": 12287,
+                "output": 356
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 2874,
+              "unexpected_tools": [],
+              "wall_seconds": 6.8
+            }
+          ],
+          "summary": {
+            "cited_hit_runs": 3,
+            "error_runs": 0,
+            "median_cache_creation_tokens": 3977,
+            "median_cache_read_tokens": 8306,
+            "median_input_tokens": 4,
+            "median_input_total_tokens": 12287,
+            "median_output_tokens": 357,
+            "median_tool_calls": 1,
+            "median_tool_result_bytes": 2874,
+            "median_wall_seconds": 6.8,
+            "returned_hit_runs": 3,
+            "runs": 3
+          }
+        }
+      },
+      "dataset": "otlp",
+      "fault": "payment-failure",
+      "id": "para-01-otlp",
+      "relevant_lines": 4,
+      "split": "dev"
+    },
+    {
+      "arms": {
+        "grep": {
+          "runs": [
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                5622,
+                5623,
+                5866,
+                5867,
+                6041,
+                6042,
+                6757
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 1,
+              "returned_distinct_lines": 9,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 4601,
+                "cache_read": 4808,
+                "input": 4,
+                "input_total": 9413,
+                "output": 291
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 4731,
+              "unexpected_tools": [],
+              "wall_seconds": 4.7
+            },
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                5622,
+                5623,
+                5866,
+                5867,
+                6041,
+                6042,
+                6757
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 2,
+              "returned_distinct_lines": 9,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 4605,
+                "cache_read": 4812,
+                "input": 4,
+                "input_total": 9421,
+                "output": 251
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 4731,
+              "unexpected_tools": [],
+              "wall_seconds": 4.3
+            },
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                5622,
+                5623,
+                5866,
+                6041,
+                6757
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 3,
+              "returned_distinct_lines": 9,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 4603,
+                "cache_read": 4810,
+                "input": 4,
+                "input_total": 9417,
+                "output": 305
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 4731,
+              "unexpected_tools": [],
+              "wall_seconds": 4.8
+            }
+          ],
+          "summary": {
+            "cited_hit_runs": 3,
+            "error_runs": 0,
+            "median_cache_creation_tokens": 4603,
+            "median_cache_read_tokens": 4810,
+            "median_input_tokens": 4,
+            "median_input_total_tokens": 9417,
+            "median_output_tokens": 291,
+            "median_tool_calls": 1,
+            "median_tool_result_bytes": 4731,
+            "median_wall_seconds": 4.7,
+            "returned_hit_runs": 3,
+            "runs": 3
+          }
+        },
+        "nesso": {
+          "runs": [
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                5622,
+                5623,
+                5866,
+                5867,
+                6041,
+                6042,
+                6757,
+                6758
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 1,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 6872,
+                "cache_read": 8262,
+                "input": 4,
+                "input_total": 15138,
+                "output": 386
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 8494,
+              "unexpected_tools": [],
+              "wall_seconds": 5.9
+            },
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                5622,
+                5623,
+                5866,
+                5867,
+                6041,
+                6042,
+                6757,
+                6758
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 2,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 6872,
+                "cache_read": 8262,
+                "input": 4,
+                "input_total": 15138,
+                "output": 391
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 8494,
+              "unexpected_tools": [],
+              "wall_seconds": 5.2
+            },
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                5622,
+                5623,
+                5866,
+                5867,
+                6041,
+                6042,
+                6757,
+                6758
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 3,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 6874,
+                "cache_read": 8264,
+                "input": 4,
+                "input_total": 15142,
+                "output": 386
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 8494,
+              "unexpected_tools": [],
+              "wall_seconds": 5.3
+            }
+          ],
+          "summary": {
+            "cited_hit_runs": 3,
+            "error_runs": 0,
+            "median_cache_creation_tokens": 6872,
+            "median_cache_read_tokens": 8262,
+            "median_input_tokens": 4,
+            "median_input_total_tokens": 15138,
+            "median_output_tokens": 386,
+            "median_tool_calls": 1,
+            "median_tool_result_bytes": 8494,
+            "median_wall_seconds": 5.3,
+            "returned_hit_runs": 3,
+            "runs": 3
+          }
+        }
+      },
+      "dataset": "containers",
+      "fault": "payment-failure",
+      "id": "para-01-containers",
+      "relevant_lines": 4,
+      "split": "dev"
+    },
+    {
+      "arms": {
+        "grep": {
+          "runs": [
+            {
+              "cited_first_hit_position": 3,
+              "cited_hit": true,
+              "cited_lines": [
+                24230,
+                24248,
+                24341,
+                24358,
+                24384
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 9,
+              "repeat": 1,
+              "returned_distinct_lines": 59,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 19086,
+                "cache_read": 66562,
+                "input": 14,
+                "input_total": 85662,
+                "output": 1243
+              },
+              "tool_calls": 8,
+              "tool_result_bytes": 30065,
+              "unexpected_tools": [],
+              "wall_seconds": 15.3
+            },
+            {
+              "cited_first_hit_position": 3,
+              "cited_hit": true,
+              "cited_lines": [
+                24230,
+                24248,
+                24341,
+                24358,
+                24384,
+                24526,
+                24553,
+                24597,
+                24613
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 3,
+              "repeat": 2,
+              "returned_distinct_lines": 30,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 9265,
+                "cache_read": 8541,
+                "input": 6,
+                "input_total": 17812,
+                "output": 299
+              },
+              "tool_calls": 2,
+              "tool_result_bytes": 13445,
+              "unexpected_tools": [],
+              "wall_seconds": 5.2
+            },
+            {
+              "cited_first_hit_position": 3,
+              "cited_hit": true,
+              "cited_lines": [
+                24229,
+                24247,
+                24340,
+                24357,
+                24383,
+                24525,
+                24552,
+                24596
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 3,
+              "repeat": 3,
+              "returned_distinct_lines": 50,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 15173,
+                "cache_read": 17279,
+                "input": 6,
+                "input_total": 32458,
+                "output": 487
+              },
+              "tool_calls": 2,
+              "tool_result_bytes": 23881,
+              "unexpected_tools": [],
+              "wall_seconds": 6.6
+            }
+          ],
+          "summary": {
+            "cited_hit_runs": 3,
+            "error_runs": 0,
+            "median_cache_creation_tokens": 15173,
+            "median_cache_read_tokens": 17279,
+            "median_input_tokens": 6,
+            "median_input_total_tokens": 32458,
+            "median_output_tokens": 487,
+            "median_tool_calls": 2,
+            "median_tool_result_bytes": 23881,
+            "median_wall_seconds": 6.6,
+            "returned_hit_runs": 3,
+            "runs": 3
+          }
+        },
+        "nesso": {
+          "runs": [
+            {
+              "cited_first_hit_position": 3,
+              "cited_hit": true,
+              "cited_lines": [
+                24230,
+                24248,
+                24341,
+                24358,
+                24384,
+                24526,
+                24553,
+                24597,
+                24613,
+                24728
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 1,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 3932,
+                "cache_read": 8306,
+                "input": 4,
+                "input_total": 12242,
+                "output": 324
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 2730,
+              "unexpected_tools": [],
+              "wall_seconds": 5.0
+            },
+            {
+              "cited_first_hit_position": 3,
+              "cited_hit": true,
+              "cited_lines": [
+                24230,
+                24248,
+                24341,
+                24358,
+                24384,
+                24526,
+                24553,
+                24597,
+                24613,
+                24728
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 2,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 3935,
+                "cache_read": 8308,
+                "input": 4,
+                "input_total": 12247,
+                "output": 346
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 2740,
+              "unexpected_tools": [],
+              "wall_seconds": 5.3
+            },
+            {
+              "cited_first_hit_position": 3,
+              "cited_hit": true,
+              "cited_lines": [
+                24230,
+                24248,
+                24341,
+                24358,
+                24384,
+                24526,
+                24553,
+                24597,
+                24613,
+                24728
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 3,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 3932,
+                "cache_read": 8306,
+                "input": 4,
+                "input_total": 12242,
+                "output": 336
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 2730,
+              "unexpected_tools": [],
+              "wall_seconds": 5.5
+            }
+          ],
+          "summary": {
+            "cited_hit_runs": 3,
+            "error_runs": 0,
+            "median_cache_creation_tokens": 3932,
+            "median_cache_read_tokens": 8306,
+            "median_input_tokens": 4,
+            "median_input_total_tokens": 12242,
+            "median_output_tokens": 336,
+            "median_tool_calls": 1,
+            "median_tool_result_bytes": 2730,
+            "median_wall_seconds": 5.3,
+            "returned_hit_runs": 3,
+            "runs": 3
+          }
+        }
+      },
+      "dataset": "otlp",
+      "fault": "recommendation-cache-failure",
+      "id": "para-02-otlp",
+      "relevant_lines": 204,
+      "split": "dev"
+    },
+    {
+      "arms": {
+        "grep": {
+          "runs": [
+            {
+              "cited_first_hit_position": 3,
+              "cited_hit": true,
+              "cited_lines": [
+                11107,
+                11114,
+                11149,
+                11155,
+                11167,
+                11239,
+                11253,
+                11263,
+                11268,
+                11312
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 4,
+              "repeat": 1,
+              "returned_distinct_lines": 30,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 10031,
+                "cache_read": 19104,
+                "input": 8,
+                "input_total": 29143,
+                "output": 579
+              },
+              "tool_calls": 3,
+              "tool_result_bytes": 14935,
+              "unexpected_tools": [],
+              "wall_seconds": 9.7
+            },
+            {
+              "cited_first_hit_position": 3,
+              "cited_hit": true,
+              "cited_lines": [
+                11107,
+                11114,
+                11149,
+                11155,
+                11167,
+                11239,
+                11253,
+                11263,
+                11268,
+                11312
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 7,
+              "repeat": 2,
+              "returned_distinct_lines": 79,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 16207,
+                "cache_read": 60280,
+                "input": 14,
+                "input_total": 76501,
+                "output": 1116
+              },
+              "tool_calls": 6,
+              "tool_result_bytes": 25376,
+              "unexpected_tools": [],
+              "wall_seconds": 14.2
+            },
+            {
+              "cited_first_hit_position": 3,
+              "cited_hit": true,
+              "cited_lines": [
+                11107,
+                11114,
+                11149,
+                11155,
+                11167,
+                11239,
+                11253,
+                11263,
+                11268,
+                11312
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 8,
+              "repeat": 3,
+              "returned_distinct_lines": 83,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 16790,
+                "cache_read": 47642,
+                "input": 12,
+                "input_total": 64444,
+                "output": 1070
+              },
+              "tool_calls": 7,
+              "tool_result_bytes": 26442,
+              "unexpected_tools": [],
+              "wall_seconds": 12.3
+            }
+          ],
+          "summary": {
+            "cited_hit_runs": 3,
+            "error_runs": 0,
+            "median_cache_creation_tokens": 16207,
+            "median_cache_read_tokens": 47642,
+            "median_input_tokens": 12,
+            "median_input_total_tokens": 64444,
+            "median_output_tokens": 1070,
+            "median_tool_calls": 6,
+            "median_tool_result_bytes": 25376,
+            "median_wall_seconds": 12.3,
+            "returned_hit_runs": 3,
+            "runs": 3
+          }
+        },
+        "nesso": {
+          "runs": [
+            {
+              "cited_first_hit_position": 3,
+              "cited_hit": true,
+              "cited_lines": [
+                11107,
+                11114,
+                11149,
+                11155,
+                11167,
+                11239,
+                11253,
+                11263,
+                11268,
+                11312
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 1,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 4490,
+                "cache_read": 8270,
+                "input": 4,
+                "input_total": 12764,
+                "output": 331
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 4080,
+              "unexpected_tools": [],
+              "wall_seconds": 5.0
+            },
+            {
+              "cited_first_hit_position": 3,
+              "cited_hit": true,
+              "cited_lines": [
+                11107,
+                11114,
+                11149,
+                11155,
+                11167,
+                11239,
+                11253,
+                11263,
+                11268,
+                11312
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 2,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 5092,
+                "cache_read": 8268,
+                "input": 4,
+                "input_total": 13364,
+                "output": 370
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 5170,
+              "unexpected_tools": [],
+              "wall_seconds": 5.4
+            },
+            {
+              "cited_first_hit_position": 3,
+              "cited_hit": true,
+              "cited_lines": [
+                11107,
+                11114,
+                11149,
+                11155,
+                11167,
+                11239,
+                11253,
+                11263,
+                11268,
+                11312
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 3,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 5086,
+                "cache_read": 8268,
+                "input": 4,
+                "input_total": 13358,
+                "output": 341
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 5170,
+              "unexpected_tools": [],
+              "wall_seconds": 7.4
+            }
+          ],
+          "summary": {
+            "cited_hit_runs": 3,
+            "error_runs": 0,
+            "median_cache_creation_tokens": 5086,
+            "median_cache_read_tokens": 8268,
+            "median_input_tokens": 4,
+            "median_input_total_tokens": 13358,
+            "median_output_tokens": 341,
+            "median_tool_calls": 1,
+            "median_tool_result_bytes": 5170,
+            "median_wall_seconds": 5.4,
+            "returned_hit_runs": 3,
+            "runs": 3
+          }
+        }
+      },
+      "dataset": "containers",
+      "fault": "recommendation-cache-failure",
+      "id": "para-02-containers",
+      "relevant_lines": 102,
+      "split": "dev"
+    },
+    {
+      "arms": {
+        "grep": {
+          "runs": [
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                16554,
+                17175,
+                17877
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 1,
+              "returned_distinct_lines": 3,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 2748,
+                "cache_read": 4830,
+                "input": 4,
+                "input_total": 7582,
+                "output": 265
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 626,
+              "unexpected_tools": [],
+              "wall_seconds": 5.5
+            },
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                16554,
+                17175,
+                17877
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 2,
+              "returned_distinct_lines": 3,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 2748,
+                "cache_read": 4830,
+                "input": 4,
+                "input_total": 7582,
+                "output": 244
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 626,
+              "unexpected_tools": [],
+              "wall_seconds": 5.9
+            },
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                16554,
+                17175,
+                17877
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 3,
+              "returned_distinct_lines": 3,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 2750,
+                "cache_read": 4832,
+                "input": 4,
+                "input_total": 7586,
+                "output": 303
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 626,
+              "unexpected_tools": [],
+              "wall_seconds": 6.4
+            }
+          ],
+          "summary": {
+            "cited_hit_runs": 3,
+            "error_runs": 0,
+            "median_cache_creation_tokens": 2748,
+            "median_cache_read_tokens": 4830,
+            "median_input_tokens": 4,
+            "median_input_total_tokens": 7582,
+            "median_output_tokens": 265,
+            "median_tool_calls": 1,
+            "median_tool_result_bytes": 626,
+            "median_wall_seconds": 5.9,
+            "returned_hit_runs": 3,
+            "runs": 3
+          }
+        },
+        "nesso": {
+          "runs": [
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                16554,
+                17175,
+                17877
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 1,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 3967,
+                "cache_read": 8305,
+                "input": 4,
+                "input_total": 12276,
+                "output": 297
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 2869,
+              "unexpected_tools": [],
+              "wall_seconds": 4.6
+            },
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                16554,
+                17175,
+                17877
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 2,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 3970,
+                "cache_read": 8307,
+                "input": 4,
+                "input_total": 12281,
+                "output": 320
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 2893,
+              "unexpected_tools": [],
+              "wall_seconds": 4.8
+            },
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                16554,
+                17175,
+                17877
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 3,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 3964,
+                "cache_read": 8303,
+                "input": 4,
+                "input_total": 12271,
+                "output": 294
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 2893,
+              "unexpected_tools": [],
+              "wall_seconds": 6.6
+            }
+          ],
+          "summary": {
+            "cited_hit_runs": 3,
+            "error_runs": 0,
+            "median_cache_creation_tokens": 3967,
+            "median_cache_read_tokens": 8305,
+            "median_input_tokens": 4,
+            "median_input_total_tokens": 12276,
+            "median_output_tokens": 297,
+            "median_tool_calls": 1,
+            "median_tool_result_bytes": 2893,
+            "median_wall_seconds": 4.8,
+            "returned_hit_runs": 3,
+            "runs": 3
+          }
+        }
+      },
+      "dataset": "otlp",
+      "fault": "product-catalog-lock-contention",
+      "id": "para-03-otlp",
+      "relevant_lines": 3,
+      "split": "dev"
+    },
+    {
+      "arms": {
+        "grep": {
+          "runs": [
+            {
+              "cited_first_hit_position": 2,
+              "cited_hit": true,
+              "cited_lines": [
+                24263,
+                24494,
+                24629,
+                24712,
+                24742,
+                24843,
+                24860,
+                24873,
+                24888,
+                25054
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 3,
+              "repeat": 1,
+              "returned_distinct_lines": 50,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 13629,
+                "cache_read": 18979,
+                "input": 6,
+                "input_total": 32614,
+                "output": 612
+              },
+              "tool_calls": 2,
+              "tool_result_bytes": 22341,
+              "unexpected_tools": [],
+              "wall_seconds": 9.0
+            },
+            {
+              "cited_first_hit_position": 2,
+              "cited_hit": true,
+              "cited_lines": [
+                24263,
+                24494,
+                24629,
+                24712,
+                24742,
+                24843,
+                24860,
+                24873,
+                24888,
+                25054
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 2,
+              "returned_distinct_lines": 50,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 12912,
+                "cache_read": 4822,
+                "input": 4,
+                "input_total": 17738,
+                "output": 299
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 21027,
+              "unexpected_tools": [],
+              "wall_seconds": 5.7
+            },
+            {
+              "cited_first_hit_position": 3,
+              "cited_hit": true,
+              "cited_lines": [
+                24263,
+                24264,
+                24494,
+                24495,
+                24629,
+                24630
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 3,
+              "repeat": 3,
+              "returned_distinct_lines": 50,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 14277,
+                "cache_read": 18979,
+                "input": 6,
+                "input_total": 33262,
+                "output": 511
+              },
+              "tool_calls": 2,
+              "tool_result_bytes": 23344,
+              "unexpected_tools": [],
+              "wall_seconds": 7.8
+            }
+          ],
+          "summary": {
+            "cited_hit_runs": 3,
+            "error_runs": 0,
+            "median_cache_creation_tokens": 13629,
+            "median_cache_read_tokens": 18979,
+            "median_input_tokens": 6,
+            "median_input_total_tokens": 32614,
+            "median_output_tokens": 511,
+            "median_tool_calls": 2,
+            "median_tool_result_bytes": 22341,
+            "median_wall_seconds": 7.8,
+            "returned_hit_runs": 3,
+            "runs": 3
+          }
+        },
+        "nesso": {
+          "runs": [
+            {
+              "cited_first_hit_position": 2,
+              "cited_hit": true,
+              "cited_lines": [
+                24264,
+                24495,
+                24630,
+                24713,
+                24743,
+                24844,
+                24861,
+                24874,
+                24888,
+                25055
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 1,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 3883,
+                "cache_read": 8295,
+                "input": 4,
+                "input_total": 12182,
+                "output": 287
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 2720,
+              "unexpected_tools": [],
+              "wall_seconds": 7.2
+            },
+            {
+              "cited_first_hit_position": 2,
+              "cited_hit": true,
+              "cited_lines": [
+                24264,
+                24495,
+                24630,
+                24713,
+                24743,
+                24844,
+                24861,
+                24874,
+                24888,
+                25055
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 2,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 3881,
+                "cache_read": 8293,
+                "input": 4,
+                "input_total": 12178,
+                "output": 245
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 2720,
+              "unexpected_tools": [],
+              "wall_seconds": 6.8
+            },
+            {
+              "cited_first_hit_position": 2,
+              "cited_hit": true,
+              "cited_lines": [
+                24264,
+                24495,
+                24630,
+                24713,
+                24743,
+                24844,
+                24861,
+                24874,
+                24888,
+                25055
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 3,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 3883,
+                "cache_read": 8295,
+                "input": 4,
+                "input_total": 12182,
+                "output": 229
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 2720,
+              "unexpected_tools": [],
+              "wall_seconds": 5.4
+            }
+          ],
+          "summary": {
+            "cited_hit_runs": 3,
+            "error_runs": 0,
+            "median_cache_creation_tokens": 3883,
+            "median_cache_read_tokens": 8295,
+            "median_input_tokens": 4,
+            "median_input_total_tokens": 12182,
+            "median_output_tokens": 245,
+            "median_tool_calls": 1,
+            "median_tool_result_bytes": 2720,
+            "median_wall_seconds": 6.8,
+            "returned_hit_runs": 3,
+            "runs": 3
+          }
+        }
+      },
+      "dataset": "otlp",
+      "fault": "recommendation-cache-failure",
+      "id": "para-04-otlp",
+      "relevant_lines": 204,
+      "split": "dev"
+    },
+    {
+      "arms": {
+        "grep": {
+          "runs": [
+            {
+              "cited_first_hit_position": 2,
+              "cited_hit": true,
+              "cited_lines": [
+                11120,
+                11220,
+                11276,
+                11305,
+                11318,
+                11361,
+                11366,
+                11371,
+                11377,
+                11452
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 4,
+              "repeat": 1,
+              "returned_distinct_lines": 83,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 19036,
+                "cache_read": 37943,
+                "input": 8,
+                "input_total": 56987,
+                "output": 732
+              },
+              "tool_calls": 3,
+              "tool_result_bytes": 32921,
+              "unexpected_tools": [],
+              "wall_seconds": 12.8
+            },
+            {
+              "cited_first_hit_position": 2,
+              "cited_hit": true,
+              "cited_lines": [
+                11120,
+                11220,
+                11276,
+                11305,
+                11318,
+                11361,
+                11366,
+                11371,
+                11377,
+                11452
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 3,
+              "repeat": 2,
+              "returned_distinct_lines": 83,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 18795,
+                "cache_read": 17942,
+                "input": 6,
+                "input_total": 36743,
+                "output": 488
+              },
+              "tool_calls": 2,
+              "tool_result_bytes": 32905,
+              "unexpected_tools": [],
+              "wall_seconds": 8.9
+            },
+            {
+              "cited_first_hit_position": 2,
+              "cited_hit": true,
+              "cited_lines": [
+                11120,
+                11220,
+                11276,
+                11305,
+                11318,
+                11361,
+                11366,
+                11371,
+                11377,
+                11452
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 3,
+              "repeat": 3,
+              "returned_distinct_lines": 83,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 18804,
+                "cache_read": 17938,
+                "input": 6,
+                "input_total": 36748,
+                "output": 470
+              },
+              "tool_calls": 2,
+              "tool_result_bytes": 32905,
+              "unexpected_tools": [],
+              "wall_seconds": 10.2
+            }
+          ],
+          "summary": {
+            "cited_hit_runs": 3,
+            "error_runs": 0,
+            "median_cache_creation_tokens": 18804,
+            "median_cache_read_tokens": 17942,
+            "median_input_tokens": 6,
+            "median_input_total_tokens": 36748,
+            "median_output_tokens": 488,
+            "median_tool_calls": 2,
+            "median_tool_result_bytes": 32905,
+            "median_wall_seconds": 10.2,
+            "returned_hit_runs": 3,
+            "runs": 3
+          }
+        },
+        "nesso": {
+          "runs": [
+            {
+              "cited_first_hit_position": 2,
+              "cited_hit": true,
+              "cited_lines": [
+                11120,
+                11220,
+                11276,
+                11305,
+                11318,
+                11361
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 4,
+              "repeat": 1,
+              "returned_distinct_lines": 24,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 8618,
+                "cache_read": 26512,
+                "input": 8,
+                "input_total": 35138,
+                "output": 677
+              },
+              "tool_calls": 3,
+              "tool_result_bytes": 11595,
+              "unexpected_tools": [],
+              "wall_seconds": 15.0
+            },
+            {
+              "cited_first_hit_position": 2,
+              "cited_hit": true,
+              "cited_lines": [
+                11120,
+                11220,
+                11276,
+                11305,
+                11318,
+                11361,
+                11366,
+                11371
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 4,
+              "repeat": 2,
+              "returned_distinct_lines": 26,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 8995,
+                "cache_read": 26506,
+                "input": 8,
+                "input_total": 35509,
+                "output": 724
+              },
+              "tool_calls": 3,
+              "tool_result_bytes": 12397,
+              "unexpected_tools": [],
+              "wall_seconds": 13.9
+            },
+            {
+              "cited_first_hit_position": 2,
+              "cited_hit": true,
+              "cited_lines": [
+                11120,
+                11220,
+                11276,
+                11305,
+                11318,
+                11361,
+                11366,
+                11371
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 4,
+              "repeat": 3,
+              "returned_distinct_lines": 26,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 8397,
+                "cache_read": 25298,
+                "input": 8,
+                "input_total": 33703,
+                "output": 709
+              },
+              "tool_calls": 3,
+              "tool_result_bytes": 11307,
+              "unexpected_tools": [],
+              "wall_seconds": 14.7
+            }
+          ],
+          "summary": {
+            "cited_hit_runs": 3,
+            "error_runs": 0,
+            "median_cache_creation_tokens": 8618,
+            "median_cache_read_tokens": 26506,
+            "median_input_tokens": 8,
+            "median_input_total_tokens": 35138,
+            "median_output_tokens": 709,
+            "median_tool_calls": 3,
+            "median_tool_result_bytes": 11595,
+            "median_wall_seconds": 14.7,
+            "returned_hit_runs": 3,
+            "runs": 3
+          }
+        }
+      },
+      "dataset": "containers",
+      "fault": "recommendation-cache-failure",
+      "id": "para-04-containers",
+      "relevant_lines": 102,
+      "split": "dev"
+    },
+    {
+      "arms": {
+        "grep": {
+          "runs": [
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                11734,
+                11736,
+                12305,
+                12307,
+                12660,
+                12662,
+                14379,
+                14381
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 1,
+              "returned_distinct_lines": 15,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 5775,
+                "cache_read": 4834,
+                "input": 4,
+                "input_total": 10613,
+                "output": 473
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 7113,
+              "unexpected_tools": [],
+              "wall_seconds": 6.0
+            },
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                11734,
+                11736,
+                12305,
+                12307,
+                12660,
+                12662,
+                14379,
+                14381
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 2,
+              "returned_distinct_lines": 15,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 5773,
+                "cache_read": 4832,
+                "input": 4,
+                "input_total": 10609,
+                "output": 421
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 7113,
+              "unexpected_tools": [],
+              "wall_seconds": 6.6
+            },
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                11734,
+                11736,
+                12305,
+                12307,
+                12660,
+                12662,
+                14379,
+                14381
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 3,
+              "returned_distinct_lines": 15,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 5769,
+                "cache_read": 4828,
+                "input": 4,
+                "input_total": 10601,
+                "output": 388
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 7113,
+              "unexpected_tools": [],
+              "wall_seconds": 7.0
+            }
+          ],
+          "summary": {
+            "cited_hit_runs": 3,
+            "error_runs": 0,
+            "median_cache_creation_tokens": 5773,
+            "median_cache_read_tokens": 4832,
+            "median_input_tokens": 4,
+            "median_input_total_tokens": 10609,
+            "median_output_tokens": 421,
+            "median_tool_calls": 1,
+            "median_tool_result_bytes": 7113,
+            "median_wall_seconds": 6.6,
+            "returned_hit_runs": 3,
+            "runs": 3
+          }
+        },
+        "nesso": {
+          "runs": [
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                11734,
+                11736,
+                12305,
+                12307,
+                12660,
+                12662,
+                14379,
+                14381
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 1,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 3980,
+                "cache_read": 8307,
+                "input": 4,
+                "input_total": 12291,
+                "output": 365
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 2868,
+              "unexpected_tools": [],
+              "wall_seconds": 8.8
+            },
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                11734,
+                11736,
+                12305,
+                12307,
+                12660,
+                12662,
+                14379,
+                14381
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 2,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 3976,
+                "cache_read": 8307,
+                "input": 4,
+                "input_total": 12287,
+                "output": 407
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 2864,
+              "unexpected_tools": [],
+              "wall_seconds": 8.0
+            },
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                11734,
+                11736,
+                12305,
+                12307,
+                12660,
+                12662,
+                14379,
+                14381
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 3,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 3997,
+                "cache_read": 8303,
+                "input": 4,
+                "input_total": 12304,
+                "output": 434
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 2864,
+              "unexpected_tools": [],
+              "wall_seconds": 8.6
+            }
+          ],
+          "summary": {
+            "cited_hit_runs": 3,
+            "error_runs": 0,
+            "median_cache_creation_tokens": 3980,
+            "median_cache_read_tokens": 8307,
+            "median_input_tokens": 4,
+            "median_input_total_tokens": 12291,
+            "median_output_tokens": 407,
+            "median_tool_calls": 1,
+            "median_tool_result_bytes": 2864,
+            "median_wall_seconds": 8.6,
+            "returned_hit_runs": 3,
+            "runs": 3
+          }
+        }
+      },
+      "dataset": "otlp",
+      "fault": "payment-failure",
+      "id": "cause-01-otlp",
+      "relevant_lines": 4,
+      "split": "dev"
+    },
+    {
+      "arms": {
+        "grep": {
+          "runs": [
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                5622,
+                5623,
+                5866,
+                5867,
+                6041,
+                6042,
+                6757,
+                6758
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 1,
+              "returned_distinct_lines": 14,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 6061,
+                "cache_read": 4813,
+                "input": 4,
+                "input_total": 10878,
+                "output": 318
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 7546,
+              "unexpected_tools": [],
+              "wall_seconds": 5.6
+            },
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                5622,
+                5623,
+                5866,
+                5867,
+                6041,
+                6042,
+                6757,
+                6758
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 2,
+              "returned_distinct_lines": 14,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 6061,
+                "cache_read": 4813,
+                "input": 4,
+                "input_total": 10878,
+                "output": 341
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 7546,
+              "unexpected_tools": [],
+              "wall_seconds": 5.8
+            },
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                5622,
+                5623,
+                5866,
+                5867,
+                6041,
+                6042,
+                6757,
+                6758
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 3,
+              "returned_distinct_lines": 14,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 6061,
+                "cache_read": 4813,
+                "input": 4,
+                "input_total": 10878,
+                "output": 317
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 7546,
+              "unexpected_tools": [],
+              "wall_seconds": 4.6
+            }
+          ],
+          "summary": {
+            "cited_hit_runs": 3,
+            "error_runs": 0,
+            "median_cache_creation_tokens": 6061,
+            "median_cache_read_tokens": 4813,
+            "median_input_tokens": 4,
+            "median_input_total_tokens": 10878,
+            "median_output_tokens": 318,
+            "median_tool_calls": 1,
+            "median_tool_result_bytes": 7546,
+            "median_wall_seconds": 5.6,
+            "returned_hit_runs": 3,
+            "runs": 3
+          }
+        },
+        "nesso": {
+          "runs": [
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                5622,
+                5623,
+                5866,
+                5867,
+                6041,
+                6042,
+                6757,
+                6758
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 1,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 6357,
+                "cache_read": 8263,
+                "input": 4,
+                "input_total": 14624,
+                "output": 477
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 7428,
+              "unexpected_tools": [],
+              "wall_seconds": 7.7
+            },
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                5622,
+                5623,
+                5866,
+                5867,
+                6041,
+                6042,
+                6757,
+                6758
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 2,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 6867,
+                "cache_read": 8267,
+                "input": 4,
+                "input_total": 15138,
+                "output": 498
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 8476,
+              "unexpected_tools": [],
+              "wall_seconds": 6.3
+            },
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                5622,
+                5623,
+                5866,
+                5867,
+                6041,
+                6042,
+                6757,
+                6758
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 3,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 6872,
+                "cache_read": 8269,
+                "input": 4,
+                "input_total": 15145,
+                "output": 523
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 8482,
+              "unexpected_tools": [],
+              "wall_seconds": 6.1
+            }
+          ],
+          "summary": {
+            "cited_hit_runs": 3,
+            "error_runs": 0,
+            "median_cache_creation_tokens": 6867,
+            "median_cache_read_tokens": 8267,
+            "median_input_tokens": 4,
+            "median_input_total_tokens": 15138,
+            "median_output_tokens": 498,
+            "median_tool_calls": 1,
+            "median_tool_result_bytes": 8476,
+            "median_wall_seconds": 6.3,
+            "returned_hit_runs": 3,
+            "runs": 3
+          }
+        }
+      },
+      "dataset": "containers",
+      "fault": "payment-failure",
+      "id": "cause-01-containers",
+      "relevant_lines": 4,
+      "split": "dev"
+    },
+    {
+      "arms": {
+        "grep": {
+          "runs": [
+            {
+              "cited_first_hit_position": null,
+              "cited_hit": false,
+              "cited_lines": [
+                121,
+                122,
+                245,
+                246,
+                275,
+                276,
+                314,
+                315,
+                210,
+                220
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 4,
+              "repeat": 1,
+              "returned_distinct_lines": 70,
+              "returned_hit": false,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 16403,
+                "cache_read": 29710,
+                "input": 8,
+                "input_total": 46121,
+                "output": 789
+              },
+              "tool_calls": 3,
+              "tool_result_bytes": 25607,
+              "unexpected_tools": [],
+              "wall_seconds": 12.4
+            },
+            {
+              "cited_first_hit_position": null,
+              "cited_hit": false,
+              "cited_lines": [
+                121,
+                122,
+                245,
+                246,
+                275,
+                276,
+                314,
+                315
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 4,
+              "repeat": 2,
+              "returned_distinct_lines": 70,
+              "returned_hit": false,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 16405,
+                "cache_read": 29714,
+                "input": 8,
+                "input_total": 46127,
+                "output": 800
+              },
+              "tool_calls": 3,
+              "tool_result_bytes": 25607,
+              "unexpected_tools": [],
+              "wall_seconds": 12.6
+            },
+            {
+              "cited_first_hit_position": 8,
+              "cited_hit": true,
+              "cited_lines": [
+                121,
+                122,
+                245,
+                246,
+                24229,
+                24247,
+                24263,
+                24340,
+                24357,
+                24383
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 5,
+              "repeat": 3,
+              "returned_distinct_lines": 113,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 28170,
+                "cache_read": 32140,
+                "input": 8,
+                "input_total": 60318,
+                "output": 851
+              },
+              "tool_calls": 4,
+              "tool_result_bytes": 48840,
+              "unexpected_tools": [],
+              "wall_seconds": 13.9
+            }
+          ],
+          "summary": {
+            "cited_hit_runs": 1,
+            "error_runs": 0,
+            "median_cache_creation_tokens": 16405,
+            "median_cache_read_tokens": 29714,
+            "median_input_tokens": 8,
+            "median_input_total_tokens": 46127,
+            "median_output_tokens": 800,
+            "median_tool_calls": 3,
+            "median_tool_result_bytes": 25607,
+            "median_wall_seconds": 12.6,
+            "returned_hit_runs": 1,
+            "runs": 3
+          }
+        },
+        "nesso": {
+          "runs": [
+            {
+              "cited_first_hit_position": 3,
+              "cited_hit": true,
+              "cited_lines": [
+                24229,
+                24247,
+                24340,
+                24357,
+                24383,
+                24525,
+                24552,
+                24596,
+                24612,
+                24727
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 1,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 3935,
+                "cache_read": 8306,
+                "input": 4,
+                "input_total": 12245,
+                "output": 326
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 2720,
+              "unexpected_tools": [],
+              "wall_seconds": 7.7
+            },
+            {
+              "cited_first_hit_position": 4,
+              "cited_hit": true,
+              "cited_lines": [
+                24229,
+                24230,
+                24248,
+                24341,
+                24358,
+                24384,
+                24526,
+                24263,
+                16554,
+                31236
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 4,
+              "repeat": 2,
+              "returned_distinct_lines": 26,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 6964,
+                "cache_read": 24174,
+                "input": 8,
+                "input_total": 31146,
+                "output": 940
+              },
+              "tool_calls": 3,
+              "tool_result_bytes": 8195,
+              "unexpected_tools": [],
+              "wall_seconds": 15.1
+            },
+            {
+              "cited_first_hit_position": 3,
+              "cited_hit": true,
+              "cited_lines": [
+                24229,
+                24247,
+                24340,
+                24357,
+                24383,
+                24525,
+                24552,
+                24596,
+                24612,
+                24727
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 3,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 3935,
+                "cache_read": 8306,
+                "input": 4,
+                "input_total": 12245,
+                "output": 371
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 2720,
+              "unexpected_tools": [],
+              "wall_seconds": 6.4
+            }
+          ],
+          "summary": {
+            "cited_hit_runs": 3,
+            "error_runs": 0,
+            "median_cache_creation_tokens": 3935,
+            "median_cache_read_tokens": 8306,
+            "median_input_tokens": 4,
+            "median_input_total_tokens": 12245,
+            "median_output_tokens": 371,
+            "median_tool_calls": 1,
+            "median_tool_result_bytes": 2720,
+            "median_wall_seconds": 7.7,
+            "returned_hit_runs": 3,
+            "runs": 3
+          }
+        }
+      },
+      "dataset": "otlp",
+      "fault": "recommendation-cache-failure",
+      "id": "cause-02-otlp",
+      "relevant_lines": 204,
+      "split": "dev"
+    },
+    {
+      "arms": {
+        "grep": {
+          "runs": [
+            {
+              "cited_first_hit_position": 4,
+              "cited_hit": true,
+              "cited_lines": [
+                11107,
+                11114,
+                11120,
+                11149,
+                11155,
+                11167,
+                11239,
+                11253
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 6,
+              "repeat": 1,
+              "returned_distinct_lines": 70,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 17153,
+                "cache_read": 37664,
+                "input": 10,
+                "input_total": 54827,
+                "output": 1007
+              },
+              "tool_calls": 5,
+              "tool_result_bytes": 27714,
+              "unexpected_tools": [],
+              "wall_seconds": 15.8
+            },
+            {
+              "cited_first_hit_position": 4,
+              "cited_hit": true,
+              "cited_lines": [
+                11107,
+                11114,
+                11120,
+                11149,
+                11155,
+                11167,
+                11239,
+                11253
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 8,
+              "repeat": 2,
+              "returned_distinct_lines": 80,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 20138,
+                "cache_read": 66569,
+                "input": 12,
+                "input_total": 86719,
+                "output": 1315
+              },
+              "tool_calls": 7,
+              "tool_result_bytes": 32646,
+              "unexpected_tools": [],
+              "wall_seconds": 17.0
+            },
+            {
+              "cited_first_hit_position": 4,
+              "cited_hit": true,
+              "cited_lines": [
+                11107,
+                11114,
+                11120,
+                11149,
+                11155,
+                11167,
+                11220,
+                11239,
+                11253,
+                11263
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 7,
+              "repeat": 3,
+              "returned_distinct_lines": 70,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 17737,
+                "cache_read": 51748,
+                "input": 10,
+                "input_total": 69495,
+                "output": 1177
+              },
+              "tool_calls": 6,
+              "tool_result_bytes": 28326,
+              "unexpected_tools": [],
+              "wall_seconds": 15.6
+            }
+          ],
+          "summary": {
+            "cited_hit_runs": 3,
+            "error_runs": 0,
+            "median_cache_creation_tokens": 17737,
+            "median_cache_read_tokens": 51748,
+            "median_input_tokens": 10,
+            "median_input_total_tokens": 69495,
+            "median_output_tokens": 1177,
+            "median_tool_calls": 6,
+            "median_tool_result_bytes": 28326,
+            "median_wall_seconds": 15.8,
+            "returned_hit_runs": 3,
+            "runs": 3
+          }
+        },
+        "nesso": {
+          "runs": [
+            {
+              "cited_first_hit_position": 3,
+              "cited_hit": true,
+              "cited_lines": [
+                11107,
+                11114,
+                11149,
+                11155,
+                11167,
+                11239,
+                11253,
+                11263,
+                11268,
+                11312
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 1,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 5079,
+                "cache_read": 8260,
+                "input": 4,
+                "input_total": 13343,
+                "output": 329
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 5170,
+              "unexpected_tools": [],
+              "wall_seconds": 6.1
+            },
+            {
+              "cited_first_hit_position": 4,
+              "cited_hit": true,
+              "cited_lines": [
+                11107,
+                11114,
+                11120,
+                11149,
+                11155,
+                11167,
+                11239,
+                11253,
+                11263
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 3,
+              "repeat": 2,
+              "returned_distinct_lines": 22,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 8445,
+                "cache_read": 17927,
+                "input": 6,
+                "input_total": 26378,
+                "output": 648
+              },
+              "tool_calls": 2,
+              "tool_result_bytes": 11384,
+              "unexpected_tools": [],
+              "wall_seconds": 16.4
+            },
+            {
+              "cited_first_hit_position": 3,
+              "cited_hit": true,
+              "cited_lines": [
+                11107,
+                11114,
+                11149,
+                11155,
+                11167,
+                11239,
+                11253,
+                11263,
+                11120
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 4,
+              "repeat": 3,
+              "returned_distinct_lines": 26,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 9284,
+                "cache_read": 26798,
+                "input": 8,
+                "input_total": 36090,
+                "output": 819
+              },
+              "tool_calls": 3,
+              "tool_result_bytes": 12987,
+              "unexpected_tools": [],
+              "wall_seconds": 10.1
+            }
+          ],
+          "summary": {
+            "cited_hit_runs": 3,
+            "error_runs": 0,
+            "median_cache_creation_tokens": 8445,
+            "median_cache_read_tokens": 17927,
+            "median_input_tokens": 6,
+            "median_input_total_tokens": 26378,
+            "median_output_tokens": 648,
+            "median_tool_calls": 2,
+            "median_tool_result_bytes": 11384,
+            "median_wall_seconds": 10.1,
+            "returned_hit_runs": 3,
+            "runs": 3
+          }
+        }
+      },
+      "dataset": "containers",
+      "fault": "recommendation-cache-failure",
+      "id": "cause-02-containers",
+      "relevant_lines": 102,
+      "split": "dev"
+    },
+    {
+      "arms": {
+        "grep": {
+          "runs": [
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                16554,
+                17175,
+                17877
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 3,
+              "repeat": 1,
+              "returned_distinct_lines": 3,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 2892,
+                "cache_read": 8829,
+                "input": 6,
+                "input_total": 11727,
+                "output": 460
+              },
+              "tool_calls": 2,
+              "tool_result_bytes": 642,
+              "unexpected_tools": [],
+              "wall_seconds": 5.7
+            },
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                16554,
+                17175,
+                17877
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 4,
+              "repeat": 2,
+              "returned_distinct_lines": 3,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 2981,
+                "cache_read": 12944,
+                "input": 8,
+                "input_total": 15933,
+                "output": 575
+              },
+              "tool_calls": 3,
+              "tool_result_bytes": 658,
+              "unexpected_tools": [],
+              "wall_seconds": 8.9
+            },
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                16554,
+                17175,
+                17877
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 4,
+              "repeat": 3,
+              "returned_distinct_lines": 3,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 2968,
+                "cache_read": 12927,
+                "input": 8,
+                "input_total": 15903,
+                "output": 561
+              },
+              "tool_calls": 3,
+              "tool_result_bytes": 658,
+              "unexpected_tools": [],
+              "wall_seconds": 8.5
+            }
+          ],
+          "summary": {
+            "cited_hit_runs": 3,
+            "error_runs": 0,
+            "median_cache_creation_tokens": 2968,
+            "median_cache_read_tokens": 12927,
+            "median_input_tokens": 8,
+            "median_input_total_tokens": 15903,
+            "median_output_tokens": 561,
+            "median_tool_calls": 3,
+            "median_tool_result_bytes": 658,
+            "median_wall_seconds": 8.5,
+            "returned_hit_runs": 3,
+            "runs": 3
+          }
+        },
+        "nesso": {
+          "runs": [
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                16554,
+                17175,
+                17877
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 1,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 3978,
+                "cache_read": 8306,
+                "input": 4,
+                "input_total": 12288,
+                "output": 287
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 2823,
+              "unexpected_tools": [],
+              "wall_seconds": 7.0
+            },
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                16554,
+                17175,
+                17877
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 2,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 3974,
+                "cache_read": 8302,
+                "input": 4,
+                "input_total": 12280,
+                "output": 343
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 2823,
+              "unexpected_tools": [],
+              "wall_seconds": 5.0
+            },
+            {
+              "cited_first_hit_position": 1,
+              "cited_hit": true,
+              "cited_lines": [
+                16554,
+                17175,
+                17877
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 2,
+              "repeat": 3,
+              "returned_distinct_lines": 10,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 3970,
+                "cache_read": 8304,
+                "input": 4,
+                "input_total": 12278,
+                "output": 364
+              },
+              "tool_calls": 1,
+              "tool_result_bytes": 2827,
+              "unexpected_tools": [],
+              "wall_seconds": 7.1
+            }
+          ],
+          "summary": {
+            "cited_hit_runs": 3,
+            "error_runs": 0,
+            "median_cache_creation_tokens": 3974,
+            "median_cache_read_tokens": 8304,
+            "median_input_tokens": 4,
+            "median_input_total_tokens": 12280,
+            "median_output_tokens": 343,
+            "median_tool_calls": 1,
+            "median_tool_result_bytes": 2823,
+            "median_wall_seconds": 7.0,
+            "returned_hit_runs": 3,
+            "runs": 3
+          }
+        }
+      },
+      "dataset": "otlp",
+      "fault": "product-catalog-lock-contention",
+      "id": "cause-03-otlp",
+      "relevant_lines": 3,
+      "split": "dev"
+    },
+    {
+      "arms": {
+        "grep": {
+          "runs": [
+            {
+              "cited_first_hit_position": 3,
+              "cited_hit": true,
+              "cited_lines": [
+                24229,
+                24263,
+                24340,
+                24494,
+                24629
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 7,
+              "repeat": 1,
+              "returned_distinct_lines": 138,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 35384,
+                "cache_read": 69894,
+                "input": 10,
+                "input_total": 105288,
+                "output": 1186
+              },
+              "tool_calls": 6,
+              "tool_result_bytes": 64468,
+              "unexpected_tools": [],
+              "wall_seconds": 13.7
+            },
+            {
+              "cited_first_hit_position": 3,
+              "cited_hit": true,
+              "cited_lines": [
+                24229,
+                24263,
+                24340,
+                24494
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 7,
+              "repeat": 2,
+              "returned_distinct_lines": 50,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 14860,
+                "cache_read": 48689,
+                "input": 10,
+                "input_total": 63559,
+                "output": 1157
+              },
+              "tool_calls": 6,
+              "tool_result_bytes": 23515,
+              "unexpected_tools": [],
+              "wall_seconds": 15.0
+            },
+            {
+              "cited_first_hit_position": 3,
+              "cited_hit": true,
+              "cited_lines": [
+                24229,
+                24263,
+                24340,
+                24494
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 7,
+              "repeat": 3,
+              "returned_distinct_lines": 50,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 14307,
+                "cache_read": 48416,
+                "input": 10,
+                "input_total": 62733,
+                "output": 1179
+              },
+              "tool_calls": 6,
+              "tool_result_bytes": 22408,
+              "unexpected_tools": [],
+              "wall_seconds": 14.5
+            }
+          ],
+          "summary": {
+            "cited_hit_runs": 3,
+            "error_runs": 0,
+            "median_cache_creation_tokens": 14860,
+            "median_cache_read_tokens": 48689,
+            "median_input_tokens": 10,
+            "median_input_total_tokens": 63559,
+            "median_output_tokens": 1179,
+            "median_tool_calls": 6,
+            "median_tool_result_bytes": 23515,
+            "median_wall_seconds": 14.5,
+            "returned_hit_runs": 3,
+            "runs": 3
+          }
+        },
+        "nesso": {
+          "runs": [
+            {
+              "cited_first_hit_position": null,
+              "cited_hit": false,
+              "cited_lines": [
+                24229,
+                24263,
+                24247
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 3,
+              "repeat": 1,
+              "returned_distinct_lines": 19,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 5837,
+                "cache_read": 15144,
+                "input": 6,
+                "input_total": 20987,
+                "output": 504
+              },
+              "tool_calls": 2,
+              "tool_result_bytes": 6355,
+              "unexpected_tools": [],
+              "wall_seconds": 7.6
+            },
+            {
+              "cited_first_hit_position": 3,
+              "cited_hit": true,
+              "cited_lines": [
+                24229,
+                24247,
+                24340,
+                24357,
+                24383,
+                24525,
+                24552,
+                24596,
+                24612,
+                24263
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 3,
+              "repeat": 2,
+              "returned_distinct_lines": 29,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 7769,
+                "cache_read": 15818,
+                "input": 6,
+                "input_total": 23593,
+                "output": 698
+              },
+              "tool_calls": 2,
+              "tool_result_bytes": 10041,
+              "unexpected_tools": [],
+              "wall_seconds": 12.5
+            },
+            {
+              "cited_first_hit_position": 3,
+              "cited_hit": true,
+              "cited_lines": [
+                24229,
+                24247,
+                24340,
+                24357,
+                24383,
+                24525,
+                24552,
+                24596,
+                24612,
+                24727
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 4,
+              "repeat": 3,
+              "returned_distinct_lines": 28,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 7741,
+                "cache_read": 25624,
+                "input": 8,
+                "input_total": 33373,
+                "output": 919
+              },
+              "tool_calls": 3,
+              "tool_result_bytes": 9277,
+              "unexpected_tools": [],
+              "wall_seconds": 15.2
+            }
+          ],
+          "summary": {
+            "cited_hit_runs": 2,
+            "error_runs": 0,
+            "median_cache_creation_tokens": 7741,
+            "median_cache_read_tokens": 15818,
+            "median_input_tokens": 6,
+            "median_input_total_tokens": 23593,
+            "median_output_tokens": 698,
+            "median_tool_calls": 2,
+            "median_tool_result_bytes": 9277,
+            "median_wall_seconds": 12.5,
+            "returned_hit_runs": 3,
+            "runs": 3
+          }
+        }
+      },
+      "dataset": "otlp",
+      "fault": "recommendation-cache-failure",
+      "id": "cause-04-otlp",
+      "relevant_lines": 204,
+      "split": "dev"
+    },
+    {
+      "arms": {
+        "grep": {
+          "runs": [
+            {
+              "cited_first_hit_position": 4,
+              "cited_hit": true,
+              "cited_lines": [
+                11107,
+                11114,
+                11120,
+                11220,
+                12308
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 6,
+              "repeat": 1,
+              "returned_distinct_lines": 116,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 24188,
+                "cache_read": 29962,
+                "input": 10,
+                "input_total": 54160,
+                "output": 999
+              },
+              "tool_calls": 5,
+              "tool_result_bytes": 43099,
+              "unexpected_tools": [],
+              "wall_seconds": 13.9
+            },
+            {
+              "cited_first_hit_position": 4,
+              "cited_hit": true,
+              "cited_lines": [
+                11107,
+                11114,
+                11120,
+                11149,
+                11155,
+                11167,
+                11220,
+                11239,
+                11253,
+                11263
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 10,
+              "repeat": 2,
+              "returned_distinct_lines": 90,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 21532,
+                "cache_read": 81769,
+                "input": 12,
+                "input_total": 103313,
+                "output": 1423
+              },
+              "tool_calls": 9,
+              "tool_result_bytes": 35393,
+              "unexpected_tools": [],
+              "wall_seconds": 16.8
+            },
+            {
+              "cited_first_hit_position": 4,
+              "cited_hit": true,
+              "cited_lines": [
+                11107,
+                11114,
+                11120,
+                12308,
+                12313,
+                12322,
+                12326
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 4,
+              "repeat": 3,
+              "returned_distinct_lines": 117,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 26745,
+                "cache_read": 31356,
+                "input": 8,
+                "input_total": 58109,
+                "output": 889
+              },
+              "tool_calls": 3,
+              "tool_result_bytes": 48789,
+              "unexpected_tools": [],
+              "wall_seconds": 11.3
+            }
+          ],
+          "summary": {
+            "cited_hit_runs": 3,
+            "error_runs": 0,
+            "median_cache_creation_tokens": 24188,
+            "median_cache_read_tokens": 31356,
+            "median_input_tokens": 10,
+            "median_input_total_tokens": 58109,
+            "median_output_tokens": 999,
+            "median_tool_calls": 5,
+            "median_tool_result_bytes": 43099,
+            "median_wall_seconds": 13.9,
+            "returned_hit_runs": 3,
+            "runs": 3
+          }
+        },
+        "nesso": {
+          "runs": [
+            {
+              "cited_first_hit_position": null,
+              "cited_hit": false,
+              "cited_lines": [
+                11107,
+                11114,
+                11120
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 3,
+              "repeat": 1,
+              "returned_distinct_lines": 19,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 7028,
+                "cache_read": 15666,
+                "input": 6,
+                "input_total": 22700,
+                "output": 718
+              },
+              "tool_calls": 2,
+              "tool_result_bytes": 9107,
+              "unexpected_tools": [],
+              "wall_seconds": 9.1
+            },
+            {
+              "cited_first_hit_position": 3,
+              "cited_hit": true,
+              "cited_lines": [
+                11107,
+                11114,
+                11149,
+                11155,
+                11167,
+                11239,
+                11253,
+                11263,
+                11268,
+                11120
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 3,
+              "repeat": 2,
+              "returned_distinct_lines": 22,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 8205,
+                "cache_read": 17530,
+                "input": 6,
+                "input_total": 25741,
+                "output": 763
+              },
+              "tool_calls": 2,
+              "tool_result_bytes": 11143,
+              "unexpected_tools": [],
+              "wall_seconds": 10.9
+            },
+            {
+              "cited_first_hit_position": null,
+              "cited_hit": false,
+              "cited_lines": [
+                11107,
+                11120
+              ],
+              "cited_over_limit": false,
+              "cited_parsed": true,
+              "exit_code": 0,
+              "is_error": false,
+              "models": [
+                "claude-sonnet-5-5"
+              ],
+              "num_turns": 4,
+              "repeat": 3,
+              "returned_distinct_lines": 30,
+              "returned_hit": true,
+              "stop": "end_turn",
+              "stop_reason": "end_turn",
+              "tokens": {
+                "cache_creation": 10386,
+                "cache_read": 27294,
+                "input": 8,
+                "input_total": 37688,
+                "output": 1073
+              },
+              "tool_calls": 3,
+              "tool_result_bytes": 15242,
+              "unexpected_tools": [],
+              "wall_seconds": 13.8
+            }
+          ],
+          "summary": {
+            "cited_hit_runs": 1,
+            "error_runs": 0,
+            "median_cache_creation_tokens": 8205,
+            "median_cache_read_tokens": 17530,
+            "median_input_tokens": 6,
+            "median_input_total_tokens": 25741,
+            "median_output_tokens": 763,
+            "median_tool_calls": 2,
+            "median_tool_result_bytes": 11143,
+            "median_wall_seconds": 10.9,
+            "returned_hit_runs": 3,
+            "runs": 3
+          }
+        }
+      },
+      "dataset": "containers",
+      "fault": "recommendation-cache-failure",
+      "id": "cause-04-containers",
+      "relevant_lines": 102,
+      "split": "dev"
+    }
+  ]
+}

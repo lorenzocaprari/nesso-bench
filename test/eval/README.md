@@ -206,7 +206,7 @@ fault is small. `scripts/eval-retrieval --dataset all-otel-demo --split dev` sco
 committed, and it is kept apart from `queries/` so the frozen digest does not cover it. The task format
 is in [docs/eval.md](../../docs/eval.md#agent-tasks).
 `scripts/eval-agent-llm` runs the same tasks with Claude Code as the agent; it calls a model and never runs in CI
-([docs/eval.md](../../docs/eval.md#agent-benchmark-with-a-language-model)).
+([docs/eval.md](../../docs/eval.md#agent-benchmark-with-a-language-model)). Development-only reports of the dev-split runs are in [`results/agent-llm-dev/`](../../results/agent-llm-dev/).
 
 ## Hard agent tasks
 

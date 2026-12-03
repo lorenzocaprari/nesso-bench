@@ -425,6 +425,9 @@ Tokens, not cost, are the measure; no cost field is reported. The CLI puts almos
 
 **Results vary from run to run.** The CLI exposes no seed or temperature, so the same inputs give different sessions. Read every repeat (`--repeat`), not one run, and keep the model alias, the resolved model ids, and the CLI version with any number. Because of `wall_seconds` the report is not byte-stable across real runs, and the model's answers differ anyway; with the fake `claude` of the tests and a fixed clock, the same inputs give the same bytes. Limits: the token counts include the CLI's own system prompt and the tool descriptions, which differ between the arms; cache tokens depend on what the service had cached; `--setting-sources ""` is what the CLI offers to keep user settings out, so check the init event and the first transcript on a new CLI version; and a hit means a relevant line was cited or returned, not that the agent understood the fault.
 
+**Development-only report.** `results/agent-llm-dev/` holds the reports of dev-split runs with a nightly `nesso` build (the version is recorded in each report) and Claude Code 2.1.330. They are development-only and report-only, not published results. Sonnet (`claude-sonnet-5-5`) was run three times per task and arm; Opus (`claude-opus-5-5`) once. Read the README in that directory for the numbers, every repeat, and the comparison. No pass bar is set.
+
+
 ### Hard agent tasks
 
 The standard agent tasks above are easy for grep by construction: the OpenTelemetry faults leave a handful of lines, and a query shares a word with them. The hard tasks (`test/eval/hard/`) remove that help. They ask the agent about lines it has no word for, on a corpus where a wrong grep returns thousands of lines. They use the task-file format, the labelling rule, the grep baseline and the runners of the two subsections above; only the data and the queries differ.
