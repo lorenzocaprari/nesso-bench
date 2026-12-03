@@ -1,0 +1,7 @@
+checkout	2026-12-03T10:00:00.000000000Z	order placed id 1001
+payment	2026-12-03T10:00:01.000000000Z	Payment request failed. Invalid token.
+ad	2026-12-03T10:00:02.000000000Z	Feature Flag adManualGc enabled, performing a manual gc now
+payment	2026-12-03T10:00:03.000000000Z	card charged ok
+payment	2026-12-03T10:00:04.000000000Z	Payment request failed. Invalid token.
+cart	2026-12-03T10:00:05.000000000Z	cart emptied, Zürich warehouse notified
+checkout	2026-12-03T10:00:06.000000000Z	payment REQUEST failed upstream (timeout)

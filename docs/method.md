@@ -316,4 +316,6 @@ How queries are scored:
 - A query with no relevant line in a file is not scored on that file.
 - The baseline window (about four minutes, every flag off) labeled no line under any rule, so the capture shows no false labeling; the window is short, so this is a weak check.
 
+Scripted agent tasks (`scripts/eval-agent-tasks`) use the same labels. Each task fixes one fault, one grep command, and an ordered list of `nesso mcp` tool calls, and a language model takes no part: the calls are written in advance and made in order. For each tool, it records whether a line the fault label marks is among the returned rows, the position of the first such row, and the bytes returned to the caller as a proxy for tokens. Limits: bytes are not tokens, a fixed script is not what an agent would choose (it may call more, fewer, or other tools, or rewrite its query after a miss), and a hit means the labelled line was returned, not that a reader would understand the fault from it. The paired win, tie, and loss counts compare two tools on the same tasks and say nothing about other logs. No pass bar is set.
+
 <!-- otel-demo-faults:end -->

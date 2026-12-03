@@ -168,8 +168,12 @@ class PrefixTree:
         path: tuple = (len(tokens),)
         for token in tokens[: self.depth]:
             key = token
-            if key not in node and len(node) >= self.max_children:
-                key = self.wildcard
+            if key not in node and key != self.wildcard:
+                # The wildcard child counts toward the cap, so a new literal may only take a
+                # slot while one stays free for the wildcard branch.
+                reserved = 0 if self.wildcard in node else 1
+                if len(node) + reserved >= self.max_children:
+                    key = self.wildcard
             node = node.setdefault(key, {})
             path += (key,)
         candidates = self.leaves.setdefault(path, [])

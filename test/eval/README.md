@@ -200,3 +200,8 @@ lines, or for `exact_id` only those that contain the token. An empty set for a f
 query is not scored on that file. `ad-manual-gc` left no lines and has no queries; the volume per
 fault is small. `scripts/eval-retrieval` does not read this file yet. The test queries and the fault rules are frozen by `scripts/check-otel-demo-split` in
 `otel-demo-split.sha256`. See [docs/eval.md](../../docs/eval.md#opentelemetry-demo-with-injected-faults).
+
+`otel-demo/tasks/*.jsonl` holds the scripted agent tasks for `scripts/eval-agent-tasks`, which compares
+`nesso mcp` with grep on fixed tool calls and no language model. It is empty until a capture is
+committed, and it is kept apart from `queries/` so the frozen digest does not cover it. The task format
+is in [docs/eval.md](../../docs/eval.md#agent-tasks).
