@@ -1,0 +1,5 @@
+# Fixture tasks for test/scripts/eval_agent_llm_test.py: the data, labels, faults, and manifest are those of ../agent-tasks.
+{"id":"pay-01-containers","fault":"payment-failure","dataset":"containers","split":"dev","grep":{"pattern":"Payment request failed","fixed":true},"steps":[{"tool":"search","query":"Payment request failed","top_k":10,"index":"otel_demo_containers.nesso"}]}
+{"id":"pay-01-otlp","fault":"payment-failure","dataset":"otlp","split":"dev","grep":{"pattern":"Payment request failed","fixed":true},"steps":[{"tool":"search","query":"Payment request failed","top_k":10,"index":"otel_demo_otlp.nesso"}]}
+{"id":"gc-01-containers","fault":"ad-manual-gc","dataset":"containers","split":"dev","grep":{"pattern":"manual gc","fixed":true},"steps":[{"tool":"search","query":"manual gc","top_k":10,"index":"otel_demo_containers.nesso"}]}
+{"id":"pay-02-containers","fault":"payment-failure","dataset":"containers","split":"test","grep":{"pattern":"Payment request failed","fixed":true},"steps":[{"tool":"search","query":"Payment request failed","top_k":10,"index":"otel_demo_containers.nesso"}]}

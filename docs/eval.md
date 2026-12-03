@@ -394,4 +394,33 @@ A step has `tool` (`overview`, `grep`, or `search`) and `top_k` (an integer from
 
 **Report.** `schema_version` 1, JSON with sorted keys, no timestamps, no paths, and the sha256 of the task files, the dataset files, and the label source. It carries `development_only` (always true: nothing this script writes is a published result), the `split`, and per task its `split` and `relevant_lines`, the size of its relevant set. The same inputs and the same server give the same bytes. `--markdown` writes a table of the same numbers. Exit status 0 when every arm ran, 1 when an arm errored, 2 for a usage, input, or placeholder error.
 
+### Agent benchmark with a language model
+
+`scripts/eval-agent-llm` is the agent benchmark with a model in the loop: Claude Code running headless (`claude -p`) is the agent under test, and it picks its own calls. It compares two arms on the dev-split tasks of the previous subsection, one fresh session per task, arm, and repeat:
+
+- **nesso arm.** The agent has only the tools of `nesso mcp` (`overview`, `grep`, `search`), with the server's default privacy.
+- **grep arm.** The agent has only `grep`, served by `scripts/grep_mcp_server.py`, a stdlib-only MCP server that runs `grep -n -a` with `LC_ALL=C` over the one dataset file. Its arguments are `pattern`, `fixed_string`, `ignore_case`, and `max_lines` (default 10, at most 1000), and it refuses any other path.
+
+**This calls a model.** The script exits 2 unless `--i-know-this-calls-a-model` is given. It is not part of `scripts/test` or of any workflow; the tests run it against a fake `claude`. Run it by hand, naming both binaries:
+
+```bash
+python3 scripts/eval-agent-llm --i-know-this-calls-a-model --claude /path/to/claude \
+  --binary /path/to/nesso --model-dir /path/to/models --build-corpora --repeat 3 \
+  --out build/eval/agent-llm.json --markdown build/eval/agent-llm.md
+```
+
+`--model` (default `sonnet`) is recorded with the CLI version. `--arm` and `--task` narrow a run, `--max-turns` (default 12) and `--session-timeout` (default 300 seconds) bound a session, `--transcripts DIR` keeps each session's raw output, and `--split test` is for release only, as for the scripted tasks.
+
+**What the agent sees.** Both arms get one prompt template: the natural-language query of the task (from `queries/otel_demo.jsonl`), the absolute path of the dataset file, and the request to end with a JSON object `{"lines": [...]}` citing at most 10 line numbers. The prompt holds no label, fault name, or task id. The arms differ in one line, the tool line. In the nesso arm that line also names the path of the prebuilt corpus (`--build-corpora`, the same one the scripted `search` steps read), which the grep arm has no use for, and for the OTLP file it says to pass `json_field "body"` to `overview` and `grep`; for both arms the prompt says the text of an OTLP line is in the field `body`. Each session runs with `--tools ""` (no built-in tool: no shell, file, or web access), one `--mcp-config` under `--strict-mcp-config`, `--allowedTools` limited to that server, `--setting-sources ""`, `--disable-slash-commands`, no session persistence, and an empty temporary working directory. The CLI has no turn limit, so the script reads `--output-format stream-json --verbose` and kills the session when it starts more than `--max-turns` assistant turns (stop `turn_budget`) or runs past the timeout (stop `timeout`). The tools listed in the session's init event are checked: any that is not of the arm's server is reported as `unexpected_tools`.
+
+**What is recorded**, per task, arm, and repeat, with the relevance rule of the scripted tasks (the fault's labelled lines; for an `exact_id` query only those whose physical line holds the token):
+
+- `cited_hit` and `cited_first_hit_position`: a cited line is relevant, and the 1-based place of the first such line among the cited ones (duplicates dropped, only the first 10 count; `cited_parsed` is false when the reply has no usable final object).
+- `returned_hit`: a relevant line was in a tool result, whether or not the agent cited it.
+- `tool_calls`, `tool_result_bytes`, and `tokens` (`input`, `output`, `cache_creation`, `cache_read`, from the result's usage, and `input_total`, their input side: `input` + `cache_creation` + `cache_read`), `num_turns`, `stop`, `stop_reason`, `is_error`, `models`, and `wall_seconds`.
+
+Tokens, not cost, are the measure; no cost field is reported. The CLI puts almost all of the prompt in the two cache counters, so `input` alone is a few tokens and misleading: read `input_total` (the summary's `median_input_total_tokens`, the markdown column "median input tokens (incl. cache)"). The summaries also hold `median_wall_seconds` (the markdown column "median wall s"). The report is JSON with sorted keys, no timestamps and no paths, but `wall_seconds` (and so `median_wall_seconds`) is measured, marked `development_only` and `report_only`, with a per-arm summary. No pass bar is set. The exit status is 0 when every session ended or hit the turn budget, 1 when one errored, crashed, timed out, or gave no result (the report is written all the same), and 2 for a usage, input, or placeholder error.
+
+**Results vary from run to run.** The CLI exposes no seed or temperature, so the same inputs give different sessions. Read every repeat (`--repeat`), not one run, and keep the model alias, the resolved model ids, and the CLI version with any number. Because of `wall_seconds` the report is not byte-stable across real runs, and the model's answers differ anyway; with the fake `claude` of the tests and a fixed clock, the same inputs give the same bytes. Limits: the token counts include the CLI's own system prompt and the tool descriptions, which differ between the arms; cache tokens depend on what the service had cached; `--setting-sources ""` is what the CLI offers to keep user settings out, so check the init event and the first transcript on a new CLI version; and a hit means a relevant line was cited or returned, not that the agent understood the fault.
+
 <!-- otel-demo-faults:end -->

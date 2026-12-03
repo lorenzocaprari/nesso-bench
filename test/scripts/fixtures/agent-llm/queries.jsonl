@@ -1,0 +1,4 @@
+# Fixture queries for test/scripts/eval_agent_llm_test.py
+{"id":"pay_01","class":"paraphrase","query":"Payment request failed","fault":"payment-failure","split":"dev"}
+{"id":"gc_01","class":"paraphrase","query":"manual gc","fault":"ad-manual-gc","split":"dev"}
+{"id":"pay_02","class":"paraphrase","query":"Payment request failed","fault":"payment-failure","split":"test"}

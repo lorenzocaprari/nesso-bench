@@ -1,0 +1,417 @@
+import importlib.machinery
+import importlib.util
+import json
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "scripts" / "eval-agent-llm"
+FIXTURES = ROOT / "test" / "scripts" / "fixtures"
+LLM = FIXTURES / "agent-llm"
+TASKS_FIXTURE = FIXTURES / "agent-tasks"
+FAKE_CLAUDE = LLM / "fake_claude.py"
+FAKE_NESSO = TASKS_FIXTURE / "fake_mcp_server.py"
+EVAL_DOC = ROOT / "docs" / "eval.md"
+METHOD_DOC = ROOT / "docs" / "method.md"
+GATE = "--i-know-this-calls-a-model"
+PRIVATE_NAMES = ("payment-failure", "ad-manual-gc")
+
+
+def load_script():
+    loader = importlib.machinery.SourceFileLoader("eval_agent_llm", str(SCRIPT))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    if spec is None:
+        raise AssertionError(f"cannot load {SCRIPT}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[loader.name] = module
+    loader.exec_module(module)
+    return module
+
+
+eal = load_script()
+
+
+class Workspace(unittest.TestCase):
+    """A copy of the fixture data in a temporary directory, so corpora and edits stay out of the tree."""
+
+    def setUp(self) -> None:
+        self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="eval-agent-llm-test-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.data = self.tmp / "data"
+        shutil.copytree(TASKS_FIXTURE / "data", self.data)
+        self.log = self.tmp / "claude.log"
+        self.tasks = LLM / "tasks.jsonl"
+
+    def base(self, arms: tuple[str, ...] = ()) -> list[str]:
+        arguments = [
+            GATE,
+            "--claude", str(FAKE_CLAUDE),
+            "--binary", str(FAKE_NESSO),
+            "--tasks", str(self.tasks),
+            "--queries", str(LLM / "queries.jsonl"),
+            "--manifest", str(TASKS_FIXTURE / "manifest.json"),
+            "--faults", str(TASKS_FIXTURE / "faults.json"),
+            "--data-dir", str(self.data),
+            "--build-corpora",
+        ]
+        for arm in arms:
+            arguments += ["--arm", arm]
+        return arguments
+
+    def run_cli(self, *extra: str, mode: str = "ok", env: dict | None = None, arms: tuple[str, ...] = (), gate: bool = True):
+        environment = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_BINARY", "NESSO_BINARY")}
+        environment.update({"FAKE_CLAUDE_MODE": mode, "FAKE_CLAUDE_LOG": str(self.log)})
+        environment.update(env or {})
+        arguments = self.base(arms)
+        if not gate:
+            arguments.remove(GATE)
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), *arguments, *extra],
+            capture_output=True, text=True, check=False, env=environment, cwd=self.tmp,
+        )
+
+    def report_of(self, completed) -> dict:
+        self.assertIn(completed.returncode, (0, 1), completed.stderr)
+        return json.loads(completed.stdout)
+
+    def log_entries(self) -> list[dict]:
+        if not self.log.exists():
+            return []
+        return [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()]
+
+
+class GateAndRestrictions(Workspace):
+    def test_gate_refuses_before_anything_runs(self) -> None:
+        completed = self.run_cli(gate=False)
+        self.assertEqual(completed.returncode, 2)
+        self.assertIn(GATE, completed.stderr)
+        self.assertEqual(completed.stdout, "")
+        self.assertFalse(self.log.exists())
+        self.assertFalse(any(self.data.glob("*.nesso")))
+
+    def test_every_session_keeps_the_restrictions(self) -> None:
+        report = self.report_of(self.run_cli())
+        entries = [entry for entry in self.log_entries() if "violations" in entry]
+        self.assertEqual(len(entries), 6)  # three dev tasks, two arms
+        for entry in entries:
+            self.assertEqual(entry["violations"], [])
+            self.assertEqual(entry["entries"], [])
+            argv = entry["argv"]
+            self.assertEqual(argv[argv.index("--tools") + 1], "")
+            self.assertEqual(argv[argv.index("--output-format") + 1], "stream-json")
+            self.assertIn("--verbose", argv)
+            self.assertEqual(argv[argv.index("--model") + 1], "sonnet")
+            self.assertEqual(argv[argv.index("--permission-mode") + 1], "dontAsk")
+        servers = {entry["argv"][entry["argv"].index("--allowedTools") + 1].split("__")[1] for entry in entries}
+        self.assertEqual(servers, {"nesso", "grep"})
+        self.assertEqual(report["agent"], {"client": "Claude Code", "model_requested": "sonnet", "version": "9.9.9 (Claude Code)"})
+
+    def test_prompts_do_not_leak_and_differ_only_in_the_tool_line(self) -> None:
+        self.run_cli("--task", "pay-01-otlp", "--task", "gc-01-containers")
+        prompts: dict[str, list[str]] = {}
+        for entry in self.log_entries():
+            if "violations" not in entry:
+                continue
+            argv = entry["argv"]
+            arm = argv[argv.index("--allowedTools") + 1].split("__")[1]
+            prompt = argv[argv.index("-p") + 1]
+            for name in PRIVATE_NAMES + ("pay-01", "gc-01", "labels", "relevant", "split"):
+                self.assertNotIn(name, prompt)
+            prompts.setdefault(arm, []).append(prompt)
+        self.assertEqual(len(prompts["nesso"]), 2)
+        for nesso, grep in zip(prompts["nesso"], prompts["grep"]):
+            differing = [(a, b) for a, b in zip(nesso.split("\n"), grep.split("\n")) if a != b]
+            self.assertEqual(len(differing), 1)
+            self.assertTrue(differing[0][0].startswith("Tools: the overview, grep, and search tools of the nesso server."))
+            self.assertIn("otel_demo_otlp.jsonl", prompts["grep"][0])
+            self.assertIn('JSON field "body"', prompts["grep"][0])
+            self.assertIn("at most 10", nesso)
+        self.assertIn("otel_demo_otlp.nesso", prompts["nesso"][0])  # the corpus is named in the nesso arm only
+        self.assertNotIn(".nesso", prompts["grep"][0])
+        self.assertIn('Pass json_field "body"', prompts["nesso"][0])
+        self.assertNotIn("json_field", prompts["nesso"][1])  # the container log is plain text
+
+    def test_the_grep_arm_needs_no_nesso_binary(self) -> None:
+        arguments = [a for a in self.base(("grep",)) if a not in ("--build-corpora",)]
+        index = arguments.index("--binary")
+        del arguments[index : index + 2]
+        environment = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_BINARY", "NESSO_BINARY")}
+        completed = subprocess.run([sys.executable, str(SCRIPT), *arguments], capture_output=True, text=True, check=False, env=environment, cwd=self.tmp)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(json.loads(completed.stdout)["arms"], ["grep"])
+
+
+class Scoring(Workspace):
+    def test_hits_positions_and_measures(self) -> None:
+        report = self.report_of(self.run_cli())
+        self.assertEqual([task["id"] for task in report["tasks"]], ["pay-01-containers", "pay-01-otlp", "gc-01-containers"])
+        for task in report["tasks"]:
+            for arm in ("nesso", "grep"):
+                (run,) = task["arms"][arm]["runs"]
+                self.assertTrue(run["cited_hit"], (task["id"], arm))
+                self.assertEqual(run["cited_first_hit_position"], 1)
+                self.assertTrue(run["returned_hit"], (task["id"], arm))
+                self.assertEqual(run["stop"], "end_turn")
+                self.assertEqual(run["tool_calls"], 1)
+                self.assertEqual(run["num_turns"], 2)
+                self.assertEqual(run["models"], ["fake-model-1"])
+                self.assertEqual(run["tokens"], {"input": 120, "output": 45, "cache_creation": 1000, "cache_read": 2000, "input_total": 3120})
+                self.assertGreater(run["tool_result_bytes"], 0)
+                self.assertEqual(run["unexpected_tools"], [])
+                self.assertEqual(run["repeat"], 1)
+        containers = report["tasks"][0]["arms"]
+        self.assertEqual(containers["grep"]["runs"][0]["cited_lines"], [2, 5, 7])
+        self.assertEqual(containers["grep"]["runs"][0]["tool_result_bytes"], len("2:payment\t2026-12-03T10:00:01.000000000Z\tPayment request failed. Invalid token.\n5:payment\t2026-12-03T10:00:04.000000000Z\tPayment request failed. Invalid token.\n7:checkout\t2026-12-03T10:00:06.000000000Z\tpayment REQUEST failed upstream (timeout)".encode()))
+        self.assertEqual(report["summary"]["nesso"]["runs"], 3)
+        self.assertEqual(report["summary"]["nesso"]["cited_hit_runs"], 3)
+        self.assertEqual(report["summary"]["grep"]["median_input_tokens"], 120)
+        self.assertEqual(report["summary"]["grep"]["median_input_total_tokens"], 3120)
+        self.assertEqual(report["tasks"][0]["arms"]["grep"]["summary"]["median_input_total_tokens"], 3120)
+        for arm in ("nesso", "grep"):
+            walls = [run["wall_seconds"] for task in report["tasks"] for run in task["arms"][arm]["runs"]]
+            self.assertEqual(report["summary"][arm]["median_wall_seconds"], round(sorted(walls)[1], 1))
+
+    def test_wrong_citation_with_a_returned_hit(self) -> None:
+        run = self.report_of(self.run_cli("--task", "pay-01-containers", mode="wrong"))["tasks"][0]["arms"]["nesso"]["runs"][0]
+        self.assertFalse(run["cited_hit"])
+        self.assertIsNone(run["cited_first_hit_position"])
+        self.assertTrue(run["returned_hit"])
+
+    def test_missing_final_object(self) -> None:
+        run = self.report_of(self.run_cli("--task", "pay-01-containers", mode="nojson"))["tasks"][0]["arms"]["grep"]["runs"][0]
+        self.assertFalse(run["cited_parsed"])
+        self.assertEqual(run["cited_lines"], [])
+        self.assertFalse(run["cited_hit"])
+
+    def test_more_than_ten_lines_cited(self) -> None:
+        run = self.report_of(self.run_cli("--task", "pay-01-containers", mode="long"))["tasks"][0]["arms"]["grep"]["runs"][0]
+        self.assertEqual(run["cited_lines"], list(range(100, 110)))
+        self.assertTrue(run["cited_over_limit"])
+
+    def test_relevance_is_the_shared_rule_with_a_token(self) -> None:
+        # Line 5 differs from line 2 in the data, so the token "token" keeps only line 2 of the labelled 2 and 5.
+        log = self.data / "otel_demo_containers.log"
+        log.write_text(log.read_text(encoding="utf-8").replace("Invalid token.", "Invalid card.", 2).replace("Invalid card.", "Invalid token.", 1), encoding="utf-8")
+        self.tasks = self.tmp / "tasks.jsonl"
+        text = (LLM / "tasks.jsonl").read_text(encoding="utf-8").replace(
+            '"split":"dev","grep":{"pattern":"Payment request failed"', '"split":"dev","relevant_token":"token","grep":{"pattern":"Payment request failed"', 1
+        )
+        self.tasks.write_text(text, encoding="utf-8")
+        hit = self.report_of(self.run_cli("--task", "pay-01-containers", env={"FAKE_CLAUDE_CITE": "[2]"}))["tasks"][0]
+        miss = self.report_of(self.run_cli("--task", "pay-01-containers", env={"FAKE_CLAUDE_CITE": "[5]"}))["tasks"][0]
+        self.assertEqual(hit["relevant_lines"], 1)
+        self.assertTrue(hit["arms"]["grep"]["runs"][0]["cited_hit"])
+        self.assertFalse(miss["arms"]["grep"]["runs"][0]["cited_hit"])
+        self.assertTrue(miss["arms"]["grep"]["runs"][0]["returned_hit"])  # line 2 was returned too
+
+    def test_unexpected_tool_is_recorded(self) -> None:
+        run = self.report_of(self.run_cli("--task", "pay-01-containers", mode="extra_tool"))["tasks"][0]["arms"]["grep"]["runs"][0]
+        self.assertEqual(run["unexpected_tools"], ["Bash"])
+
+    def test_repeat(self) -> None:
+        report = self.report_of(self.run_cli("--task", "pay-01-containers", "--repeat", "2"))
+        runs = report["tasks"][0]["arms"]["nesso"]["runs"]
+        self.assertEqual([run["repeat"] for run in runs], [1, 2])
+        self.assertEqual(report["settings"]["repeat"], 2)
+        self.assertEqual(report["tasks"][0]["arms"]["nesso"]["summary"]["runs"], 2)
+
+
+class Failures(Workspace):
+    def test_error_result_is_recorded_and_the_report_written(self) -> None:
+        completed = self.run_cli("--task", "pay-01-containers", mode="error")
+        self.assertEqual(completed.returncode, 1)
+        run = json.loads(completed.stdout)["tasks"][0]["arms"]["nesso"]["runs"][0]
+        self.assertEqual(run["stop"], "error")
+        self.assertTrue(run["is_error"])
+
+    def test_crash(self) -> None:
+        completed = self.run_cli("--task", "pay-01-containers", mode="crash")
+        self.assertEqual(completed.returncode, 1)
+        run = json.loads(completed.stdout)["tasks"][0]["arms"]["grep"]["runs"][0]
+        self.assertEqual((run["stop"], run["exit_code"], run["tokens"]), ("crash", 3, None))
+
+    def test_timeout(self) -> None:
+        completed = self.run_cli("--task", "pay-01-containers", "--session-timeout", "1", mode="hang", arms=("grep",))
+        self.assertEqual(completed.returncode, 1)
+        run = json.loads(completed.stdout)["tasks"][0]["arms"]["grep"]["runs"][0]
+        self.assertEqual(run["stop"], "timeout")
+        self.assertFalse(run["cited_hit"])
+
+    def test_turn_budget(self) -> None:
+        completed = self.run_cli("--task", "pay-01-containers", "--max-turns", "3", mode="flood", arms=("grep",))
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        run = json.loads(completed.stdout)["tasks"][0]["arms"]["grep"]["runs"][0]
+        self.assertEqual(run["stop"], "turn_budget")
+
+    def test_placeholder_manifest_is_refused(self) -> None:
+        manifest = self.tmp / "manifest.json"
+        manifest.write_text(json.dumps({"schema": 1, "status": "placeholder"}), encoding="utf-8")
+        completed = self.run_cli("--manifest", str(manifest))
+        self.assertEqual(completed.returncode, 2)
+        self.assertIn("placeholder", completed.stderr)
+        self.assertFalse(self.log.exists())
+
+    def test_task_without_a_query(self) -> None:
+        self.tasks = self.tmp / "tasks.jsonl"
+        text = (LLM / "tasks.jsonl").read_text(encoding="utf-8").replace("pay-01-containers", "nope-01-containers")
+        self.tasks.write_text(text, encoding="utf-8")
+        completed = self.run_cli()
+        self.assertEqual(completed.returncode, 2)
+        self.assertIn("no query nope_01", completed.stderr)
+
+    def test_unknown_task_and_bad_numbers(self) -> None:
+        self.assertEqual(self.run_cli("--task", "nope").returncode, 2)
+        self.assertEqual(self.run_cli("--repeat", "0").returncode, 2)
+        self.assertEqual(self.run_cli("--max-turns", "0").returncode, 2)
+
+    def test_missing_claude_binary(self) -> None:
+        completed = self.run_cli("--claude", str(self.tmp / "absent"))
+        self.assertEqual(completed.returncode, 2)
+
+
+class SplitsAndReport(Workspace):
+    def test_dev_by_default_and_test_only_when_asked(self) -> None:
+        dev = self.report_of(self.run_cli())
+        self.assertNotIn("pay-02-containers", [task["id"] for task in dev["tasks"]])
+        self.assertEqual(dev["split"], "dev")
+        test = self.report_of(self.run_cli("--split", "test"))
+        self.assertEqual([task["id"] for task in test["tasks"]], ["pay-02-containers"])
+
+    def test_report_shape(self) -> None:
+        completed = self.run_cli("--markdown", str(self.tmp / "report.md"))
+        report = self.report_of(completed)
+        self.assertIs(report["development_only"], True)
+        self.assertIs(report["report_only"], True)
+        self.assertIn("vary from run to run", report["nondeterminism"])
+        text = completed.stdout
+        self.assertNotIn("total_cost", text)
+        self.assertNotIn("cost", text.lower())
+        self.assertEqual(text, json.dumps(report, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
+        for forbidden in (str(self.tmp), str(ROOT)):
+            self.assertNotIn(forbidden, text)
+        markdown = (self.tmp / "report.md").read_text(encoding="utf-8")
+        self.assertIn("| pay-01-containers | nesso |", markdown)
+        self.assertIn("median input tokens (incl. cache)", markdown)
+        self.assertEqual(markdown.count("median input tokens (incl. cache)"), 2)
+        self.assertEqual(markdown.count("median wall s"), 2)
+        self.assertNotIn("median input tokens |", markdown)
+        self.assertIn("| 3120 |", markdown)
+        self.assertIn("vary from run to run", markdown)
+
+    def test_same_inputs_same_bytes(self) -> None:
+        outputs = []
+        for _ in range(2):
+            completed = self.run_cli()
+            report = self.report_of(completed)
+            for task in report["tasks"]:
+                for arm in task["arms"].values():
+                    for run in arm["runs"]:
+                        run["wall_seconds"] = 0  # the only measured, non-deterministic field ...
+                    arm["summary"]["median_wall_seconds"] = 0  # ... and its median
+            for arm in report["summary"].values():
+                arm["median_wall_seconds"] = 0
+            outputs.append(json.dumps(report, sort_keys=True))
+        self.assertEqual(outputs[0], outputs[1])
+
+    def test_same_bytes_with_a_fixed_clock(self) -> None:
+        outputs = []
+        original = eal.CLOCK
+        eal.CLOCK = lambda: 0.0
+        self.addCleanup(setattr, eal, "CLOCK", original)
+        environment = {"FAKE_CLAUDE_MODE": "ok"}
+        for index in range(2):
+            out = self.tmp / f"report{index}.json"
+            previous = {key: os.environ.get(key) for key in environment}
+            os.environ.update(environment)
+            try:
+                status = eal.main([*self.base(), "--out", str(out)])
+            finally:
+                for key, value in previous.items():
+                    if value is None:
+                        os.environ.pop(key, None)
+            self.assertEqual(status, 0)
+            outputs.append(out.read_bytes())
+        self.assertEqual(outputs[0], outputs[1])
+
+
+class Parsing(unittest.TestCase):
+    def test_cited_lines(self) -> None:
+        self.assertEqual(eal.cited_lines('x {"lines": [3, 3, 1]} y'), ([3, 1], True, False))
+        self.assertEqual(eal.cited_lines('```json\n{"lines":[2]}\n```'), ([2], True, False))
+        self.assertEqual(eal.cited_lines('{"lines":[1]} then {"lines":[4]}'), ([4], True, False))
+        self.assertEqual(eal.cited_lines('{"lines":[1,2,3,4,5,6,7,8,9,10,11]}'), (list(range(1, 11)), True, True))
+        for bad in (None, "", "no object", '{"lines": "3"}', '{"lines": [0]}', '{"lines": [true]}', '{"lines": [1.5]}', '{"line": [1]}'):
+            self.assertEqual(eal.cited_lines(bad), ([], False, False), bad)
+
+    def test_stream_state(self) -> None:
+        state = eal.StreamState()
+        for event in (
+            "not an object",
+            {"type": "system", "subtype": "init", "model": "m", "tools": ["mcp__nesso__grep"]},
+            {"type": "assistant", "message": {"id": "a", "content": [{"type": "tool_use", "id": "t", "name": "mcp__nesso__grep"}]}},
+            {"type": "assistant", "message": {"id": "a", "content": [{"type": "text", "text": "same turn"}]}},
+            {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t", "content": "plain"}]}},
+            {"type": "result", "num_turns": 2, "usage": {"input_tokens": 1, "output_tokens": True}},
+        ):
+            state.feed(event)
+        self.assertEqual((state.turns, len(state.tool_uses)), (1, 1))
+        self.assertEqual(state.results, [("mcp__nesso__grep", ["plain"])])
+        self.assertEqual(eal.usage_of(state.result), {"input": 1, "output": 0, "cache_creation": 0, "cache_read": 0, "input_total": 1})
+        total = eal.usage_of({"usage": {"input_tokens": 4, "cache_creation_input_tokens": 100, "cache_read_input_tokens": 1000}})
+        self.assertEqual(total["input_total"], 1104)
+        self.assertEqual(eal.models_of(state), ["m"])
+        self.assertIsNone(eal.usage_of(None))
+
+    def test_returned_lines(self) -> None:
+        rows = ['{"source":"/x/data.log","line":4,"text":"a"}', '{"source":"/x/other.log","line":9}', "no match"]
+        both_blocks = [("mcp__nesso__grep", ["\n".join(rows)]), ("mcp__nesso__search", [rows[0]])]
+        self.assertEqual(eal.returned_lines("nesso", "data.log", both_blocks), {4})
+        grep = [("mcp__grep__grep", ["3:a\n12:b:c\n[more lines match]"]), ("other", ["99:x"])]
+        self.assertEqual(eal.returned_lines("grep", "data.log", grep), {3, 12})
+
+    def test_query_for_task(self) -> None:
+        queries = {"exact_01": {"id": "exact_01", "query": "q", "fault": "f"}}
+        task = {"id": "exact-01-otlp", "dataset": "otlp", "fault": "f"}
+        self.assertEqual(eal.query_for_task(task, queries), "q")
+        with self.assertRaises(eal.UsageError):
+            eal.query_for_task({**task, "fault": "g"}, queries)
+
+    def test_config_and_tools(self) -> None:
+        nesso = eal.mcp_config("nesso", "/bin/nesso", "/m", pathlib.Path("/d.log"))
+        self.assertEqual(nesso, {"mcpServers": {"nesso": {"command": "/bin/nesso", "args": ["mcp", "--model-dir", "/m"]}}})
+        grep = eal.mcp_config("grep", None, None, pathlib.Path("/d.log"))
+        self.assertEqual(list(grep["mcpServers"]), ["grep"])
+        self.assertEqual(eal.allowed_tools("grep"), ["mcp__grep__grep"])
+        self.assertEqual(eal.allowed_tools("nesso"), ["mcp__nesso__overview", "mcp__nesso__grep", "mcp__nesso__search"])
+
+
+class NotInCi(unittest.TestCase):
+    def test_never_wired_into_the_test_runner_or_a_workflow(self) -> None:
+        self.assertNotIn("eval-agent-llm", (ROOT / "scripts" / "test").read_text(encoding="utf-8"))
+        for path in sorted((ROOT / ".github").rglob("*")) if (ROOT / ".github").exists() else []:
+            if path.is_file():
+                text = path.read_text(encoding="utf-8", errors="replace")
+                self.assertNotIn("eval-agent-llm", text, path)
+                self.assertNotIn("grep_mcp_server", text, path)
+
+    def test_docs_place_the_section_after_agent_tasks(self) -> None:
+        text = EVAL_DOC.read_text(encoding="utf-8")
+        agent = text.index("### Agent tasks")
+        section = text.index("### Agent benchmark with a language model")
+        self.assertLess(agent, section)
+        self.assertEqual(len(re.findall(r"^### ", text[agent + 1 : section], re.M)), 0)
+        body = text[section:]
+        self.assertIn("--i-know-this-calls-a-model", body)
+        self.assertIn("vary from run to run", body)
+        self.assertIn("Claude Code", body)
+        self.assertIn("scripts/eval-agent-llm", METHOD_DOC.read_text(encoding="utf-8"))
+
+
+if __name__ == "__main__":
+    unittest.main()
