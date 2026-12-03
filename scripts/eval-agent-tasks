@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Scripted agent tasks on the OpenTelemetry demo set: `nesso mcp` against grep, no language model.
 
-    scripts/eval-agent-tasks --binary PATH [--tasks FILE ...] [--data-dir DIR] [--out report.json]
-                             [--markdown report.md] [--timeout SECONDS]
+    scripts/eval-agent-tasks --binary PATH [--tasks FILE ...] [--data-dir DIR] [--split dev|test]
+                             [--build-corpora] [--out report.json] [--markdown report.md] [--timeout SECONDS]
+    scripts/eval-agent-tasks --write-tasks | --check-tasks [--queries FILE] [--tasks-out FILE] [--data-dir DIR]
 
 Each task names a fault of test/eval/otel-demo/faults.json, a dataset (the derived OTLP file or the
 container log from scripts/derive-otel-demo-labels), one fixed grep command, and one or more fixed
@@ -15,12 +16,22 @@ scripted tool calls. Nothing chooses a step: the order in the task file is the o
              OTLP file pass json_field "body".
   grep arm   runs the task's pattern(s) through `grep -n -a` with LC_ALL=C over the same file.
 
-Per task and arm it records whether a line that labels.json marks as showing the fault is returned, the
-1-based position of the first such line among the returned rows, the number of rows, and the bytes the
+A task has a split, "dev" (the default) or "test". Only the tasks of --split are scored, "dev" unless told
+otherwise; the test tasks are read at release and at no other time (docs/method.md, rule 1).
+
+Per task and arm it records whether a line of the task's relevant set is returned, the 1-based position of
+the first such line among the returned rows, the number of rows, and the bytes the
 caller gets: the UTF-8 bytes of the tool result text for nesso (the text blocks of one call joined by one
 newline, summed over the calls of the task), the stdout bytes for grep. Bytes stand in for tokens; nothing
-else is measured, and no pass bar is set. The report has no timestamps and no paths, so the same inputs
+else is measured, and no pass bar is set. The relevant set is the lines labels.json marks for the task's
+fault in its dataset; a task with "relevant_token" keeps only those that contain the token as a whole token,
+tested on the raw physical line of the file. The report has no timestamps and no paths, so the same inputs
 and the same server give the same bytes.
+
+--write-tasks writes the committed task file from the committed queries and the derived labels, one task per
+query and dataset whose relevant set is non-empty (docs/eval.md, "Agent tasks"); --check-tasks fails when the
+committed file is not what --write-tasks would write. --build-corpora runs `nesso index` for the corpora the
+`search` steps read.
 
 The scorer refuses while manifest.json says "placeholder": nothing has been captured. Passing --manifest,
 --faults, --data-dir and --tasks of a test fixture is the only way to run before a capture exists.
@@ -49,6 +60,17 @@ DEFAULT_FAULTS = OTEL / "faults.json"
 DEFAULT_DATA_DIR = ROOT / "build" / "bench" / "otel-demo"
 
 SCHEMA_VERSION = 1
+SPLITS = ("dev", "test")
+DEFAULT_SPLIT = "dev"
+DEFAULT_QUERIES = OTEL / "queries" / "otel_demo.jsonl"
+DEFAULT_TASKS_OUT = OTEL / "tasks" / "agent_tasks.jsonl"
+QUERY_CLASSES = ("exact_id", "paraphrase", "cause")
+QUERY_ID_RE = re.compile(r"^[a-z0-9]+(_[a-z0-9]+)*$")
+SEARCH_TOP_K = 10
+# One corpus per dataset, written next to the data by --build-corpora and read by the generated `search` steps.
+CORPUS_NAMES = {"otlp": "otel_demo_otlp.nesso", "containers": "otel_demo_containers.nesso"}
+# The characters of a token, as in scripts/eval-retrieval (TOKEN_CHARS): a whole-token match is not inside a longer one.
+TOKEN_BYTES = frozenset(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_")
 PROTOCOL_VERSION = "2025-11-25"
 CLIENT_NAME = "eval-agent-tasks"
 TOOLS = ("overview", "grep", "search")
@@ -64,12 +86,13 @@ DERIVED_OTLP_TEXT_FIELD = "body"
 DATASET_JSON_FIELD = {"otlp": DERIVED_OTLP_TEXT_FIELD}
 ERROR_TEXT_KEEP = 300
 MAX_STEPS = 8
-MAX_PATTERNS = 8
+MAX_PATTERNS = 16
 TOP_K_MAX = 1000
 STDERR_KEEP = 4096
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 
-TASK_KEYS = {"id", "fault", "dataset", "grep", "steps"}
+TASK_REQUIRED = {"id", "fault", "dataset", "grep", "steps"}
+TASK_KEYS = TASK_REQUIRED | {"split", "relevant_token"}
 GREP_KEYS = {"pattern", "ignore_case", "fixed"}
 STEP_KEYS = {"tool", "top_k", "query", "index", "mode", "privacy"}
 
@@ -167,7 +190,7 @@ def parse_tasks(text: str, source: str, fault_ids: set[str], seen: set[str]) -> 
             raise UsageError(f"{where}: invalid JSON: {exc.msg}") from exc
         if not isinstance(payload, dict):
             raise UsageError(f"{where}: expected a JSON object")
-        _keys(payload, TASK_KEYS, set(), where)
+        _keys(payload, TASK_REQUIRED, TASK_KEYS - TASK_REQUIRED, where)
         task_id = payload["id"]
         if not isinstance(task_id, str) or not ID_RE.match(task_id):
             raise UsageError(f"{where}: id must match {ID_RE.pattern}")
@@ -177,6 +200,12 @@ def parse_tasks(text: str, source: str, fault_ids: set[str], seen: set[str]) -> 
             raise UsageError(f"{where}: fault {payload['fault']!r} is not in faults.json")
         if payload["dataset"] not in DATASETS:
             raise UsageError(f"{where}: dataset must be one of {', '.join(sorted(DATASETS))}")
+        split = payload.get("split", DEFAULT_SPLIT)
+        if split not in SPLITS:
+            raise UsageError(f"{where}: split must be one of {', '.join(SPLITS)}")
+        token = payload.get("relevant_token")
+        if "relevant_token" in payload and (not _clean_text(token) or "\n" in token):
+            raise UsageError(f"{where}: relevant_token must be a non-empty single-line string")
         steps = payload["steps"]
         if not isinstance(steps, list) or not 1 <= len(steps) <= MAX_STEPS:
             raise UsageError(f"{where}: steps must be a list of 1 to {MAX_STEPS} steps")
@@ -186,6 +215,8 @@ def parse_tasks(text: str, source: str, fault_ids: set[str], seen: set[str]) -> 
                 "id": task_id,
                 "fault": payload["fault"],
                 "dataset": payload["dataset"],
+                "split": split,
+                "relevant_token": token,
                 "grep": _parse_grep(payload["grep"], where),
                 "steps": [_parse_step(step, f"{where}: step {index}") for index, step in enumerate(steps, start=1)],
             }
@@ -210,6 +241,209 @@ def write_bytes(path: Path, data: bytes) -> None:
 
 def sha256_of(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+# ---------------------------------------------------------------------------------------------
+# Labels and relevance
+
+
+def load_label_faults(data_dir: Path) -> tuple[dict, dict]:
+    labels_path = data_dir / "labels.json"
+    labels = load_json(labels_path, "labels file")
+    label_faults = labels.get("faults")
+    if not isinstance(label_faults, dict):
+        raise UsageError(f"{labels_path}: faults must be an object")
+    return labels, label_faults
+
+
+def labelled_lines(label_faults: dict, fault: str, dataset: str, where: str) -> list[int]:
+    """The 1-based lines labels.json lists for a captured fault in a dataset."""
+    entry = label_faults.get(fault)
+    if not isinstance(entry, dict) or entry.get("status") != "captured":
+        raise UsageError(f"{where}: fault {fault!r} is not captured in labels.json")
+    key = DATASETS[dataset][1]
+    lines = entry.get(key)
+    if not isinstance(lines, list) or not all(_is_int(item) and item >= 1 for item in lines):
+        raise UsageError(f"{where}: labels.json has no valid {key} for {fault!r}")
+    return lines
+
+
+def physical_lines(path: Path) -> list[bytes]:
+    """The lines of the file as it is on disk, numbered as `grep -n` numbers them (split on newline only)."""
+    lines = path.read_bytes().split(b"\n")
+    if lines and lines[-1] == b"":
+        lines.pop()
+    return lines
+
+
+def contains_whole_token(line: bytes, token: bytes) -> bool:
+    """Whether `token` occurs in `line` with no token character on either side (scripts/eval-retrieval's rule)."""
+    if not token:
+        return False
+    start = 0
+    while True:
+        index = line.find(token, start)
+        if index < 0:
+            return False
+        end = index + len(token)
+        if (index == 0 or line[index - 1] not in TOKEN_BYTES) and (end == len(line) or line[end] not in TOKEN_BYTES):
+            return True
+        start = index + 1
+
+
+def relevant_set(labelled: list[int], token: str | None, lines: list[bytes] | None, where: str) -> set[int]:
+    """The labelled lines, or with a token only those whose raw physical line holds it as a whole token."""
+    if token is None:
+        return set(labelled)
+    assert lines is not None
+    needle = token.encode("utf-8")
+    found: set[int] = set()
+    for number in labelled:
+        if number > len(lines):
+            raise UsageError(f"{where}: labelled line {number} is beyond the end of the data file")
+        if contains_whole_token(lines[number - 1], needle):
+            found.add(number)
+    return found
+
+
+# ---------------------------------------------------------------------------------------------
+# Task generator: the task file is a function of the committed queries and the derived labels
+
+
+def read_queries(path: Path) -> list[dict]:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise UsageError(f"cannot read queries {path}: {exc}") from exc
+    queries: list[dict] = []
+    seen: set[str] = set()
+    for number, raw in enumerate(text.splitlines(), start=1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        where = f"{path.name}:{number}"
+        try:
+            query = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise UsageError(f"{where}: invalid JSON: {exc.msg}") from exc
+        if not isinstance(query, dict):
+            raise UsageError(f"{where}: expected a JSON object")
+        _keys(query, {"id", "class", "query", "fault", "split"}, set(), where)
+        if not isinstance(query["id"], str) or not QUERY_ID_RE.match(query["id"]) or query["id"] in seen:
+            raise UsageError(f"{where}: id must be unique and match {QUERY_ID_RE.pattern}")
+        seen.add(query["id"])
+        if query["class"] not in QUERY_CLASSES:
+            raise UsageError(f"{where}: class must be one of {', '.join(QUERY_CLASSES)}")
+        if query["split"] not in SPLITS:
+            raise UsageError(f"{where}: split must be one of {', '.join(SPLITS)}")
+        if not _clean_text(query["query"]) or "\n" in query["query"] or not _clean_text(query["fault"]):
+            raise UsageError(f"{where}: query and fault must be non-empty single-line strings")
+        if len(query["query"].split()) > MAX_PATTERNS:
+            raise UsageError(f"{where}: the query has more than {MAX_PATTERNS} tokens")
+        queries.append(query)
+    return queries
+
+
+def task_for(query: dict, dataset: str) -> dict:
+    """The task of one query on one dataset. It depends on the query only, not on the data."""
+    tokens = query["query"].split()
+    task: dict = {
+        "id": f"{query['id'].replace('_', '-')}-{dataset}",
+        "fault": query["fault"],
+        "dataset": dataset,
+        "split": query["split"],
+    }
+    if query["class"] == "exact_id":
+        task["relevant_token"] = query["query"]
+    # eval-retrieval's grep engine runs the exact query and, when that matches nothing, the OR of its tokens. A task
+    # cannot say "else", so it carries the OR; generate_tasks checks that the exact query never matches, which makes
+    # the two the same command (a one-token query is its own token).
+    task["grep"] = {"pattern": tokens[0] if len(tokens) == 1 else tokens, "fixed": True, "ignore_case": True}
+    task["steps"] = [{"tool": "search", "query": query["query"], "top_k": SEARCH_TOP_K, "index": CORPUS_NAMES[dataset]}]
+    return task
+
+
+SKIPPED_PREFIX = "# skipped (empty relevant set): "
+
+
+def render_tasks(tasks: list[dict], skipped: list[str], source_sha256: object) -> str:
+    header = [
+        "# Agent tasks on the OpenTelemetry demo fault logs. Written by `scripts/eval-agent-tasks --write-tasks`; do not edit by hand.",
+        '# The rule is in docs/eval.md, "Agent tasks": one task per query and dataset whose relevant set is non-empty.',
+        "# One JSON object per line: id, fault, dataset, split, relevant_token (exact_id queries only), grep, steps.",
+        f"# labels source_sha256: {source_sha256}",
+    ]
+    header += [SKIPPED_PREFIX + task_id for task_id in skipped]
+    body = [json.dumps(task, ensure_ascii=False, separators=(",", ":")) for task in tasks]
+    return "\n".join(header + body) + "\n"
+
+
+def generate_tasks(queries_path: Path, data_dir: Path) -> str:
+    queries = read_queries(queries_path)
+    labels, label_faults = load_label_faults(data_dir)
+    lines: dict[str, list[bytes]] = {}
+    lowered: dict[str, bytes] = {}
+    tasks: list[dict] = []
+    skipped: list[str] = []
+    for query in queries:
+        for dataset in DATASETS:
+            task = task_for(query, dataset)
+            where = f"query {query['id']} on {dataset}"
+            labelled = labelled_lines(label_faults, query["fault"], dataset, where)
+            if dataset not in lines:
+                path = data_dir / DATASETS[dataset][0]
+                if not path.is_file():
+                    raise UsageError(f"missing data file {path}")
+                lines[dataset] = physical_lines(path)
+                lowered[dataset] = path.read_bytes().lower()  # ASCII lower, like grep -i under LC_ALL=C
+            if not relevant_set(labelled, task.get("relevant_token"), lines[dataset], where):
+                skipped.append(task["id"])
+                continue
+            if len(query["query"].split()) > 1 and query["query"].encode("utf-8").lower() in lowered[dataset]:
+                raise UsageError(f"{where}: the whole query matches the data, so grep's exact-else-OR rule is not the OR of its tokens")
+            tasks.append(task)
+    return render_tasks(tasks, skipped, labels.get("source_sha256"))
+
+
+def check_text(expected: str, committed: str, name: str) -> str | None:
+    """None when equal, else a message that names the first differing line."""
+    if expected == committed:
+        return None
+    left, right = expected.split("\n"), committed.split("\n")
+    for number in range(max(len(left), len(right))):
+        want = left[number] if number < len(left) else "<end of file>"
+        have = right[number] if number < len(right) else "<end of file>"
+        if want != have:
+            return f"{name} is not what --write-tasks writes: line {number + 1} should be {want[:200]!r}, it is {have[:200]!r}"
+    return f"{name} differs from what --write-tasks writes"
+
+
+# ---------------------------------------------------------------------------------------------
+# Corpora
+
+
+def build_corpora(binary: str, data_dir: Path, wanted: dict[str, str], model_dir: str | None, timeout: float) -> None:
+    """`nesso index` of the dataset file each `search` step reads, into the path the step names (rebuilt every time)."""
+    for index, dataset in sorted(wanted.items()):
+        target = data_dir / index
+        source = (data_dir / DATASETS[dataset][0]).resolve()
+        argv = [binary, "index", "--quiet"]
+        if model_dir:
+            argv += ["--model-dir", model_dir]
+        if dataset in DATASET_JSON_FIELD:
+            argv += ["--json-field", DATASET_JSON_FIELD[dataset]]
+        argv += ["-o", str(target.resolve()), str(source)]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.unlink(missing_ok=True)
+        try:
+            completed = subprocess.run(argv, capture_output=True, check=False, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            raise UsageError(f"nesso index of {index} timed out after {timeout:g} seconds") from None
+        except OSError as exc:
+            raise UsageError(f"cannot run nesso index: {exc}") from exc
+        if completed.returncode != 0:
+            tail = completed.stderr.decode("utf-8", errors="replace").strip()[-ERROR_TEXT_KEEP:]
+            raise UsageError(f"nesso index of {index} exited with status {completed.returncode}: {tail}")
 
 
 # ---------------------------------------------------------------------------------------------
@@ -537,7 +771,13 @@ def render_markdown(report: dict) -> str:
     for arm in ("nesso", "grep"):
         row = summary[arm]
         lines.append(f"| {arm} | {row['tasks_with_fault_line']} / {summary['tasks']} | {row['errors']} | {row['total_bytes']} | {row['median_bytes']} |")
-    lines += ["", f"Paired per task, nesso against grep: {paired['win']} win, {paired['tie']} tie, {paired['loss']} loss.", ""]
+    lines += [
+        "",
+        f"Paired per task, nesso against grep: {paired['win']} win, {paired['tie']} tie, {paired['loss']} loss.",
+        "",
+        f"Development-only report of the {report['split']} split; not a published result.",
+        "",
+    ]
     return "\n".join(lines)
 
 
@@ -586,31 +826,39 @@ def run(args: argparse.Namespace) -> tuple[dict, bool]:
     fault_ids = {item["id"] for item in faults}
 
     task_paths = [Path(item) for item in args.tasks] if args.tasks else sorted(ROOT.glob(DEFAULT_TASKS))
-    tasks, task_files = collect_tasks(task_paths, fault_ids)
-    if not tasks:
+    all_tasks, task_files = collect_tasks(task_paths, fault_ids)
+    if not all_tasks:
         raise UsageError("no tasks to score: the task files hold none")
+    tasks = [task for task in all_tasks if task["split"] == args.split]
+    if not tasks:
+        raise UsageError(f"no tasks in the {args.split} split: the task files hold {len(all_tasks)} in other splits")
 
-    labels_path = args.data_dir / "labels.json"
-    labels = load_json(labels_path, "labels file")
-    label_faults = labels.get("faults")
-    if not isinstance(label_faults, dict):
-        raise UsageError(f"{labels_path}: faults must be an object")
+    labels, label_faults = load_label_faults(args.data_dir)
     datasets: dict[str, Path] = {}
+    physical: dict[str, list[bytes]] = {}
+    relevant: dict[str, set[int]] = {}
+    wanted: dict[str, str] = {}  # corpus path -> dataset, for the search steps
     for task in tasks:
-        entry = label_faults.get(task["fault"])
-        if not isinstance(entry, dict) or entry.get("status") != "captured":
-            raise UsageError(f"task {task['id']}: fault {task['fault']!r} is not captured in {labels_path}")
-        key = DATASETS[task["dataset"]][1]
-        lines = entry.get(key)
-        if not isinstance(lines, list) or not all(_is_int(item) and item >= 1 for item in lines):
-            raise UsageError(f"task {task['id']}: {labels_path} has no valid {key} for {task['fault']!r}")
+        where = f"task {task['id']}"
+        labelled = labelled_lines(label_faults, task["fault"], task["dataset"], where)
         datasets[task["dataset"]] = args.data_dir / DATASETS[task["dataset"]][0]
         if not datasets[task["dataset"]].is_file():
-            raise UsageError(f"task {task['id']}: missing data file {datasets[task['dataset']]}")
+            raise UsageError(f"{where}: missing data file {datasets[task['dataset']]}")
+        if task["relevant_token"] is not None and task["dataset"] not in physical:
+            physical[task["dataset"]] = physical_lines(datasets[task["dataset"]])
+        relevant[task["id"]] = relevant_set(labelled, task["relevant_token"], physical.get(task["dataset"]), where)
+        if task["relevant_token"] is not None and not relevant[task["id"]]:
+            raise UsageError(f"{where}: no labelled line holds {task['relevant_token']!r} as a whole token")
+        for step in task["steps"]:
+            if step["tool"] == "search" and wanted.setdefault(step["index"], task["dataset"]) != task["dataset"]:
+                raise UsageError(f"{where}: index {step['index']} is used for two datasets")
+    binary = resolve_binary(args.binary)
+    if args.build_corpora:
+        build_corpora(binary, args.data_dir, wanted, args.model_dir, args.index_timeout)
+    for task in tasks:
         for step in task["steps"]:
             if step["tool"] == "search" and not (args.data_dir / step["index"]).is_file():
-                raise UsageError(f"task {task['id']}: missing index {args.data_dir / step['index']}")
-    binary = resolve_binary(args.binary)
+                raise UsageError(f"task {task['id']}: missing index {args.data_dir / step['index']} (--build-corpora writes it)")
 
     argv = [binary, "mcp"]
     if args.model_dir:
@@ -628,7 +876,7 @@ def run(args: argparse.Namespace) -> tuple[dict, bool]:
     any_error = False
     for task in tasks:
         data_file = datasets[task["dataset"]].resolve()
-        labelled = set(label_faults[task["fault"]][DATASETS[task["dataset"]][1]])
+        labelled = relevant[task["id"]]
         if unavailable is None:
             assert session is not None
             rows, size, error, lost = run_nesso_task(session, task, data_file, args.data_dir.resolve())
@@ -644,6 +892,8 @@ def run(args: argparse.Namespace) -> tuple[dict, bool]:
                 "id": task["id"],
                 "fault": task["fault"],
                 "dataset": task["dataset"],
+                "split": task["split"],
+                "relevant_lines": len(labelled),
                 "steps": [step["tool"] for step in task["steps"]],
                 "nesso": nesso,
                 "grep": grep,
@@ -661,6 +911,8 @@ def run(args: argparse.Namespace) -> tuple[dict, bool]:
             server["stderr_tail"] = session.stderr_text()
     report = {
         "schema_version": SCHEMA_VERSION,
+        "development_only": True,
+        "split": args.split,
         "inputs": {
             "tasks": task_files,
             "datasets": {name: {"name": path.name, "sha256": sha256_of(path)} for name, path in sorted(datasets.items())},
@@ -673,8 +925,41 @@ def run(args: argparse.Namespace) -> tuple[dict, bool]:
     return report, any_error
 
 
+def generate_main(args: argparse.Namespace) -> int:
+    """--write-tasks and --check-tasks: no server, no manifest, only the queries and the derived data."""
+    if args.write_tasks and args.check_tasks:
+        print("error: --write-tasks and --check-tasks exclude each other", file=sys.stderr)
+        return 2
+    try:
+        text = generate_tasks(args.queries, args.data_dir)
+        if args.write_tasks:
+            write_bytes(args.tasks_out, text.encode("utf-8"))
+            count = sum(1 for line in text.split("\n") if line and not line.startswith("#"))
+            print(f"eval-agent-tasks: wrote {count} tasks to {args.tasks_out.name}", file=sys.stderr)
+            return 0
+        try:
+            committed = args.tasks_out.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            raise UsageError(f"cannot read task file {args.tasks_out}: {exc}") from exc
+    except UsageError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    problem = check_text(text, committed, args.tasks_out.name)
+    if problem:
+        print(f"error: {problem}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--write-tasks", action="store_true", help="Write the task file from the queries and the derived labels, then exit")
+    parser.add_argument("--check-tasks", action="store_true", help="Exit 1 unless the task file is what --write-tasks writes")
+    parser.add_argument("--queries", type=Path, default=DEFAULT_QUERIES, help="Queries for --write-tasks and --check-tasks")
+    parser.add_argument("--tasks-out", type=Path, default=DEFAULT_TASKS_OUT, help="Task file for --write-tasks and --check-tasks")
+    parser.add_argument("--split", choices=SPLITS, default=DEFAULT_SPLIT, help="Tasks to score (default: dev; test is read at release only)")
+    parser.add_argument("--build-corpora", action="store_true", help="Run `nesso index` for the corpora of the search steps first")
+    parser.add_argument("--index-timeout", type=float, default=3600.0, help="Seconds allowed per `nesso index` (default: 3600)")
     parser.add_argument("--binary", help="nesso binary with `nesso mcp` (default: $NESSO_BINARY)")
     parser.add_argument("--tasks", action="append", metavar="FILE", help=f"Task file; repeatable (default: {DEFAULT_TASKS})")
     parser.add_argument("--data-dir", type=Path, default=DEFAULT_DATA_DIR, help="Output of scripts/derive-otel-demo-labels")
@@ -687,9 +972,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--markdown", type=Path, help="Also write a markdown table")
     parser.add_argument("--stderr-log", type=Path, help="Write the server's captured stderr (last 4 KiB) here")
     args = parser.parse_args(argv)
-    if args.timeout <= 0 or args.shutdown_timeout <= 0:
+    if args.timeout <= 0 or args.shutdown_timeout <= 0 or args.index_timeout <= 0:
         print("error: timeouts must be positive", file=sys.stderr)
         return 2
+    if args.write_tasks or args.check_tasks:
+        return generate_main(args)
     try:
         report, any_error = run(args)
     except UsageError as exc:

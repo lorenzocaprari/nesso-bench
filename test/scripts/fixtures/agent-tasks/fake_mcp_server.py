@@ -10,7 +10,7 @@ Like the real server, `overview` and `grep` read a `.jsonl` file as JSON Lines w
 lines"), a healthy server's `isError` result. `search` takes no `json_field` and, unlike the real server,
 accepts any text file as its index.
 
-FAKE_MCP_MODE picks a fault to inject. The mode `error_result` makes the FAKE_MCP_ERROR_CALL-th tools/call
+`index` stands in for `nesso index` (see index_main). FAKE_MCP_MODE picks a fault to inject. The mode `error_result` makes the FAKE_MCP_ERROR_CALL-th tools/call
 (default 1) an `isError` result and leaves the server healthy. FAKE_MCP_LOG names a file that gets one JSON
 line per received message, and FAKE_MCP_PID names a file that gets the process id.
 """
@@ -25,8 +25,30 @@ MODE = os.environ.get("FAKE_MCP_MODE", "ok")
 LOG = os.environ.get("FAKE_MCP_LOG")
 PID = os.environ.get("FAKE_MCP_PID")
 
+
+
+def index_main(arguments):
+    """`index [--quiet] [--model-dir D] [--json-field F] -o OUT FILE`: copy FILE to OUT, so `search` can read it.
+
+    FAKE_INDEX_LOG gets one JSON line with the arguments, and FAKE_INDEX_STATUS makes the command fail.
+    """
+    if os.environ.get("FAKE_INDEX_LOG"):
+        with open(os.environ["FAKE_INDEX_LOG"], "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(arguments) + "\n")
+    status = int(os.environ.get("FAKE_INDEX_STATUS", "0"))
+    if status:
+        print("fake index: failing on request", file=sys.stderr)
+        raise SystemExit(status)
+    output = arguments[arguments.index("-o") + 1]
+    with open(arguments[-1], "rb") as source, open(output, "wb") as target:
+        target.write(source.read())
+    raise SystemExit(0)
+
+
+if len(sys.argv) >= 2 and sys.argv[1] == "index":
+    index_main(sys.argv[2:])
 if len(sys.argv) < 2 or sys.argv[1] != "mcp":
-    print("usage: fake_mcp_server.py mcp", file=sys.stderr)
+    print("usage: fake_mcp_server.py mcp | index ...", file=sys.stderr)
     raise SystemExit(2)
 if PID:
     with open(PID, "w", encoding="utf-8") as handle:

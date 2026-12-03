@@ -1,0 +1,4 @@
+{"ts":"2026-12-03T10:00:00.000000000Z","service":"ad","severity":"WARN","body":"manual gc enabled","trace_id":"","attrs":{}}
+{"ts":"2026-12-03T10:00:01.000000000Z","service":"payment","severity":"WARN","body":"Payment request failed. Invalid token.","trace_id":"abc123def456","attrs":{}}
+{"ts":"2026-12-03T10:00:02.000000000Z","service":"payment","severity":"WARN","body":"Payment request failed. Invalid token.","trace_id":"abc123def4567","attrs":{}}
+{"ts":"2026-12-03T10:00:03.000000000Z","service":"checkout","severity":"INFO","body":"order placed","trace_id":"abc123def456","attrs":{}}
