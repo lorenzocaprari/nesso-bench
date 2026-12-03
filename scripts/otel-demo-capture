@@ -3,7 +3,7 @@
 
     scripts/otel-demo-capture run --demo-dir DIR [--work-dir DIR] [--flags all|a,b]
         [--probe] [--baseline-seconds N] [--window-seconds N] [--settle-seconds N]
-        [--warmup-seconds N] [--out-dir build/otel-demo/out]
+        [--warmup-seconds N] [--gate-seconds N] [--out-dir build/otel-demo/out]
 
 Needs docker with compose. DIR is the demo cloned by `scripts/fetch-otel-demo
 --clone-demo DIR`. It writes a compose override that pins every image by digest
@@ -15,6 +15,15 @@ touch the checkout. Then it starts the demo, streams `docker compose logs
 and for each selected flag switches it to its variant, records the UTC start
 and end of that window, and switches it back. Logs of all containers are kept
 raw; scripts/derive-otel-demo-labels filters later.
+
+After it switches a flag on, flagd serving the new value does not prove that the service has seen it:
+a client that caches evaluations (the ad service's Java provider does) only drops a cached value when
+flagd's change event reaches it. So the capture then waits up to --gate-seconds (60; 0 turns it off)
+for a line that matches the fault's own rule, written after the switch. If there is none it switches
+the flag off and on once, which sends a new change event, and waits again; the window starts again
+at the second switch. A second silence stops the run with an error naming the flag and the rule
+(a probe run only warns). A fault marked "rare": true in faults.json (a path only a few percent of
+the load reaches) is not gated; the run warns when its window holds no line.
 
 --probe runs only a 60 second window per flag and prints how many lines each
 fault rule matches, so a flag whose lines do not show up can be dropped before
@@ -56,6 +65,8 @@ ROOT = Path(__file__).resolve().parent.parent
 ARCHIVE_NAME = "otel-demo-faults-v1.tar.gz"
 PROJECT = "otel-demo"
 PROBE_SECONDS = 60
+GATE_SECONDS = 60
+GATE_POLL_SECONDS = 2
 OFREP_PORT = 8016
 # Large enough that a run never rotates a container log away (the demo's own setting is 5m x 2).
 LOG_MAX_SIZE = "1g"
@@ -372,6 +383,98 @@ def collect(work_dir: Path) -> tuple[str, dict[str, str]]:
     return otlp_path.read_text(encoding="utf-8"), containers
 
 
+class LineWatcher:
+    """Counts the lines of the capture streams that match one fault rule and were written after a start time.
+
+    It reads each stream only past the offset it reached before, and only up to the last complete line, so a
+    poll stays cheap while the OTLP file grows to tens of megabytes. Create it before the flag is switched,
+    so that it starts at the end of the files as they were then.
+    """
+
+    def __init__(self, derive, rule: dict, work_dir: Path, since_ns: int) -> None:
+        self.derive = derive
+        self.rule = rule
+        self.since_ns = since_ns
+        self.otlp = work_dir / "capture" / "logs.jsonl"
+        self.container = work_dir / "containers" / f"{rule['service']}.log"
+        self.offsets = {path: (path.stat().st_size if path.is_file() else 0) for path in (self.otlp, self.container)}
+        self.count = 0
+
+    def new_text(self, path: Path) -> str:
+        if not path.is_file():
+            return ""
+        with path.open("rb") as handle:
+            handle.seek(self.offsets[path])
+            data = handle.read()
+        end = data.rfind(b"\n") + 1
+        self.offsets[path] += end
+        return data[:end].decode("utf-8", errors="replace")
+
+    def poll(self) -> int:
+        """Matches seen so far (cumulative)."""
+        text = self.new_text(self.otlp)
+        if text:
+            for record in self.derive.parse_otlp(text, "capture/logs.jsonl"):
+                if record["ns"] >= self.since_ns and self.derive.otlp_matches(self.rule, record):
+                    self.count += 1
+        text = self.new_text(self.container)
+        if text:
+            cleaned, _ = clean_container_log(self.rule["service"], text)
+            for record in self.derive.parse_container(cleaned, self.rule["service"], f"containers/{self.rule['service']}.log"):
+                if record["ns"] >= self.since_ns and self.derive.container_matches(self.rule, record):
+                    self.count += 1
+        return self.count
+
+
+def wait_for_lines(watcher, seconds: float, poll: float = GATE_POLL_SECONDS, clock=time.monotonic, sleep=time.sleep) -> int:
+    """Poll until the watcher has seen a matching line or `seconds` have passed; returns the count."""
+    deadline = clock() + seconds
+    while True:
+        count = watcher.poll()
+        if count or clock() >= deadline:
+            return count
+        sleep(max(0.0, min(poll, deadline - clock())))
+
+
+def gate_message(fault: dict, seconds: int) -> str:
+    rule = fault["rule"]
+    return (
+        f"{fault['flag']}={fault['variant']} wrote no line matching its rule (service {rule['service']}, "
+        f"min_severity {rule.get('min_severity')}, body_regex {rule.get('body_regex')!r}) within {seconds} seconds, "
+        "even after the flag was switched off and on again; the flag probably did not reach the service, or the "
+        "rule does not match what it logs. The raw streams are uploaded after a failure."
+    )
+
+
+def switch_on(fault: dict, *, set_flag, make_watcher, now, gate_seconds: int, strict: bool, log, clock=time.monotonic, sleep=time.sleep) -> dict:
+    """Switch one fault on and, unless it is gated off, wait until its own line shows.
+
+    Returns the window start (UTC text), the monotonic time of that start, the watcher of the last attempt, and
+    the number of lines it saw while waiting. `set_flag(variant)` writes the flag and waits for flagd to serve it;
+    `make_watcher()` is called before each switch-on.
+    """
+    gated = gate_seconds > 0 and not fault.get("rare")
+    attempts = 2 if gated else 1
+    for attempt in range(attempts):
+        if attempt:
+            log(f"capture: no line for {fault['flag']} after {gate_seconds} seconds; switching it off and on again")
+            set_flag("off")
+        watcher = make_watcher()
+        set_flag(fault["variant"])
+        start, started = now(), clock()
+        if not gated:
+            return {"start": start, "started": started, "watcher": watcher, "seen": 0}
+        seen = wait_for_lines(watcher, gate_seconds, clock=clock, sleep=sleep)
+        if seen:
+            log(f"capture: {fault['flag']} took effect ({seen} matching lines within {clock() - started:.0f} seconds)")
+            return {"start": start, "started": started, "watcher": watcher, "seen": seen}
+    message = gate_message(fault, gate_seconds)
+    if strict:
+        raise fail(message)
+    log(f"capture: warning: {message}")
+    return {"start": start, "started": started, "watcher": watcher, "seen": 0}
+
+
 def runner_info(demo: Demo) -> dict:
     return {
         "os": platform.platform(),
@@ -420,11 +523,25 @@ def run_capture(args: argparse.Namespace) -> int:
             windows.append({"id": "baseline", "flag": None, "variant": None, "start": start, "end": utc_now()})
         for fault in chosen:
             print(f"capture: {fault['flag']}={fault['variant']} for {window_seconds} seconds", file=sys.stderr)
-            demo.set_flag(base_flags, fault["flag"], fault["variant"], fault["variant"])
+            opened = switch_on(
+                fault,
+                set_flag=lambda variant, fault=fault: demo.set_flag(base_flags, fault["flag"], variant, variant),
+                make_watcher=lambda fault=fault: LineWatcher(derive, fault["rule"], work_dir, derive.parse_ns(utc_now(), "gate start")),
+                now=utc_now,
+                gate_seconds=args.gate_seconds,
+                strict=not args.probe,
+                log=lambda text: print(text, file=sys.stderr),
+            )
             flag_files[f"flags/{fault['id']}.json"] = paths["flagd"].read_bytes()
-            start = utc_now()
-            time.sleep(window_seconds)
+            start = opened["start"]
+            # The wait for the first line counts as part of the window, so every window keeps its length.
+            time.sleep(max(0.0, window_seconds - (time.monotonic() - opened["started"])))
             end = utc_now()
+            if fault.get("rare") and not opened["watcher"].poll():
+                print(
+                    f"capture: warning: {fault['flag']} is rare and its window of {window_seconds} seconds holds no matching line; use a longer window",
+                    file=sys.stderr,
+                )
             windows.append({"id": fault["id"], "flag": fault["flag"], "variant": fault["variant"], "start": start, "end": end})
             demo.set_flag(base_flags, fault["flag"], "off", "off")
             time.sleep(args.settle_seconds)
@@ -498,6 +615,7 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--window-seconds", type=positive, default=120)
     run.add_argument("--settle-seconds", type=positive, default=20)
     run.add_argument("--warmup-seconds", type=positive, default=60)
+    run.add_argument("--gate-seconds", type=positive, default=GATE_SECONDS, help="wait this long for a line of the fault after switching it on (0: do not wait)")
     run.set_defaults(func=run_capture)
     override = sub.add_parser("override", help="Write the compose override and collector layer")
     override.add_argument("--demo-dir", type=Path, required=True)
