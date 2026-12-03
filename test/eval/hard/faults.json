@@ -1,0 +1,81 @@
+{
+  "schema": 1,
+  "note": "The faults of the hard agent tasks. An OpenTelemetry fault is one of test/eval/otel-demo/faults.json (its rule is frozen there). A BGL fault is an alert category the system administrators tagged in the Loghub 2.0 window (Oliner and Stearley, DSN 2007); its relevant lines are every line carrying the tag, and nobody here writes them. This file is frozen by scripts/check-hard-split.",
+  "faults": [
+    {
+      "id": "payment-failure",
+      "source": "otel-demo",
+      "rules": "test/eval/otel-demo/faults.json"
+    },
+    {
+      "id": "product-catalog-lock-contention",
+      "source": "otel-demo",
+      "rules": "test/eval/otel-demo/faults.json"
+    },
+    {
+      "id": "recommendation-cache-failure",
+      "source": "otel-demo",
+      "rules": "test/eval/otel-demo/faults.json"
+    },
+    {
+      "id": "KERNNOETH",
+      "source": "bgl-loghub2",
+      "meaning": "no ethernet link"
+    },
+    {
+      "id": "KERNSTOR",
+      "source": "bgl-loghub2",
+      "meaning": "data storage interrupt"
+    },
+    {
+      "id": "MONPOW",
+      "source": "bgl-loghub2",
+      "meaning": "power module fault or missing power module"
+    },
+    {
+      "id": "MASABNORM",
+      "source": "bgl-loghub2",
+      "meaning": "control database daemon exited abnormally"
+    },
+    {
+      "id": "KERNDTLB",
+      "source": "bgl-loghub2",
+      "meaning": "data TLB error interrupt"
+    },
+    {
+      "id": "KERNMC",
+      "source": "bgl-loghub2",
+      "meaning": "machine check interrupt"
+    },
+    {
+      "id": "APPCHILD",
+      "source": "bgl-loghub2",
+      "meaning": "I/O daemon cannot build the node map: no child processes"
+    },
+    {
+      "id": "KERNRTSP",
+      "source": "bgl-loghub2",
+      "meaning": "runtime system panic, execution stopped"
+    },
+    {
+      "id": "KERNSOCK",
+      "source": "bgl-loghub2",
+      "meaning": "mailbox monitor socket closed"
+    },
+    {
+      "id": "KERNSERV",
+      "source": "bgl-loghub2",
+      "meaning": "power good signal dropped, service action needed"
+    },
+    {
+      "id": "KERNMNTF",
+      "source": "bgl-loghub2",
+      "meaning": "Lustre mount failed"
+    },
+    {
+      "id": "KERNTERM",
+      "source": "bgl-loghub2",
+      "meaning": "runtime terminated the kernel with a reason code"
+    }
+  ]
+}

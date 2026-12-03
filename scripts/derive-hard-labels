@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Assemble the data directory of the hard agent tasks.
+
+    scripts/derive-hard-labels [--bench-dir build/bench] [--out-dir build/bench/hard]
+
+The hard tasks (docs/eval.md, "Hard agent tasks") read two sources that are already fetched:
+
+  - the labelled Loghub 2.0 BGL window of 100,000 lines (scripts/fetch-loghub --dataset bgl-loghub2
+    --window 4100001:100000), with its per-line tag from the system administrators; and
+  - the derived OpenTelemetry demo files (scripts/fetch-otel-demo, then scripts/derive-otel-demo-labels)
+    in <bench-dir>/otel-demo/.
+
+It checks the BGL window against the sha256 pins of scripts/fetch-loghub and writes into --out-dir
+
+    BGL_loghub2_4100001_100000.log   the window, copied
+    otel_demo_otlp.jsonl             the derived OTLP file, copied
+    labels.json                      per fault, the 1-based ids of its relevant lines
+
+A BGL "fault" is an alert category: its relevant lines are every line the administrators tagged with it
+(`bgl_lines`). The OpenTelemetry faults are carried over unchanged from the derived labels. Line n of a file
+is id n. The output is the same bytes on every run.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import shutil
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+BGL_WINDOW = ("bgl-loghub2", 4_100_001, 100_000)
+BGL_LOG = "BGL_loghub2_4100001_100000.log"
+BGL_LABELS = "BGL_loghub2_4100001_100000.labels"
+OTLP_FILE = "otel_demo_otlp.jsonl"
+NO_ALERT = "-"
+SCHEMA = 1
+
+
+class DeriveError(Exception):
+    pass
+
+
+def window_pins() -> tuple[str, str]:
+    """(sha256 of the stripped .log, sha256 of the .labels) from scripts/fetch-loghub."""
+    loader = importlib.machinery.SourceFileLoader("fetch_loghub_pins", str(ROOT / "scripts" / "fetch-loghub"))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[loader.name] = module
+    loader.exec_module(module)
+    pins = module.WINDOW_PINS.get(BGL_WINDOW)
+    if pins is None:
+        raise DeriveError("scripts/fetch-loghub has no pin for the BGL window 4100001:100000")
+    return pins
+
+
+def sha256_of(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def bgl_faults(labels_path: Path, line_count: int) -> dict[str, dict]:
+    """alert category -> its entry for labels.json, from the window's .labels file (one tag per line)."""
+    tags = labels_path.read_text(encoding="ascii").split("\n")
+    if tags and tags[-1] == "":
+        tags.pop()
+    if len(tags) != line_count:
+        raise DeriveError(f"{labels_path.name} has {len(tags)} tags for {line_count} log lines")
+    lines: dict[str, list[int]] = {}
+    for number, tag in enumerate(tags, start=1):
+        if tag != NO_ALERT:
+            lines.setdefault(tag, []).append(number)
+    return {
+        tag: {"status": "captured", "alert": tag, "bgl_lines": ids}
+        for tag, ids in sorted(lines.items())
+    }
+
+
+def count_lines(path: Path) -> int:
+    data = path.read_bytes().split(b"\n")
+    return len(data) - 1 if data and data[-1] == b"" else len(data)
+
+
+def derive(bench_dir: Path, out_dir: Path) -> dict:
+    log_pin, labels_pin = window_pins()
+    log_path, labels_path = bench_dir / BGL_LOG, bench_dir / BGL_LABELS
+    otel_dir = bench_dir / "otel-demo"
+    for path in (log_path, labels_path, otel_dir / OTLP_FILE, otel_dir / "labels.json"):
+        if not path.is_file():
+            raise DeriveError(f"missing {path}; fetch the sources first (see the header of this script)")
+    for path, pin in ((log_path, log_pin), (labels_path, labels_pin)):
+        if sha256_of(path) != pin:
+            raise DeriveError(f"{path.name} does not match the sha256 pin in scripts/fetch-loghub")
+    otel_labels = json.loads((otel_dir / "labels.json").read_text(encoding="utf-8"))
+    otel_faults = otel_labels.get("faults")
+    if not isinstance(otel_faults, dict):
+        raise DeriveError(f"{otel_dir / 'labels.json'}: faults must be an object")
+    faults = bgl_faults(labels_path, count_lines(log_path))
+    clash = sorted(set(faults) & set(otel_faults))
+    if clash:
+        raise DeriveError(f"fault ids in both sources: {', '.join(clash)}")
+    faults.update(otel_faults)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(log_path, out_dir / BGL_LOG)
+    shutil.copyfile(otel_dir / OTLP_FILE, out_dir / OTLP_FILE)
+    source = f"bgl-labels:{labels_pin}\notel:{otel_labels.get('source_sha256')}\n"
+    labels = {
+        "schema": SCHEMA,
+        "source_sha256": hashlib.sha256(source.encode("utf-8")).hexdigest(),
+        "faults": dict(sorted(faults.items())),
+    }
+    (out_dir / "labels.json").write_text(json.dumps(labels, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    return labels
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--bench-dir", type=Path, default=ROOT / "build" / "bench", help="Where the sources were fetched")
+    parser.add_argument("--out-dir", type=Path, default=ROOT / "build" / "bench" / "hard", help="Where to write the data directory")
+    args = parser.parse_args(argv)
+    try:
+        labels = derive(args.bench_dir, args.out_dir)
+    except (DeriveError, OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    bgl = [name for name, entry in labels["faults"].items() if entry.get("bgl_lines")]
+    print(f"derive-hard-labels: {len(bgl)} BGL alert categories, {len(labels['faults']) - len(bgl)} OpenTelemetry faults in {args.out_dir}", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "status": "captured",
+  "note": "Inputs of the hard agent tasks. Nothing is stored in the repository: scripts/fetch-loghub and scripts/fetch-otel-demo fetch the sources by pin and scripts/derive-hard-labels assembles build/bench/hard/.",
+  "sources": {
+    "bgl": {
+      "dataset": "bgl-loghub2",
+      "window": "4100001:100000",
+      "log_sha256": "fbd0e8ead73f2980ebf2a691e0844c92cb815dd794e39b3c0b72a2c271af238a",
+      "labels_sha256": "9fa23317eb5ffb54c2626584a3efc82690e48df1386170b44c9fe7eee776c655",
+      "license": "CC-BY-4.0 (Loghub 2.0, Zenodo record 8275861)"
+    },
+    "otel_demo": {
+      "manifest": "test/eval/otel-demo/manifest.json",
+      "release": "data-demo-faults-v1",
+      "archive_sha256": "41b82788b55a1fe87052fc6e69e7da508f5ac44c87ef7e3dfb60e0469da4e2d1"
+    }
+  }
+}

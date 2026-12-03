@@ -1,0 +1,37 @@
+# Hard agent-task queries: no query word occurs in the text of the lines it is about (scripts/check-hard-queries),
+# on the full OpenTelemetry demo capture and a labelled 100,000-line BGL window. See docs/eval.md, "Hard agent tasks".
+# The fifth query of each class (and the tenth, and so on) is test; every other is dev (scripts/check-hard-split).
+{"id":"hard_para_01","class":"paraphrase","query":"a shopper's charge was turned down because the credential was no good","fault":"payment-failure","datasets":["otlp"],"split":"dev"}
+{"id":"hard_para_02","class":"paraphrase","query":"purchase attempt by a premium customer declined","fault":"payment-failure","datasets":["otlp"],"split":"dev"}
+{"id":"hard_para_03","class":"paraphrase","query":"one session is blocking every other reader and writer of a table","fault":"product-catalog-lock-contention","datasets":["otlp"],"split":"dev"}
+{"id":"hard_para_04","class":"paraphrase","query":"the suggestion engine recomputes answers instead of reusing stored ones","fault":"recommendation-cache-failure","datasets":["otlp"],"split":"dev"}
+{"id":"hard_para_05","class":"paraphrase","query":"lookups for the catalogue snapshot keep going to the origin","fault":"recommendation-cache-failure","datasets":["otlp"],"split":"test"}
+{"id":"hard_para_06","class":"paraphrase","query":"the wired connection on an input-output card has no carrier","fault":"KERNNOETH","datasets":["bgl"],"split":"dev"}
+{"id":"hard_para_07","class":"paraphrase","query":"the processor trapped on a refused read or write to protected memory","fault":"KERNSTOR","datasets":["bgl"],"split":"dev"}
+{"id":"hard_para_08","class":"paraphrase","query":"a supply unit in the compute board's enclosure reported a malfunction","fault":"MONPOW","datasets":["bgl"],"split":"dev"}
+{"id":"hard_para_09","class":"paraphrase","query":"the job-control background service crashed hard on its own","fault":"MASABNORM","datasets":["bgl"],"split":"dev"}
+{"id":"hard_para_10","class":"paraphrase","query":"virtual-to-physical page mapping lookup failed on the processor","fault":"KERNDTLB","datasets":["bgl"],"split":"test"}
+{"id":"hard_para_11","class":"paraphrase","query":"the chip's self-diagnosis tripped on a hardware malfunction","fault":"KERNMC","datasets":["bgl"],"split":"dev"}
+{"id":"hard_para_12","class":"paraphrase","query":"the job launcher could not bring up its layout table since no worker started","fault":"APPCHILD","datasets":["bgl"],"split":"dev"}
+{"id":"hard_para_13","class":"paraphrase","query":"the firmware layer on a chip bailed out and refused to continue","fault":"KERNRTSP","datasets":["bgl"],"split":"dev"}
+{"id":"hard_para_14","class":"paraphrase","query":"the link between the helper process and the processor side went away","fault":"KERNSOCK","datasets":["bgl"],"split":"dev"}
+{"id":"hard_para_15","class":"paraphrase","query":"a midplane lost its healthy voltage indication","fault":"KERNSERV","datasets":["bgl"],"split":"test"}
+{"id":"hard_para_16","class":"paraphrase","query":"an I/O node could not attach the shared cluster file store at startup","fault":"KERNMNTF","datasets":["bgl"],"split":"dev"}
+{"id":"hard_para_17","class":"paraphrase","query":"the supervisor running on a chip shut itself down and reported a numeric code","fault":"KERNTERM","datasets":["bgl"],"split":"dev"}
+{"id":"hard_cause_01","class":"cause","query":"why are some buyers unable to complete their order?","fault":"payment-failure","datasets":["otlp"],"split":"dev"}
+{"id":"hard_cause_02","class":"cause","query":"which customers see their orders bounce at the last step?","fault":"payment-failure","datasets":["otlp"],"split":"dev"}
+{"id":"hard_cause_03","class":"cause","query":"why do item listing queries hang for minutes?","fault":"product-catalog-lock-contention","datasets":["otlp"],"split":"dev"}
+{"id":"hard_cause_04","class":"cause","query":"why is the recommender hammering its upstream?","fault":"recommendation-cache-failure","datasets":["otlp"],"split":"dev"}
+{"id":"hard_cause_05","class":"cause","query":"what explains the sudden surge of repeated fetches of the same entries?","fault":"recommendation-cache-failure","datasets":["otlp"],"split":"test"}
+{"id":"hard_cause_06","class":"cause","query":"why did an I/O node come up unable to reach the management LAN?","fault":"KERNNOETH","datasets":["bgl"],"split":"dev"}
+{"id":"hard_cause_07","class":"cause","query":"which exception fired when a program touched memory it was not allowed to?","fault":"KERNSTOR","datasets":["bgl"],"split":"dev"}
+{"id":"hard_cause_08","class":"cause","query":"why did the health checker alarm about electricity delivery to a board?","fault":"MONPOW","datasets":["bgl"],"split":"dev"}
+{"id":"hard_cause_09","class":"cause","query":"why did the service that tracks running jobs die unexpectedly?","fault":"MASABNORM","datasets":["bgl"],"split":"dev"}
+{"id":"hard_cause_10","class":"cause","query":"why did a process trap while resolving a page mapping for its variables?","fault":"KERNDTLB","datasets":["bgl"],"split":"test"}
+{"id":"hard_cause_11","class":"cause","query":"what made a processor halt because of a damaged circuit?","fault":"KERNMC","datasets":["bgl"],"split":"dev"}
+{"id":"hard_cause_12","class":"cause","query":"why did the launcher give up initializing its machine layout at job start?","fault":"APPCHILD","datasets":["bgl"],"split":"dev"}
+{"id":"hard_cause_13","class":"cause","query":"why did the lightweight operating layer on a compute card give up and quit running?","fault":"KERNRTSP","datasets":["bgl"],"split":"dev"}
+{"id":"hard_cause_14","class":"cause","query":"why did the two ends of an internal channel stop talking to each other?","fault":"KERNSOCK","datasets":["bgl"],"split":"dev"}
+{"id":"hard_cause_15","class":"cause","query":"why was a technician called out for a rack's electrical feed?","fault":"KERNSERV","datasets":["bgl"],"split":"test"}
+{"id":"hard_cause_16","class":"cause","query":"why do some I/O nodes come up without the parallel storage visible?","fault":"KERNMNTF","datasets":["bgl"],"split":"dev"}
+{"id":"hard_cause_17","class":"cause","query":"why did the node's operating software exit with a status number?","fault":"KERNTERM","datasets":["bgl"],"split":"dev"}
