@@ -435,6 +435,30 @@ class GrepArmTest(unittest.TestCase):
         self.assertEqual(self.one_task({"pattern": "ZURICH WAREHOUSE", "fixed": True, "ignore_case": True}, "zürich")["grep"]["bytes"], 0)
         self.assertEqual(self.one_task({"pattern": "cart EMPTIED", "fixed": True, "ignore_case": True}, "zürich")["grep"]["rows_returned"], 1)
 
+    def test_max_lines_keeps_the_first_matching_lines_in_file_order(self) -> None:
+        # "failed" is on lines 2, 5 and 7 of the fixture file.
+        full = self.one_task({"pattern": "failed", "fixed": True}, "q")["grep"]
+        self.assertEqual(full["rows_returned"], 3)
+        one = self.one_task({"pattern": "failed", "fixed": True, "max_lines": 1}, "q")["grep"]
+        self.assertEqual((one["rows_returned"], one["bytes"]), (1, len(f"2:{CONTAINER_LINES[1]}\n".encode())))
+        self.assertLess(one["bytes"], full["bytes"])
+        two = self.one_task({"pattern": "failed", "fixed": True, "max_lines": 2}, "q")["grep"]
+        self.assertEqual((two["rows_returned"], two["bytes"]), (2, len(f"2:{CONTAINER_LINES[1]}\n5:{CONTAINER_LINES[4]}\n".encode())))
+        self.assertEqual(self.one_task({"pattern": "failed", "fixed": True, "max_lines": 3}, "q")["grep"], full)
+        many = self.one_task({"pattern": "failed", "fixed": True, "max_lines": 1000}, "q")["grep"]
+        self.assertEqual(many, full)
+
+    def test_a_relevant_line_past_the_cap_is_not_a_hit(self) -> None:
+        # Every line of the fixture matches; the labelled lines of payment-failure are 2 and 5.
+        stamp = "2026-12-03T10:00:0"
+        first = self.one_task({"pattern": stamp, "fixed": True, "max_lines": 1}, "q")["grep"]
+        self.assertEqual((first["fault_line_returned"], first["rows_returned"]), (False, 1))
+        second = self.one_task({"pattern": stamp, "fixed": True, "max_lines": 2}, "q")["grep"]
+        self.assertEqual((second["fault_line_returned"], second["first_fault_line_position"], second["rows_returned"]), (True, 2, 2))
+        self.assertEqual(second["bytes"], sum(len(f"{n}:{CONTAINER_LINES[n - 1]}\n".encode()) for n in (1, 2)))
+        unlimited = self.one_task({"pattern": stamp, "fixed": True}, "q")["grep"]
+        self.assertEqual(unlimited["rows_returned"], 7)
+
     def test_regex_and_fixed_patterns(self) -> None:
         # Without -F the dot is a regex dot and matches the "." and any other character.
         self.assertEqual(self.one_task({"pattern": "failed. Invalid"}, "zürich")["grep"]["rows_returned"], 2)
@@ -582,6 +606,9 @@ class ValidationTest(unittest.TestCase):
         parsed = parse(good_task(), text="# comment\n\n" + json.dumps(good_task(id="t2")))
         self.assertEqual([task["id"] for task in parsed], ["t2"])
         self.assertEqual(parse(good_task())[0]["grep"], {"patterns": ["failed"], "ignore_case": False, "fixed": False})
+        self.assertEqual(parse(good_task(grep={"pattern": "a", "max_lines": 10}))[0]["grep"]["max_lines"], 10)
+        for max_lines in (1, 1000):
+            parse(good_task(grep={"pattern": "a", "max_lines": max_lines}))
         for top_k in (1, 1000):
             parse(self.step_task({"tool": "overview", "top_k": top_k}))
         parse(good_task(steps=[{"tool": "overview", "top_k": 1}] * 8))
@@ -645,6 +672,8 @@ class ValidationTest(unittest.TestCase):
         self.assert_rejected("non-empty single-line", good_task(grep={"pattern": ""}))
         self.assert_rejected("non-empty single-line", good_task(grep={"pattern": "a\nb"}))
         self.assert_rejected("non-empty single-line", good_task(grep={"pattern": ["a", 3]}))
+        for bad in (0, 1001, -1, True, "10", 1.5, None):
+            self.assert_rejected("grep.max_lines must be an integer from 1 to 1000", good_task(grep={"pattern": "a", "max_lines": bad}))
         self.assert_rejected("grep.fixed must be true or false", good_task(grep={"pattern": "a", "fixed": 1}))
         self.assert_rejected("grep.ignore_case must be true or false", good_task(grep={"pattern": "a", "ignore_case": "yes"}))
 
@@ -763,7 +792,7 @@ class RealBinaryTest(unittest.TestCase):
         completed = subprocess.run([sys.executable, str(SCRIPT), *arguments], capture_output=True, text=True, check=False, env=environment)
         self.assertEqual(completed.returncode, 0, completed.stderr)
         report = json.loads(completed.stdout)
-        self.assertEqual([task["id"] for task in report["tasks"]], ["exact-01-otlp", "exact-01-containers", "cause-01-otlp"])
+        self.assertEqual([task["id"] for task in report["tasks"]], ["exact-01-otlp", "exact-01-containers", "para-02-otlp", "para-02-containers", "cause-01-otlp"])
         for task in report["tasks"]:
             self.assertEqual(task["nesso"]["status"], "ok", (task["id"], task["nesso"].get("error")))
             self.assertGreaterEqual(task["nesso"]["rows_returned"], 1, task["id"])
@@ -798,6 +827,67 @@ def task_line(**changes: object) -> str:
     return json.dumps(task)
 
 
+class PatternChoiceTest(unittest.TestCase):
+    LINES = [b"alpha beta", b"alpha gamma", b"beta delta", b"Alpha beta GAMMA", b"alpha"]
+
+    def lowered(self) -> list[bytes]:
+        return [line.lower() for line in self.LINES]
+
+    def choose(self, query: str, klass: str = "paraphrase", lines: list[bytes] | None = None) -> str:
+        return eat.grep_pattern({"class": klass, "query": query}, self.lowered() if lines is None else lines, "q")
+
+    def test_tokens(self) -> None:
+        self.assertEqual(eat.query_tokens("Why, did the (ad) service pause?"), ["did", "pause", "service", "the", "why"])
+        self.assertEqual(eat.query_tokens("a.b is order-id, ORDER-ID. xy"), ["a.b", "order-id"])
+        self.assertEqual(eat.query_tokens("  \t "), [])
+        self.assertEqual(eat.query_tokens("go to it"), [])
+        self.assertEqual(eat.query_tokens("abc abc ABC"), ["abc"])
+
+    def test_frequency_counts_lines_not_occurrences_and_ignores_ascii_case(self) -> None:
+        self.assertEqual(eat.token_frequency(self.lowered(), "alpha"), 4)
+        self.assertEqual(eat.token_frequency(self.lowered(), "gamma"), 2)
+        self.assertEqual(eat.token_frequency([b"alpha alpha alpha"], "alpha"), 1)
+        self.assertEqual(eat.token_frequency(self.lowered(), "epsilon"), 0)
+
+    def test_the_lowest_non_zero_frequency_wins(self) -> None:
+        self.assertEqual(self.choose("alpha beta delta"), "delta")
+        self.assertEqual(self.choose("Alpha, beta."), "beta")
+        # A token that is absent is not eligible while another is present.
+        self.assertEqual(self.choose("epsilon alpha"), "alpha")
+
+    def test_a_tie_goes_to_the_lexically_first_token(self) -> None:
+        self.assertEqual(self.choose("gamma delta"), "delta")  # gamma 2 lines, delta 1 line
+        self.assertEqual(self.choose("gamma beta", lines=[b"beta", b"gamma"]), "beta")
+        self.assertEqual(self.choose("beta gamma", lines=[b"beta", b"gamma"]), "beta")
+        self.assertEqual(self.choose("zulu alpha mike", lines=[b"zulu alpha mike"]), "alpha")
+
+    def test_all_zero_falls_back_to_the_lexically_first_token(self) -> None:
+        self.assertEqual(self.choose("zeta epsilon kappa"), "epsilon")
+        self.assertEqual(self.choose("zeta epsilon", lines=[]), "epsilon")
+
+    def test_short_tokens_are_dropped_before_counting(self) -> None:
+        self.assertEqual(self.choose("al beta"), "beta")
+        with self.assertRaises(eat.UsageError):
+            self.choose("al be")
+
+    def test_exact_id_is_the_query_itself(self) -> None:
+        self.assertEqual(self.choose("Ab", klass="exact_id"), "Ab")
+        self.assertEqual(self.choose("catalog.products", klass="exact_id"), "catalog.products")
+
+    def test_the_count_is_what_grep_counts(self) -> None:
+        data = b"Alpha beta\nalpha ALPHA\nbeta\n\xc3\x84lpha\nALPHA"
+        with tempfile.TemporaryDirectory() as temp:
+            path = pathlib.Path(temp) / "f.log"
+            path.write_bytes(data)
+            lowered = [line.lower() for line in eat.physical_lines(path)]
+            for token in ("alpha", "beta", "pha", "lpha", "nothing"):
+                completed = subprocess.run(
+                    ["grep", "-c", "-F", "-i", "-a", "-e", token, "--", str(path)],
+                    capture_output=True, env={"LC_ALL": "C", "PATH": os.environ.get("PATH", "/usr/bin:/bin")}, check=False,
+                )  # fmt: skip
+                self.assertEqual(int(completed.stdout), eat.token_frequency(lowered, token), token)
+
+
 class GeneratorTest(unittest.TestCase):
     def generate(self, data: pathlib.Path = GEN / "data", queries: pathlib.Path = GEN / "queries.jsonl") -> str:
         return eat.generate_tasks(queries, data)
@@ -811,7 +901,7 @@ class GeneratorTest(unittest.TestCase):
             args = ["--write-tasks", "--queries", str(GEN / "queries.jsonl"), "--data-dir", str(GEN / "data"), "--tasks-out", str(out)]
             completed = subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, check=False, cwd=temp)
             self.assertEqual(completed.returncode, 0, completed.stderr)
-            self.assertIn("wrote 5 tasks", completed.stderr)
+            self.assertIn("wrote 7 tasks", completed.stderr)
             self.assertEqual(out.read_text(encoding="utf-8"), golden)
 
     def test_the_rule(self) -> None:
@@ -823,11 +913,20 @@ class GeneratorTest(unittest.TestCase):
                 ("exact-01-containers", "dev", "abc123def456"),
                 ("para-01-otlp", "test", None),
                 ("para-01-containers", "test", None),
+                ("para-02-otlp", "dev", None),
+                ("para-02-containers", "dev", None),
                 ("cause-01-otlp", "dev", None),
             ],
         )
-        self.assertEqual(tasks[2]["grep"], {"patterns": ["card", "charge", "rejected"], "ignore_case": True, "fixed": True})
-        self.assertEqual(tasks[0]["grep"]["patterns"], ["abc123def456"])
+        capped = {"ignore_case": True, "fixed": True, "max_lines": 10}
+        # exact_id: the id. All tokens absent from the file: the lexically first one. "payment" and "request" tie at two
+        # lines: the lexically first. "is" and "ok" are under three characters. "service" is the only token in the file.
+        self.assertEqual(tasks[0]["grep"], {"patterns": ["abc123def456"], **capped})
+        self.assertEqual(tasks[2]["grep"], {"patterns": ["card"], **capped})
+        self.assertEqual(tasks[4]["grep"], {"patterns": ["payment"], **capped})
+        self.assertEqual(tasks[5]["grep"], {"patterns": ["payment"], **capped})
+        self.assertEqual(tasks[6]["grep"], {"patterns": ["service"], **capped})
+        self.assertEqual(eat.GREP_MAX_LINES, eat.SEARCH_TOP_K)
         step = tasks[1]["steps"][0]
         self.assertEqual((step["tool"], step["top_k"], step["index"], "privacy" in step), ("search", 10, "otel_demo_containers.nesso", False))
         text = GEN_TASKS.read_text(encoding="utf-8")
@@ -844,19 +943,33 @@ class GeneratorTest(unittest.TestCase):
             copy.write_text(GEN_TASKS.read_text(encoding="utf-8").replace('"top_k":10', '"top_k":9', 1), encoding="utf-8")
             completed = subprocess.run([sys.executable, str(SCRIPT), *base], capture_output=True, text=True, check=False)
             self.assertEqual(completed.returncode, 1)
-            self.assertIn("tasks.jsonl is not what --write-tasks writes: line 8", completed.stderr)
+            self.assertIn("tasks.jsonl is not what --write-tasks writes: line 9", completed.stderr)
             both = subprocess.run([sys.executable, str(SCRIPT), "--write-tasks", *base], capture_output=True, text=True, check=False)
             self.assertEqual(both.returncode, 2)
 
-    def test_a_query_that_matches_as_a_whole_is_refused(self) -> None:
+    def test_the_pattern_follows_the_data(self) -> None:
+        # Lines that hold "charge" once and "rejected" twice make "charge" the rarest present token of "card charge rejected".
         with tempfile.TemporaryDirectory() as temp:
             data = pathlib.Path(temp) / "data"
             shutil.copytree(GEN / "data", data)
             log = data / "otel_demo_containers.log"
-            log.write_text(log.read_text(encoding="utf-8") + "payment\tts\tCARD charge REJECTED here\n", encoding="utf-8")
+            log.write_text(log.read_text(encoding="utf-8") + "payment\tts\tCharge REJECTED\npayment\tts\trejected again\n", encoding="utf-8")
+            patterns = {
+                json.loads(line)["id"]: json.loads(line)["grep"]["pattern"]
+                for line in self.generate(data).split("\n")
+                if line and not line.startswith("#")
+            }
+        self.assertEqual(patterns["para-01-containers"], "charge")
+        self.assertEqual(patterns["para-01-otlp"], "card")  # the OTLP file is unchanged: every token is absent
+
+    def test_a_query_without_a_long_enough_token_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            queries = pathlib.Path(temp) / "q.jsonl"
+            query = {"id": "para_01", "class": "paraphrase", "query": "is it ok", "fault": "payment-failure", "split": "dev"}
+            queries.write_text(json.dumps(query) + "\n", encoding="utf-8")
             with self.assertRaises(eat.UsageError) as raised:
-                self.generate(data)
-        self.assertIn("exact-else-OR", str(raised.exception))
+                self.generate(queries=queries)
+        self.assertIn("no token of at least 3 characters", str(raised.exception))
 
     def test_query_file_errors(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -889,15 +1002,24 @@ class CommittedTasksTest(unittest.TestCase):
         skipped = [line[len(eat.SKIPPED_PREFIX) :] for line in lines if line.startswith(eat.SKIPPED_PREFIX)]
         body = [line for line in lines if line and not line.startswith("#")]
         expected: dict[str, str] = {}
+        candidates: dict[str, list[str]] = {}
         for query in eat.read_queries(QUERIES):
             for dataset in eat.DATASETS:
-                task = eat.task_for(query, dataset)
+                # The pattern depends on the data: the rest of the task does not, and the pattern is one of the candidates.
+                task = eat.task_for(query, dataset, "PATTERN")
                 expected[task["id"]] = json.dumps(task, ensure_ascii=False, separators=(",", ":"))
+                candidates[task["id"]] = [query["query"]] if query["class"] == "exact_id" else eat.query_tokens(query["query"])
         self.assertEqual([json.loads(line)["id"] for line in body], [task_id for task_id in expected if task_id not in skipped])
         self.assertEqual(sorted(set(skipped) | {json.loads(line)["id"] for line in body}), sorted(expected))
         self.assertEqual(len(skipped), len(set(skipped)))
         for line in body:
-            self.assertEqual(line, expected[json.loads(line)["id"]])
+            task = json.loads(line)
+            self.assertIsInstance(task["grep"]["pattern"], str)
+            self.assertIn(task["grep"]["pattern"], candidates[task["id"]])
+            self.assertEqual(task["grep"]["max_lines"], 10)
+            template = json.loads(expected[task["id"]])
+            template["grep"]["pattern"] = task["grep"]["pattern"]
+            self.assertEqual(line, json.dumps(template, ensure_ascii=False, separators=(",", ":")))
         faults = {fault["id"] for fault in json.loads((ROOT / "test" / "eval" / "otel-demo" / "faults.json").read_text(encoding="utf-8"))["faults"]}
         tasks = eat.parse_tasks(text, SHIPPED_TASKS.name, faults, set())
         queries = {query["id"].replace("_", "-"): query["split"] for query in eat.read_queries(QUERIES)}
@@ -1010,7 +1132,7 @@ class SplitTest(unittest.TestCase):
         default = self.run_split()
         self.assertEqual(default.returncode, 0, default.stderr)
         report = report_of(default)
-        self.assertEqual([task["id"] for task in report["tasks"]], ["exact-01-otlp", "exact-01-containers", "cause-01-otlp"])
+        self.assertEqual([task["id"] for task in report["tasks"]], ["exact-01-otlp", "exact-01-containers", "para-02-otlp", "para-02-containers", "cause-01-otlp"])
         self.assertEqual((report["split"], report["development_only"]), ("dev", True))
         self.assertEqual({task["split"] for task in report["tasks"]}, {"dev"})
         explicit = report_of(self.run_split("--split", "dev"))
