@@ -1004,7 +1004,7 @@ class CommittedTasksTest(unittest.TestCase):
         expected: dict[str, str] = {}
         candidates: dict[str, list[str]] = {}
         for query in eat.read_queries(QUERIES):
-            for dataset in eat.DATASETS:
+            for dataset in query.get("datasets", eat.DEFAULT_QUERY_DATASETS):
                 # The pattern depends on the data: the rest of the task does not, and the pattern is one of the candidates.
                 task = eat.task_for(query, dataset, "PATTERN")
                 expected[task["id"]] = json.dumps(task, ensure_ascii=False, separators=(",", ":"))
