@@ -14,6 +14,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "fetch-otel-demo"
 DEMO = ROOT / "test" / "scripts" / "fixtures" / "otel-demo" / "demo"
 SHA = "a" * 64
+CAPTURED_V1 = ["payment-failure", "product-catalog-lock-contention", "ad-manual-gc", "recommendation-cache-failure"]
+UNCAPTURED = ["payment-unreachable", "cart-failure", "intl-shipping-slowdown"]
 
 
 def load(path: pathlib.Path, name: str):
@@ -52,7 +54,10 @@ class CheckedInFilesTest(unittest.TestCase):
         self.assertTrue(manifest["runner"]["development_only"])
         self.mod.require_captured(manifest)  # does not raise
         window_ids = {window["id"] for window in manifest["windows"]}
-        self.assertEqual(window_ids, {"baseline"} | {fault["id"] for fault in read("faults.json")["faults"]})
+        faults = read("faults.json")["faults"]
+        # The first capture holds the four confirmed faults; the later ones have no window until they are captured.
+        self.assertEqual(window_ids, {"baseline", *CAPTURED_V1})
+        self.assertEqual({fault["id"] for fault in faults if fault["id"] not in window_ids}, set(UNCAPTURED))
 
     def test_every_image_is_pinned_by_digest(self) -> None:
         pins = read("pins.json")
@@ -67,10 +72,24 @@ class CheckedInFilesTest(unittest.TestCase):
         faults = read("faults.json")
         self.assertEqual(
             [fault["id"] for fault in faults["faults"]],
-            ["payment-failure", "product-catalog-lock-contention", "ad-manual-gc", "recommendation-cache-failure"],
+            [*CAPTURED_V1, *UNCAPTURED],
         )
         excluded = {entry["flag"] for entry in faults["excluded"]}
         self.assertFalse(excluded & {fault["flag"] for fault in faults["faults"]})
+
+
+class FaultRuleTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.mod = load(SCRIPT, "fetch_otel_demo_fault_rules")
+
+    def test_rare_must_be_a_boolean(self) -> None:
+        faults = read("faults.json")
+        self.mod.check_faults(faults)  # does not raise
+        faults["faults"][-1]["rare"] = "yes"
+        with self.assertRaises(SystemExit) as raised:
+            self.mod.check_faults(faults)
+        self.assertIn("rare must be true or false", str(raised.exception))
 
 
 class PinTest(unittest.TestCase):

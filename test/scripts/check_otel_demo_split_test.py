@@ -37,7 +37,7 @@ class CheckOtelDemoSplitTest(unittest.TestCase):
         # The check CI relies on: the committed fault rules and test queries are the frozen ones.
         completed = check(ROOT)
         self.assertEqual(completed.returncode, 0, completed.stderr)
-        self.assertRegex(completed.stdout, r"ok: 3 test queries, 4 faults match test/eval/otel-demo-split.sha256")
+        self.assertRegex(completed.stdout, r"ok: 3 test queries, 7 faults match test/eval/otel-demo-split.sha256")
 
     def test_committed_queries_are_the_captured_ones(self) -> None:
         rows = [
@@ -50,9 +50,10 @@ class CheckOtelDemoSplitTest(unittest.TestCase):
             splits = [row["split"] for row in rows if row["class"] == kind]
             self.assertEqual(splits, ["dev", "dev", "dev", "dev", "test"], kind)
         faults = json.loads((ROOT / "test" / "eval" / "otel-demo" / "faults.json").read_text(encoding="utf-8"))["faults"]
-        self.assertEqual(len(faults), 4)
-        # ad-manual-gc left no line in the capture, so it has no queries.
-        self.assertEqual({row["fault"] for row in rows}, {fault["id"] for fault in faults} - {"ad-manual-gc"})
+        self.assertEqual(len(faults), 7)
+        # ad-manual-gc left no line in the capture and the last three faults are not captured yet, so they have no queries.
+        without = {"ad-manual-gc", "payment-unreachable", "cart-failure", "intl-shipping-slowdown"}
+        self.assertEqual({row["fault"] for row in rows}, {fault["id"] for fault in faults} - without)
 
     def test_zero_queries_is_valid(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

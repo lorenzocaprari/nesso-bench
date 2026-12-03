@@ -11,6 +11,12 @@ name: Capture OTel demo faults
 # probe: true runs 60 seconds per flag and prints how many lines each fault rule
 # matches, so a flag that leaves no lines can be dropped before a full capture.
 #
+# gate_seconds: after a flag is switched on the capture waits this long for a line
+# that matches the fault's own rule (a service can keep a cached value after flagd
+# serves the new one), switches the flag off and on once if there is none, and fails
+# if there is still none. 0 turns the wait off. A fault marked "rare" in faults.json
+# is not waited for; give it a long window instead.
+#
 # Data from a hosted runner is development-only. If the archive is over 500 KB
 # it is a release asset (tag data-demo-faults-v1) uploaded by hand; see docs/eval.md.
 on:
@@ -41,6 +47,11 @@ on:
         required: false
         default: "20"
         type: string
+      gate_seconds:
+        description: "Wait up to this long for a line of the fault after switching it on, re-switching once; 0 turns it off"
+        required: false
+        default: "60"
+        type: string
 
 concurrency:
   group: otel-demo-capture-${{ github.ref }}
@@ -65,6 +76,7 @@ jobs:
       BASELINE_SECONDS: ${{ inputs.baseline_seconds }}
       WINDOW_SECONDS: ${{ inputs.window_seconds }}
       SETTLE_SECONDS: ${{ inputs.settle_seconds }}
+      GATE_SECONDS: ${{ inputs.gate_seconds }}
     steps:
       - name: Harden runner
         uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
@@ -92,7 +104,7 @@ jobs:
           set -euo pipefail
           args=(--demo-dir build/otel-demo/src --flags "${FLAGS}"
             --baseline-seconds "${BASELINE_SECONDS}" --window-seconds "${WINDOW_SECONDS}"
-            --settle-seconds "${SETTLE_SECONDS}")
+            --settle-seconds "${SETTLE_SECONDS}" --gate-seconds "${GATE_SECONDS}")
           if [[ "${PROBE}" == "true" ]]; then
             args+=(--probe)
           fi

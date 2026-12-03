@@ -126,6 +126,8 @@ def check_faults(faults: dict) -> list[dict]:
             raise fail(f"faults.json: {entry['id']}: a rule needs a service and a body_regex or min_severity")
         if rule.get("min_severity") not in (None, "TRACE", "DEBUG", "INFO", "WARN", "ERROR", "FATAL"):
             raise fail(f"faults.json: {entry['id']}: unknown min_severity {rule['min_severity']!r}")
+        if not isinstance(entry.get("rare", False), bool):
+            raise fail(f"faults.json: {entry['id']}: rare must be true or false")
         if rule.get("body_regex"):
             try:
                 re.compile(rule["body_regex"])
