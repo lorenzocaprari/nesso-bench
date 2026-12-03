@@ -75,7 +75,10 @@ eat = _load_eval_agent_tasks()
 UsageError = eat.UsageError
 
 SCHEMA_VERSION = 1
-ARMS = ("nesso", "grep")
+ARMS = ("nesso", "grep", "nesso-overview")
+# The arms a run covers unless --arm narrows or extends them; nesso-overview is opt-in.
+DEFAULT_ARMS = ("nesso", "grep")
+NESSO_ARMS = ("nesso", "nesso-overview")
 MAX_CITED = 10
 DEFAULT_MODEL = "sonnet"
 DEFAULT_MAX_TURNS = 12
@@ -86,8 +89,9 @@ NONDETERMINISM = (
     "The agent is a language model and the CLI exposes no seed or temperature: results vary from run to run. "
     "Read every repeat, not one run."
 )
-SERVER_NAMES = {"nesso": "nesso", "grep": "grep"}
+SERVER_NAMES = {"nesso": "nesso", "grep": "grep", "nesso-overview": "nesso"}
 NESSO_TOOLS = ("overview", "grep", "search")
+OVERVIEW_ARM = "nesso-overview"
 STOPS_OK = ("end_turn", "turn_budget")
 
 PROMPT_TEMPLATE = """\
@@ -108,22 +112,24 @@ Find the log lines that show this problem. When you are done, end your reply wit
 
 
 def prompt_for(arm: str, query: str, data_file: Path, dataset: str, corpus: Path | None) -> str:
-    """The same text for both arms except the tool line."""
+    """The same text for every arm except the tool line; nesso-overview adds one sentence to the nesso tool line."""
     field = eat.DATASET_JSON_FIELD.get(dataset)
     file_note = f'It is JSON Lines; the text of each log line is in the JSON field "{field}".' if field else "Each line is a log line."
-    if arm == "nesso":
+    if arm in NESSO_ARMS:
         tool_line = "Tools: the overview, grep, and search tools of the nesso server."
         if corpus is not None:
             tool_line += f" The prebuilt index of this file for search is {corpus}."
         if field:
             tool_line += f' Pass json_field "{field}" to overview and grep.'
+        if arm == OVERVIEW_ARM:
+            tool_line += " Call the overview tool first, before any other tool."
     else:
         tool_line = "Tools: a grep tool over this file (line-numbered matches, patterns are case-sensitive unless told otherwise)."
     return PROMPT_TEMPLATE.format(query=query, path=data_file, file_note=file_note, tool_line=tool_line)
 
 
 def mcp_config(arm: str, binary: str | None, model_dir: str | None, data_file: Path) -> dict:
-    if arm == "nesso":
+    if arm in NESSO_ARMS:
         assert binary is not None
         args = ["mcp"] + (["--model-dir", model_dir] if model_dir else [])
         server = {"command": binary, "args": args}
@@ -134,7 +140,7 @@ def mcp_config(arm: str, binary: str | None, model_dir: str | None, data_file: P
 
 def allowed_tools(arm: str) -> list[str]:
     name = SERVER_NAMES[arm]
-    return [f"mcp__{name}__{tool}" for tool in (NESSO_TOOLS if arm == "nesso" else ("grep",))]
+    return [f"mcp__{name}__{tool}" for tool in (NESSO_TOOLS if arm in NESSO_ARMS else ("grep",))]
 
 
 def claude_argv(claude: str, model: str, prompt: str, config_path: Path, arm: str) -> list[str]:
@@ -231,7 +237,7 @@ def returned_lines(arm: str, data_name: str, results: list[tuple[str, list[str]]
     """Line numbers of the data file that tool results of the arm's tools carry."""
     found: set[int] = set()
     for name, texts in results:
-        if arm == "nesso":
+        if arm in NESSO_ARMS:
             blocks = [part for text in texts for part in [text, *text.split("\n")]]
             for source, line in eat.rows_of(blocks):
                 if source == data_name:
@@ -272,6 +278,24 @@ def cited_lines(text: str | None) -> tuple[list[int], bool, bool]:
         if item not in ordered:
             ordered.append(item)
     return ordered[:MAX_CITED], True, len(ordered) > MAX_CITED
+
+
+def tool_counts(state: StreamState, arm: str) -> dict[str, int]:
+    """How many calls of each tool of the arm's server the session made, by the tool's own name."""
+    prefix = f"mcp__{SERVER_NAMES[arm]}__"
+    counts: dict[str, int] = {}
+    for name in state.tool_uses.values():
+        key = name[len(prefix) :] if name.startswith(prefix) else name
+        counts[key] = counts.get(key, 0) + 1
+    return dict(sorted(counts.items()))
+
+
+def first_tool(state: StreamState, arm: str) -> str | None:
+    prefix = f"mcp__{SERVER_NAMES[arm]}__"
+    for identifier in state.tool_use_order:
+        name = state.tool_uses.get(identifier, "")
+        return name[len(prefix) :] if name.startswith(prefix) else name
+    return None
 
 
 def usage_of(result: dict | None) -> dict | None:
@@ -322,6 +346,7 @@ def run_record(
         "cited_over_limit": over,
         "cited_parsed": parsed,
         "exit_code": exit_code,
+        "first_tool": first_tool(state, arm),
         "is_error": bool(result.get("is_error")) if state.result else None,
         "models": models_of(state),
         "num_turns": turns if type(turns) is int else None,
@@ -331,6 +356,7 @@ def run_record(
         "stop_reason": result.get("stop_reason") if isinstance(result.get("stop_reason"), str) else None,
         "tokens": usage_of(state.result),
         "tool_calls": len(state.tool_uses),
+        "tool_counts": tool_counts(state, arm),
         "tool_result_bytes": len("\n".join("\n".join(texts) for _, texts in state.results).encode("utf-8"))
         if state.results
         else 0,
@@ -540,6 +566,10 @@ def arm_summary(runs: list[dict]) -> dict:
         "median_tool_calls": medians([run["tool_calls"] for run in runs]),
         "median_tool_result_bytes": medians([run["tool_result_bytes"] for run in runs]),
         "median_wall_seconds": round(statistics.median([run["wall_seconds"] for run in runs]), 1) if runs else 0,
+        # Reports written before the tool counts existed have no "tool_counts" or "first_tool": they count as none.
+        "overview_calls": sum(run.get("tool_counts", {}).get("overview", 0) for run in runs),
+        "overview_first_runs": sum(1 for run in runs if run.get("first_tool") == "overview"),
+        "overview_runs": sum(1 for run in runs if run.get("tool_counts", {}).get("overview", 0) > 0),
         "returned_hit_runs": sum(1 for run in runs if run["returned_hit"]),
         "runs": len(runs),
     }
@@ -564,8 +594,8 @@ def render_markdown(report: dict) -> str:
             )
     lines += [
         "",
-        "| arm | runs | cited hit | returned hit | median input tokens (incl. cache) | median wall s | errors |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| arm | runs | cited hit | returned hit | median input tokens (incl. cache) | overview calls | median wall s | errors |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for arm in report["arms"]:
         row = report["summary"][arm]
@@ -582,11 +612,11 @@ def render_markdown(report: dict) -> str:
 
 
 def run(args: argparse.Namespace) -> tuple[dict, bool]:
-    arms = [arm for arm in ARMS if arm in (args.arm or ARMS)]
+    arms = [arm for arm in ARMS if arm in (args.arm or DEFAULT_ARMS)]
     entries, inputs = prepare(args)
     claude = resolve_executable(args.claude, "CLAUDE_BINARY", "claude binary")
-    nesso = resolve_executable(args.binary, "NESSO_BINARY", "nesso binary") if "nesso" in arms else None
-    if "nesso" in arms:
+    nesso = resolve_executable(args.binary, "NESSO_BINARY", "nesso binary") if any(arm in NESSO_ARMS for arm in arms) else None
+    if any(arm in NESSO_ARMS for arm in arms):
         wanted = {eat.CORPUS_NAMES[entry["task"]["dataset"]]: entry["task"]["dataset"] for entry in entries}
         if args.build_corpora:
             assert nesso is not None
@@ -604,7 +634,7 @@ def run(args: argparse.Namespace) -> tuple[dict, bool]:
         per_arm: dict[str, dict] = {}
         for arm in arms:
             runs: list[dict] = []
-            prompt = prompt_for(arm, entry["query"], data_file, task["dataset"], corpus if arm == "nesso" else None)
+            prompt = prompt_for(arm, entry["query"], data_file, task["dataset"], corpus if arm in NESSO_ARMS else None)
             for repeat in range(1, args.repeat + 1):
                 with tempfile.TemporaryDirectory(prefix="eval-agent-llm-cwd-") as work, tempfile.TemporaryDirectory(
                     prefix="eval-agent-llm-cfg-"
@@ -659,7 +689,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--model-dir", help="Passed to `nesso mcp --model-dir` and `nesso index --model-dir`")
     parser.add_argument("--model", default=DEFAULT_MODEL, help=f"Model alias or name for --model (default: {DEFAULT_MODEL})")
     parser.add_argument("--split", choices=eat.SPLITS, default=eat.DEFAULT_SPLIT, help="Tasks to run (default: dev; test is read at release only)")
-    parser.add_argument("--arm", action="append", choices=ARMS, help="Arm to run; repeatable (default: both)")
+    parser.add_argument("--arm", action="append", choices=ARMS, help="Arm to run; repeatable (default: nesso and grep; nesso-overview is the nesso arm told to call overview first)")
     parser.add_argument("--task", action="append", metavar="ID", help="Run only this task; repeatable")
     parser.add_argument("--repeat", type=int, default=1, help="Sessions per task and arm (default: 1)")
     parser.add_argument("--max-turns", type=int, default=DEFAULT_MAX_TURNS, help=f"Assistant turns allowed per session (default: {DEFAULT_MAX_TURNS})")

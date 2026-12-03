@@ -391,6 +391,111 @@ class Parsing(unittest.TestCase):
         self.assertEqual(eal.allowed_tools("nesso"), ["mcp__nesso__overview", "mcp__nesso__grep", "mcp__nesso__search"])
 
 
+class OverviewArm(Workspace):
+    ARMS = ("nesso", "nesso-overview", "grep")
+
+    def prompts_by_arm(self) -> dict[str, list[str]]:
+        found: dict[str, list[str]] = {}
+        for entry in self.log_entries():
+            if "violations" not in entry:
+                continue
+            prompt = entry["argv"][entry["argv"].index("-p") + 1]
+            arm = "nesso-overview" if "Call the overview tool first" in prompt else (
+                "nesso" if entry["argv"][entry["argv"].index("--allowedTools") + 1].startswith("mcp__nesso__") else "grep"
+            )
+            found.setdefault(arm, []).append(prompt)
+        return found
+
+    def test_the_arm_is_opt_in(self) -> None:
+        report = self.report_of(self.run_cli())
+        self.assertEqual(report["arms"], ["nesso", "grep"])
+        self.assertFalse(any("Call the overview tool first" in str(entry) for entry in self.log_entries()))
+
+    def test_three_arms_share_the_tools_and_differ_in_one_sentence(self) -> None:
+        report = self.report_of(self.run_cli("--task", "pay-01-otlp", "--task", "gc-01-containers", arms=self.ARMS))
+        self.assertEqual(report["arms"], ["nesso", "grep", "nesso-overview"])
+        entries = [entry for entry in self.log_entries() if "violations" in entry]
+        self.assertEqual(len(entries), 6)
+        for entry in entries:
+            self.assertEqual(entry["violations"], [])
+        allowed = {}
+        for entry in entries:
+            argv = entry["argv"]
+            prompt = argv[argv.index("-p") + 1]
+            arm = "nesso-overview" if "Call the overview tool first" in prompt else None
+            if arm:
+                allowed["nesso-overview"] = argv[argv.index("--allowedTools") + 1]
+            elif argv[argv.index("--allowedTools") + 1].startswith("mcp__nesso__"):
+                allowed["nesso"] = argv[argv.index("--allowedTools") + 1]
+        self.assertEqual(allowed["nesso"], allowed["nesso-overview"])  # the same three tools of the same server
+        prompts = self.prompts_by_arm()
+        for plain, told in zip(prompts["nesso"], prompts["nesso-overview"]):
+            differing = [(a, b) for a, b in zip(plain.split("\n"), told.split("\n")) if a != b]
+            self.assertEqual(len(differing), 1)
+            self.assertEqual(differing[0][1], differing[0][0] + " Call the overview tool first, before any other tool.")
+            self.assertEqual(len(plain.split("\n")), len(told.split("\n")))
+        for prompt in prompts["grep"]:
+            self.assertNotIn("overview", prompt)
+
+    def test_overview_calls_are_counted_per_arm(self) -> None:
+        report = self.report_of(self.run_cli("--task", "pay-01-otlp", arms=self.ARMS))
+        runs = {arm: report["tasks"][0]["arms"][arm]["runs"][0] for arm in self.ARMS}
+        self.assertEqual(runs["nesso"]["tool_counts"], {"grep": 1})
+        self.assertEqual(runs["nesso"]["first_tool"], "grep")
+        self.assertEqual(runs["nesso-overview"]["tool_counts"], {"grep": 1, "overview": 1})
+        self.assertEqual(runs["nesso-overview"]["first_tool"], "overview")
+        self.assertEqual(runs["nesso-overview"]["tool_calls"], 2)
+        self.assertEqual(runs["grep"]["tool_counts"], {"grep": 1})
+        summary = report["summary"]
+        self.assertEqual((summary["nesso"]["overview_calls"], summary["nesso"]["overview_first_runs"], summary["nesso"]["overview_runs"]), (0, 0, 0))
+        self.assertEqual(
+            (summary["nesso-overview"]["overview_calls"], summary["nesso-overview"]["overview_first_runs"], summary["nesso-overview"]["overview_runs"]),
+            (1, 1, 1),
+        )
+        self.assertTrue(runs["nesso-overview"]["cited_hit"])
+
+    def test_the_nesso_binary_is_needed_by_the_overview_arm(self) -> None:
+        completed = self.run_cli("--claude", str(FAKE_CLAUDE), "--binary", str(self.tmp / "absent"), arms=("nesso-overview",))
+        self.assertEqual(completed.returncode, 2)
+
+    def test_the_markdown_has_an_overview_column(self) -> None:
+        self.report_of(self.run_cli("--task", "pay-01-otlp", "--markdown", str(self.tmp / "r.md"), arms=self.ARMS))
+        text = (self.tmp / "r.md").read_text(encoding="utf-8")
+        self.assertIn("| overview calls |", text)
+        self.assertIn("| nesso-overview |", text)
+
+    def test_reports_without_tool_counts_still_summarise(self) -> None:
+        run = {
+            "cited_hit": True, "stop": "end_turn", "is_error": False, "returned_hit": True, "tool_calls": 2,
+            "tool_result_bytes": 10, "wall_seconds": 1.0,
+            "tokens": {"input": 1, "output": 1, "cache_creation": 1, "cache_read": 1, "input_total": 3},
+        }
+        summary = eal.arm_summary([run])
+        self.assertEqual((summary["overview_calls"], summary["overview_first_runs"], summary["overview_runs"]), (0, 0, 0))
+
+
+class HardTasks(unittest.TestCase):
+    """The hard task set (test/eval/hard) runs through the same script: every dev task finds its query."""
+
+    def test_every_hard_task_has_a_query_and_a_prompt(self) -> None:
+        hard = ROOT / "test" / "eval" / "hard"
+        faults = json.loads((hard / "faults.json").read_text(encoding="utf-8"))["faults"]
+        tasks, _ = eal.eat.collect_tasks([hard / "tasks" / "hard_tasks.jsonl"], {item["id"] for item in faults})
+        queries = {query["id"]: query for query in eal.eat.read_queries(hard / "queries" / "hard.jsonl")}
+        self.assertEqual(len(tasks), 34)
+        dev = [task for task in tasks if task["split"] == "dev"]
+        self.assertEqual(len(dev), 28)
+        for task in tasks:
+            text = eal.query_for_task(task, queries)
+            self.assertEqual(text, queries[task["id"].rsplit("-", 1)[0].replace("-", "_")]["query"])
+        bgl = next(task for task in dev if task["dataset"] == "bgl")
+        prompt = eal.prompt_for("nesso-overview", "q", pathlib.Path("/x/BGL.log"), "bgl", pathlib.Path("/x/bgl.nesso"))
+        self.assertIn("Each line is a log line.", prompt)
+        self.assertNotIn("json_field", prompt)
+        self.assertIn("/x/bgl.nesso", prompt)
+        self.assertTrue(bgl["id"].endswith("-bgl"))
+
+
 class NotInCi(unittest.TestCase):
     def test_never_wired_into_the_test_runner_or_a_workflow(self) -> None:
         self.assertNotIn("eval-agent-llm", (ROOT / "scripts" / "test").read_text(encoding="utf-8"))

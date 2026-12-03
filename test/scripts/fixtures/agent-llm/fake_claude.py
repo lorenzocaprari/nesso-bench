@@ -5,7 +5,7 @@
 one strict MCP config naming exactly one server, allowedTools of that server only, no setting sources, an
 empty working directory, no flag that skips permissions), appends one JSON line to FAKE_CLAUDE_LOG (the
 argv, the working directory's entries, and any violations), then starts the configured MCP server, makes
-one tools/call from the prompt, and prints a canned stream-json session.
+one tools/call from the prompt (an overview call first when the prompt says to call overview first), and prints a canned stream-json session.
 
 FAKE_CLAUDE_MODE: ok (default), wrong (cites a line that is not relevant), nojson (no final object), error
 (an is_error result), hang (never answers), flood (assistant turns without end), crash (exit 3, no result),
@@ -127,21 +127,34 @@ def main():
             arguments["json_field"] = "body"
     else:
         name, arguments = "grep", {"pattern": query, "fixed_string": True, "ignore_case": True}
-    result = rpc(3, "tools/call", {"name": name, "arguments": arguments})
+    calls = []
+    if server_name == "nesso" and "Call the overview tool first" in prompt:
+        overview = {"files": [path], "top_k": 5}
+        if '"body"' in prompt:
+            overview["json_field"] = "body"
+        calls.append(("overview", overview))
+    calls.append((name, arguments))
+    answers = []
+    for number, (call_name, call_arguments) in enumerate(calls, start=3):
+        result = rpc(number, "tools/call", {"name": call_name, "arguments": call_arguments})
+        answers.append([block["text"] for block in result["content"]])
     proc.stdin.close()
     proc.wait(timeout=10)
-    texts = [block["text"] for block in result["content"]]
-    emit(
-        {
-            "type": "assistant",
-            "message": {
-                "id": "m1",
-                "content": [{"type": "tool_use", "id": "t1", "name": f"mcp__{server_name}__{name}", "input": arguments}],
-            },
-        }
-    )
-    blocks = [{"type": "text", "text": text} for text in texts]
-    emit({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": blocks}]}})
+    texts = answers[-1]
+    for number, ((call_name, call_arguments), call_texts) in enumerate(zip(calls, answers), start=1):
+        emit(
+            {
+                "type": "assistant",
+                "message": {
+                    "id": f"m{number}",
+                    "content": [
+                        {"type": "tool_use", "id": f"t{number}", "name": f"mcp__{server_name}__{call_name}", "input": call_arguments}
+                    ],
+                },
+            }
+        )
+        blocks = [{"type": "text", "text": text} for text in call_texts]
+        emit({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": f"t{number}", "content": blocks}]}})
     print("not json: a stray line")
     sys.stdout.flush()
     if server_name == "nesso":
@@ -158,7 +171,7 @@ def main():
     final = "These lines show it.\n```json\n" + json.dumps({"lines": cited}) + "\n```"
     if MODE == "nojson":
         final = "I could not tell."
-    emit({"type": "assistant", "message": {"id": "m2", "content": [{"type": "text", "text": final}]}})
+    emit({"type": "assistant", "message": {"id": "m-final", "content": [{"type": "text", "text": final}]}})
     usage = {"input_tokens": 120, "output_tokens": 45, "cache_creation_input_tokens": 1000, "cache_read_input_tokens": 2000}
     emit(
         {
