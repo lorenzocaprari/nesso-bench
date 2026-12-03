@@ -408,10 +408,12 @@ class DeterminismTest(unittest.TestCase):
 
 class RefusalTest(unittest.TestCase):
     def test_placeholder_manifest_is_refused(self) -> None:
-        base = [*fixture_args()]
-        index = base.index("--manifest")
-        del base[index : index + 2]  # the committed manifest is a placeholder
-        refused = run_script(base=base)
+        with tempfile.TemporaryDirectory() as temp:
+            manifest = pathlib.Path(temp) / "manifest.json"
+            manifest.write_text(json.dumps({"schema": 1, "status": "placeholder", "windows": [], "storage": None}), encoding="utf-8")
+            base = [*fixture_args()]
+            base[base.index("--manifest") + 1] = str(manifest)
+            refused = run_script(base=base)
         self.assertEqual(refused.returncode, 2)
         self.assertIn("placeholder", refused.stderr)
         self.assertEqual(refused.stdout, "")
