@@ -1,7 +1,9 @@
 # Fixture tasks for test/scripts/eval_agent_tasks_test.py
+# gc-search-raw-log names a raw log as the `search` index. The fake server accepts that; the real server needs a
+# corpus written by `nesso index` (see tasks_real.jsonl), so this task only runs against the fake.
 {"id":"pay-containers","fault":"payment-failure","dataset":"containers","grep":{"pattern":"Payment request failed","fixed":true},"steps":[{"tool":"overview","top_k":3},{"tool":"grep","query":"request failed","top_k":1}]}
 {"id":"gc-containers","fault":"ad-manual-gc","dataset":"containers","grep":{"pattern":"adManualGc"},"steps":[{"tool":"grep","query":"manual gc","top_k":1,"mode":"lexical"}]}
 {"id":"pay-otlp","fault":"payment-failure","dataset":"otlp","grep":{"pattern":"payment request failed","ignore_case":true,"fixed":true},"steps":[{"tool":"grep","query":"timeout","top_k":2}]}
 {"id":"pay-case","fault":"payment-failure","dataset":"containers","grep":{"pattern":"payment request failed","fixed":true},"steps":[{"tool":"grep","query":"request failed","top_k":5}]}
 {"id":"gc-otlp","fault":"ad-manual-gc","dataset":"otlp","grep":{"pattern":"zzz"},"steps":[{"tool":"grep","query":"zzz","top_k":5}]}
-{"id":"gc-search","fault":"ad-manual-gc","dataset":"containers","grep":{"pattern":["manual gc","adManualGc"],"ignore_case":true},"steps":[{"tool":"search","query":"manual gc","index":"otel_demo_containers.log","top_k":5,"privacy":false}]}
+{"id":"gc-search-raw-log","fault":"ad-manual-gc","dataset":"containers","grep":{"pattern":["manual gc","adManualGc"],"ignore_case":true},"steps":[{"tool":"search","query":"manual gc","index":"otel_demo_containers.log","top_k":5,"privacy":false}]}
