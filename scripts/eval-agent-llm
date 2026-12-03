@@ -1,0 +1,707 @@
+#!/usr/bin/env python3
+"""Report-only agent benchmark: Claude Code headless (`claude -p`) is the agent under test.
+
+    scripts/eval-agent-llm --i-know-this-calls-a-model --claude PATH --binary PATH [--model-dir DIR]
+                           [--model sonnet] [--split dev|test] [--repeat N] [--arm nesso|grep ...]
+                           [--build-corpora] [--out report.json] [--markdown report.md]
+
+THIS CALLS A LANGUAGE MODEL. It refuses to run without --i-know-this-calls-a-model, it is never run by
+scripts/test or by a workflow, and the tests run it only against a fake `claude`.
+
+For each task of the split (the tasks of scripts/eval-agent-tasks) and each arm, it starts one fresh
+`claude -p` session whose only tools come from one MCP server:
+
+  nesso arm  `nesso mcp` (overview, grep, search), with the server's default privacy.
+  grep arm   scripts/grep_mcp_server.py: one `grep` tool over the one dataset file.
+
+Both arms get the same prompt, which differs only in the tool line: the task's natural-language query
+(from the queries file), the path of the dataset file, and the request to end with {"lines": [...]}
+citing at most 10 line numbers. The nesso tool line also names the prebuilt corpus and, for the OTLP
+file, says to pass json_field "body". The prompt holds no label, no fault name, and no task id.
+
+The session runs with no built-in tools (--tools ""), one --mcp-config under --strict-mcp-config,
+--allowedTools limited to that server, no setting sources, and an empty temporary working directory.
+The CLI has no turn limit flag: the output is read as stream-json and the session is killed when the
+agent starts more than --max-turns assistant turns (stop "turn_budget") or after --session-timeout seconds
+(stop "timeout").
+
+Per task, arm, and repeat the report records whether a cited line is in the task's relevant set and its
+position among the cited lines, whether a relevant line was in a tool result, the number of tool calls,
+the tokens of the result's usage (input, output, cache creation, cache read, and input_total, their input side), the bytes of the tool
+results, the wall time, num_turns, the stop reason, and the model ids. There is no cost field. The relevant
+set is the one of scripts/eval-agent-tasks. The CLI has no seed or temperature: results vary from run to
+run, so use --repeat and read every repeat. The report is development-only and report-only, has no
+timestamps and no paths, and has sorted keys; wall time is measured, so it is not byte-stable across real runs. No pass bar is set.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.machinery
+import importlib.util
+import json
+import os
+import queue
+import signal
+import statistics
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+GREP_SERVER = ROOT / "scripts" / "grep_mcp_server.py"
+CLOCK = time.monotonic
+
+
+def _load_eval_agent_tasks():
+    name = "eval_agent_tasks"
+    if name in sys.modules:
+        return sys.modules[name]
+    path = ROOT / "scripts" / "eval-agent-tasks"
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    spec = importlib.util.spec_from_loader(name, loader)
+    if spec is None:
+        raise ImportError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    loader.exec_module(module)
+    return module
+
+
+eat = _load_eval_agent_tasks()
+UsageError = eat.UsageError
+
+SCHEMA_VERSION = 1
+ARMS = ("nesso", "grep")
+MAX_CITED = 10
+DEFAULT_MODEL = "sonnet"
+DEFAULT_MAX_TURNS = 12
+DEFAULT_TIMEOUT = 300.0
+EXIT_GRACE = 10.0
+STDERR_KEEP = 65536
+NONDETERMINISM = (
+    "The agent is a language model and the CLI exposes no seed or temperature: results vary from run to run. "
+    "Read every repeat, not one run."
+)
+SERVER_NAMES = {"nesso": "nesso", "grep": "grep"}
+NESSO_TOOLS = ("overview", "grep", "search")
+STOPS_OK = ("end_turn", "turn_budget")
+
+PROMPT_TEMPLATE = """\
+You are investigating a log file. A report of the problem says:
+
+{query}
+
+The log file is {path}. {file_note}
+
+{tool_line}
+
+Find the log lines that show this problem. When you are done, end your reply with a final JSON object and nothing after it: {{"lines": [<line numbers>]}}. Cite at most 10 lines, numbered from 1 as in the file.
+"""
+
+
+# ---------------------------------------------------------------------------------------------
+# Prompt and session command
+
+
+def prompt_for(arm: str, query: str, data_file: Path, dataset: str, corpus: Path | None) -> str:
+    """The same text for both arms except the tool line."""
+    field = eat.DATASET_JSON_FIELD.get(dataset)
+    file_note = f'It is JSON Lines; the text of each log line is in the JSON field "{field}".' if field else "Each line is a log line."
+    if arm == "nesso":
+        tool_line = "Tools: the overview, grep, and search tools of the nesso server."
+        if corpus is not None:
+            tool_line += f" The prebuilt index of this file for search is {corpus}."
+        if field:
+            tool_line += f' Pass json_field "{field}" to overview and grep.'
+    else:
+        tool_line = "Tools: a grep tool over this file (line-numbered matches, patterns are case-sensitive unless told otherwise)."
+    return PROMPT_TEMPLATE.format(query=query, path=data_file, file_note=file_note, tool_line=tool_line)
+
+
+def mcp_config(arm: str, binary: str | None, model_dir: str | None, data_file: Path) -> dict:
+    if arm == "nesso":
+        assert binary is not None
+        args = ["mcp"] + (["--model-dir", model_dir] if model_dir else [])
+        server = {"command": binary, "args": args}
+    else:
+        server = {"command": sys.executable, "args": [str(GREP_SERVER), "--file", str(data_file)]}
+    return {"mcpServers": {SERVER_NAMES[arm]: server}}
+
+
+def allowed_tools(arm: str) -> list[str]:
+    name = SERVER_NAMES[arm]
+    return [f"mcp__{name}__{tool}" for tool in (NESSO_TOOLS if arm == "nesso" else ("grep",))]
+
+
+def claude_argv(claude: str, model: str, prompt: str, config_path: Path, arm: str) -> list[str]:
+    return [
+        claude,
+        "-p",
+        prompt,
+        "--model",
+        model,
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--no-session-persistence",
+        "--strict-mcp-config",
+        "--mcp-config",
+        str(config_path),
+        "--tools",
+        "",
+        "--allowedTools",
+        ",".join(allowed_tools(arm)),
+        "--setting-sources",
+        "",
+        "--disable-slash-commands",
+        "--permission-mode",
+        "dontAsk",
+    ]
+
+
+# ---------------------------------------------------------------------------------------------
+# Reading the stream
+
+
+def _blocks(content: object) -> list[dict]:
+    return [block for block in content if isinstance(block, dict)] if isinstance(content, list) else []
+
+
+def result_texts(content: object) -> list[str]:
+    """The text blocks of a tool_result (a string, or a list of blocks)."""
+    if isinstance(content, str):
+        return [content]
+    return [block["text"] for block in _blocks(content) if isinstance(block.get("text"), str)]
+
+
+class StreamState:
+    """What one session's stream-json events say, fed one event at a time."""
+
+    def __init__(self) -> None:
+        self.turn_ids: list[object] = []
+        self.tool_uses: dict[str, str] = {}
+        self.tool_use_order: list[str] = []
+        self.results: list[tuple[str, list[str]]] = []  # (tool name, text blocks)
+        self.init_tools: list[str] | None = None
+        self.init_model: str | None = None
+        self.final_text: str | None = None
+        self.result: dict | None = None
+        self.assistant_text = ""
+
+    @property
+    def turns(self) -> int:
+        return len(self.turn_ids)
+
+    def feed(self, event: object) -> None:
+        if not isinstance(event, dict):
+            return
+        kind = event.get("type")
+        if kind == "system" and event.get("subtype") == "init":
+            tools = event.get("tools")
+            if isinstance(tools, list) and all(isinstance(item, str) for item in tools):
+                self.init_tools = list(tools)
+            if isinstance(event.get("model"), str):
+                self.init_model = event["model"]
+        elif kind == "assistant" and isinstance(event.get("message"), dict):
+            message = event["message"]
+            identifier = message.get("id", f"event-{len(self.turn_ids)}")
+            if identifier not in self.turn_ids:
+                self.turn_ids.append(identifier)
+            for block in _blocks(message.get("content")):
+                if block.get("type") == "tool_use" and isinstance(block.get("id"), str):
+                    if block["id"] not in self.tool_uses:
+                        self.tool_use_order.append(block["id"])
+                    self.tool_uses[block["id"]] = str(block.get("name", ""))
+                elif block.get("type") == "text" and isinstance(block.get("text"), str):
+                    self.assistant_text = block["text"]
+        elif kind == "user" and isinstance(event.get("message"), dict):
+            for block in _blocks(event["message"].get("content")):
+                if block.get("type") == "tool_result":
+                    name = self.tool_uses.get(str(block.get("tool_use_id")), "")
+                    self.results.append((name, result_texts(block.get("content"))))
+        elif kind == "result":
+            self.result = event
+
+
+def returned_lines(arm: str, data_name: str, results: list[tuple[str, list[str]]]) -> set[int]:
+    """Line numbers of the data file that tool results of the arm's tools carry."""
+    found: set[int] = set()
+    for name, texts in results:
+        if arm == "nesso":
+            blocks = [part for text in texts for part in [text, *text.split("\n")]]
+            for source, line in eat.rows_of(blocks):
+                if source == data_name:
+                    found.add(line)
+        elif name.endswith("__grep"):
+            for text in texts:
+                for raw in text.split("\n"):
+                    head, colon, _ = raw.partition(":")
+                    if colon and head.isdigit() and int(head) >= 1:
+                        found.add(int(head))
+    return found
+
+
+def cited_lines(text: str | None) -> tuple[list[int], bool, bool]:
+    """(cited lines, parsed, over the limit) from the last JSON object with a "lines" list in the text.
+
+    Duplicates are dropped keeping order; only the first MAX_CITED count. `parsed` is false when no object
+    with a list of positive integers was found.
+    """
+    if not text:
+        return [], False, False
+    decoder = json.JSONDecoder()
+    found = None
+    index = text.find("{")
+    while index >= 0:
+        try:
+            value, end = decoder.raw_decode(text, index)
+        except json.JSONDecodeError:
+            index = text.find("{", index + 1)
+            continue
+        if isinstance(value, dict) and isinstance(value.get("lines"), list):
+            found = value["lines"]
+        index = text.find("{", end)
+    if found is None or not all(type(item) is int and item >= 1 for item in found):
+        return [], False, False
+    ordered: list[int] = []
+    for item in found:
+        if item not in ordered:
+            ordered.append(item)
+    return ordered[:MAX_CITED], True, len(ordered) > MAX_CITED
+
+
+def usage_of(result: dict | None) -> dict | None:
+    if result is None:
+        return None
+    usage = result.get("usage") if isinstance(result.get("usage"), dict) else {}
+
+    def count(key: str) -> int:
+        value = usage.get(key)
+        return value if type(value) is int else 0
+
+    tokens = {
+        "input": count("input_tokens"),
+        "output": count("output_tokens"),
+        "cache_creation": count("cache_creation_input_tokens"),
+        "cache_read": count("cache_read_input_tokens"),
+    }
+    # The CLI puts most of the prompt in the cache counters, so `input` alone understates what the model read.
+    tokens["input_total"] = tokens["input"] + tokens["cache_creation"] + tokens["cache_read"]
+    return tokens
+
+
+def models_of(state: StreamState) -> list[str]:
+    usage = state.result.get("modelUsage") if state.result else None
+    names = sorted(key for key in usage if isinstance(key, str)) if isinstance(usage, dict) else []
+    if not names and state.init_model:
+        names = [state.init_model]
+    return names
+
+
+def run_record(
+    arm: str, state: StreamState, stop: str, wall: float, relevant: set[int], data_name: str, exit_code: int | None
+) -> dict:
+    """The report entry of one session."""
+    text = state.result.get("result") if state.result and isinstance(state.result.get("result"), str) else None
+    if text is None and stop == "turn_budget":
+        text = state.assistant_text
+    cited, parsed, over = cited_lines(text)
+    position = next((place for place, line in enumerate(cited, start=1) if line in relevant), None)
+    returned = returned_lines(arm, data_name, state.results)
+    prefix = f"mcp__{SERVER_NAMES[arm]}__"
+    result = state.result or {}
+    turns = result.get("num_turns")
+    return {
+        "cited_first_hit_position": position,
+        "cited_hit": position is not None,
+        "cited_lines": cited,
+        "cited_over_limit": over,
+        "cited_parsed": parsed,
+        "exit_code": exit_code,
+        "is_error": bool(result.get("is_error")) if state.result else None,
+        "models": models_of(state),
+        "num_turns": turns if type(turns) is int else None,
+        "returned_distinct_lines": len(returned),
+        "returned_hit": bool(returned & relevant),
+        "stop": stop,
+        "stop_reason": result.get("stop_reason") if isinstance(result.get("stop_reason"), str) else None,
+        "tokens": usage_of(state.result),
+        "tool_calls": len(state.tool_uses),
+        "tool_result_bytes": len("\n".join("\n".join(texts) for _, texts in state.results).encode("utf-8"))
+        if state.results
+        else 0,
+        "unexpected_tools": sorted(tool for tool in (state.init_tools or []) if not tool.startswith(prefix)),
+        "wall_seconds": round(wall, 1),
+    }
+
+
+# ---------------------------------------------------------------------------------------------
+# Running a session
+
+
+def _kill(proc: subprocess.Popen) -> None:
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError, OSError):
+        proc.kill()
+    try:
+        proc.wait(timeout=EXIT_GRACE)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def run_session(argv: list[str], cwd: Path, timeout: float, max_turns: int) -> tuple[StreamState, str, float, int | None, bytes]:
+    """Start one session; return its state, stop reason, wall seconds, exit code, and the raw stdout."""
+    started = CLOCK()
+    try:
+        proc = subprocess.Popen(
+            argv,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            cwd=cwd,
+            start_new_session=True,
+        )
+    except OSError:
+        return StreamState(), "crash", CLOCK() - started, None, b""
+    lines: queue.Queue[bytes | None] = queue.Queue()
+
+    def read_stdout() -> None:
+        assert proc.stdout is not None
+        for raw in proc.stdout:
+            lines.put(raw)
+        lines.put(None)
+
+    def drain_stderr() -> None:
+        assert proc.stderr is not None
+        kept = 0
+        for raw in proc.stderr:
+            kept += len(raw)  # drained so the process never blocks; the text is not reported
+            if kept > STDERR_KEEP:
+                kept = STDERR_KEEP
+
+    threads = [threading.Thread(target=read_stdout, daemon=True), threading.Thread(target=drain_stderr, daemon=True)]
+    for thread in threads:
+        thread.start()
+    state = StreamState()
+    raw_out = bytearray()
+    stop: str | None = None
+    deadline = started + timeout
+    while stop is None:
+        remaining = deadline - CLOCK()
+        if remaining <= 0:
+            stop = "timeout"
+            break
+        try:
+            raw = lines.get(timeout=min(remaining, 0.5))
+        except queue.Empty:
+            continue
+        if raw is None:
+            break
+        raw_out += raw
+        try:
+            event = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        state.feed(event)
+        if state.result is not None:
+            break
+        if state.turns > max_turns:
+            stop = "turn_budget"
+    if stop is None:
+        try:
+            proc.wait(timeout=EXIT_GRACE)
+        except subprocess.TimeoutExpired:
+            pass
+    _kill(proc)
+    for thread in threads:
+        thread.join(timeout=1.0)
+    for pipe in (proc.stdout, proc.stderr):
+        if pipe is not None:
+            pipe.close()
+    wall = CLOCK() - started
+    exit_code = proc.returncode
+    if stop is None:
+        if state.result is not None:
+            stop = "error" if state.result.get("is_error") else "end_turn"
+        else:
+            stop = "crash" if exit_code not in (0, None) else "no_result"
+    return state, stop, wall, (None if stop in ("timeout", "turn_budget") else exit_code), bytes(raw_out)
+
+
+# ---------------------------------------------------------------------------------------------
+# Setup
+
+
+def query_for_task(task: dict, queries: dict[str, dict]) -> str:
+    suffix = "-" + task["dataset"]
+    if not task["id"].endswith(suffix):
+        raise UsageError(f"task {task['id']}: the id does not end with {suffix}")
+    query_id = task["id"][: -len(suffix)].replace("-", "_")
+    query = queries.get(query_id)
+    if query is None:
+        raise UsageError(f"task {task['id']}: no query {query_id} in the queries file")
+    if query["fault"] != task["fault"]:
+        raise UsageError(f"task {task['id']}: the query {query_id} names another fault")
+    return query["query"]
+
+
+def resolve_executable(value: str | None, env_name: str, what: str) -> str:
+    chosen = value or os.environ.get(env_name)
+    if not chosen:
+        raise UsageError(f"no {what}: pass it explicitly or set {env_name}")
+    path = Path(chosen)
+    if not path.is_file() or not os.access(path, os.X_OK):
+        raise UsageError(f"{what} {chosen} is not an executable file")
+    return str(path.resolve())
+
+
+def claude_version(claude: str) -> str:
+    try:
+        completed = subprocess.run([claude, "--version"], capture_output=True, timeout=60, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise UsageError(f"cannot run {claude} --version: {exc}") from exc
+    text = completed.stdout.decode("utf-8", errors="replace").strip()
+    if completed.returncode != 0 or not text or "\n" in text:
+        raise UsageError("claude --version did not print one line")
+    return text
+
+
+def prepare(args: argparse.Namespace) -> tuple[list[dict], dict]:
+    """Tasks of the split with their query, relevant lines, data file, and the report inputs."""
+    manifest = eat.load_json(args.manifest, "manifest")
+    if manifest.get("status") == "placeholder":
+        raise UsageError("the OpenTelemetry demo dataset is a placeholder: nothing has been captured")
+    if manifest.get("status") != "captured":
+        raise UsageError(f'{args.manifest}: status must be "captured"')
+    faults = eat.load_json(args.faults, "faults file").get("faults")
+    if not isinstance(faults, list) or not all(isinstance(item, dict) and isinstance(item.get("id"), str) for item in faults):
+        raise UsageError(f"{args.faults}: faults must be a list of objects with an id")
+    paths = [Path(item) for item in args.tasks] if args.tasks else sorted(ROOT.glob(eat.DEFAULT_TASKS))
+    all_tasks, task_files = eat.collect_tasks(paths, {item["id"] for item in faults})
+    tasks = [task for task in all_tasks if task["split"] == args.split]
+    if not tasks:
+        raise UsageError(f"no tasks in the {args.split} split")
+    if args.task:
+        unknown = sorted(set(args.task) - {task["id"] for task in tasks})
+        if unknown:
+            raise UsageError(f"task {unknown[0]} is not in the {args.split} split")
+        tasks = [task for task in tasks if task["id"] in set(args.task)]
+    queries = {query["id"]: query for query in eat.read_queries(args.queries)}
+    labels, label_faults = eat.load_label_faults(args.data_dir)
+    physical: dict[str, list[bytes]] = {}
+    datasets: dict[str, Path] = {}
+    entries: list[dict] = []
+    for task in tasks:
+        where = f"task {task['id']}"
+        labelled = eat.labelled_lines(label_faults, task["fault"], task["dataset"], where)
+        data_file = args.data_dir / eat.DATASETS[task["dataset"]][0]
+        if not data_file.is_file():
+            raise UsageError(f"{where}: missing data file {data_file}")
+        datasets[task["dataset"]] = data_file
+        if task["relevant_token"] is not None and task["dataset"] not in physical:
+            physical[task["dataset"]] = eat.physical_lines(data_file)
+        relevant = eat.relevant_set(labelled, task["relevant_token"], physical.get(task["dataset"]), where)
+        if task["relevant_token"] is not None and not relevant:
+            raise UsageError(f"{where}: no labelled line holds {task['relevant_token']!r} as a whole token")
+        entries.append(
+            {"task": task, "query": query_for_task(task, queries), "relevant": relevant, "data_file": data_file.resolve()}
+        )
+    inputs = {
+        "tasks": task_files,
+        "queries": {"name": args.queries.name, "sha256": eat.sha256_of(args.queries)},
+        "datasets": {name: {"name": path.name, "sha256": eat.sha256_of(path)} for name, path in sorted(datasets.items())},
+        "labels_source_sha256": labels.get("source_sha256"),
+    }
+    return entries, inputs
+
+
+# ---------------------------------------------------------------------------------------------
+# Report
+
+
+def arm_summary(runs: list[dict]) -> dict:
+    def medians(values: list[int]) -> int | float:
+        return eat.median_value(values)
+
+    with_result = [run["tokens"] for run in runs if run["tokens"] is not None]
+    return {
+        "cited_hit_runs": sum(1 for run in runs if run["cited_hit"]),
+        "error_runs": sum(1 for run in runs if run["stop"] not in STOPS_OK or run["is_error"]),
+        "median_cache_creation_tokens": medians([item["cache_creation"] for item in with_result]),
+        "median_cache_read_tokens": medians([item["cache_read"] for item in with_result]),
+        "median_input_tokens": medians([item["input"] for item in with_result]),
+        "median_input_total_tokens": medians([item["input_total"] for item in with_result]),
+        "median_output_tokens": medians([item["output"] for item in with_result]),
+        "median_tool_calls": medians([run["tool_calls"] for run in runs]),
+        "median_tool_result_bytes": medians([run["tool_result_bytes"] for run in runs]),
+        "median_wall_seconds": round(statistics.median([run["wall_seconds"] for run in runs]), 1) if runs else 0,
+        "returned_hit_runs": sum(1 for run in runs if run["returned_hit"]),
+        "runs": len(runs),
+    }
+
+
+def render_json(report: dict) -> str:
+    return json.dumps(report, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+
+
+def render_markdown(report: dict) -> str:
+    lines = [
+        "| task | arm | runs | cited hit | returned hit | median tool calls | median input tokens (incl. cache) | median output tokens | median wall s | errors |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for task in report["tasks"]:
+        for arm in report["arms"]:
+            row = task["arms"][arm]["summary"]
+            lines.append(
+                f"| {task['id']} | {arm} | {row['runs']} | {row['cited_hit_runs']} | {row['returned_hit_runs']} | "
+                f"{row['median_tool_calls']} | {row['median_input_total_tokens']} | {row['median_output_tokens']} | "
+                f"{row['median_wall_seconds']} | {row['error_runs']} |"
+            )
+    lines += [
+        "",
+        "| arm | runs | cited hit | returned hit | median input tokens (incl. cache) | median wall s | errors |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for arm in report["arms"]:
+        row = report["summary"][arm]
+        lines.append(
+            f"| {arm} | {row['runs']} | {row['cited_hit_runs']} | {row['returned_hit_runs']} | "
+            f"{row['median_input_total_tokens']} | {row['median_wall_seconds']} | {row['error_runs']} |"
+        )
+    lines += ["", report["nondeterminism"], "", f"Development-only, report-only run of the {report['split']} split; not a published result.", ""]
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------------------------
+# Run
+
+
+def run(args: argparse.Namespace) -> tuple[dict, bool]:
+    arms = [arm for arm in ARMS if arm in (args.arm or ARMS)]
+    entries, inputs = prepare(args)
+    claude = resolve_executable(args.claude, "CLAUDE_BINARY", "claude binary")
+    nesso = resolve_executable(args.binary, "NESSO_BINARY", "nesso binary") if "nesso" in arms else None
+    if "nesso" in arms:
+        wanted = {eat.CORPUS_NAMES[entry["task"]["dataset"]]: entry["task"]["dataset"] for entry in entries}
+        if args.build_corpora:
+            assert nesso is not None
+            eat.build_corpora(nesso, args.data_dir, wanted, args.model_dir, args.index_timeout)
+        for name in sorted(wanted):
+            if not (args.data_dir / name).is_file():
+                raise UsageError(f"missing corpus {args.data_dir / name} (--build-corpora writes it)")
+    version = claude_version(claude)
+    results: list[dict] = []
+    any_error = False
+    for entry in entries:
+        task = entry["task"]
+        data_file: Path = entry["data_file"]
+        corpus = (args.data_dir / eat.CORPUS_NAMES[task["dataset"]]).resolve()
+        per_arm: dict[str, dict] = {}
+        for arm in arms:
+            runs: list[dict] = []
+            prompt = prompt_for(arm, entry["query"], data_file, task["dataset"], corpus if arm == "nesso" else None)
+            for repeat in range(1, args.repeat + 1):
+                with tempfile.TemporaryDirectory(prefix="eval-agent-llm-cwd-") as work, tempfile.TemporaryDirectory(
+                    prefix="eval-agent-llm-cfg-"
+                ) as config_dir:
+                    config_path = Path(config_dir) / "mcp.json"
+                    config_path.write_text(json.dumps(mcp_config(arm, nesso, args.model_dir, data_file)), encoding="utf-8")
+                    argv = claude_argv(claude, args.model, prompt, config_path, arm)
+                    state, stop, wall, code, raw = run_session(argv, Path(work), args.session_timeout, args.max_turns)
+                record = run_record(arm, state, stop, wall, entry["relevant"], data_file.name, code)
+                record["repeat"] = repeat
+                runs.append(record)
+                any_error = any_error or stop not in STOPS_OK or bool(record["is_error"])
+                if args.transcripts:
+                    eat.write_bytes(args.transcripts / f"{task['id']}.{arm}.{repeat}.jsonl", raw)
+            per_arm[arm] = {"runs": runs, "summary": arm_summary(runs)}
+        results.append(
+            {
+                "id": task["id"],
+                "fault": task["fault"],
+                "dataset": task["dataset"],
+                "split": task["split"],
+                "relevant_lines": len(entry["relevant"]),
+                "arms": per_arm,
+            }
+        )
+    summary = {arm: arm_summary([run_ for task in results for run_ in task["arms"][arm]["runs"]]) for arm in arms}
+    report = {
+        "schema_version": SCHEMA_VERSION,
+        "development_only": True,
+        "report_only": True,
+        "agent": {"client": "Claude Code", "version": version, "model_requested": args.model},
+        "settings": {
+            "max_turns": args.max_turns,
+            "repeat": args.repeat,
+            "session_timeout_seconds": args.session_timeout,
+        },
+        "nondeterminism": NONDETERMINISM,
+        "split": args.split,
+        "arms": arms,
+        "inputs": inputs,
+        "tasks": results,
+        "summary": summary,
+    }
+    return report, any_error
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--i-know-this-calls-a-model", action="store_true", dest="gate", help="Required: every session calls a model")
+    parser.add_argument("--claude", help="Claude Code binary (default: $CLAUDE_BINARY)")
+    parser.add_argument("--binary", help="nesso binary with `nesso mcp` and `nesso index` (default: $NESSO_BINARY)")
+    parser.add_argument("--model-dir", help="Passed to `nesso mcp --model-dir` and `nesso index --model-dir`")
+    parser.add_argument("--model", default=DEFAULT_MODEL, help=f"Model alias or name for --model (default: {DEFAULT_MODEL})")
+    parser.add_argument("--split", choices=eat.SPLITS, default=eat.DEFAULT_SPLIT, help="Tasks to run (default: dev; test is read at release only)")
+    parser.add_argument("--arm", action="append", choices=ARMS, help="Arm to run; repeatable (default: both)")
+    parser.add_argument("--task", action="append", metavar="ID", help="Run only this task; repeatable")
+    parser.add_argument("--repeat", type=int, default=1, help="Sessions per task and arm (default: 1)")
+    parser.add_argument("--max-turns", type=int, default=DEFAULT_MAX_TURNS, help=f"Assistant turns allowed per session (default: {DEFAULT_MAX_TURNS})")
+    parser.add_argument("--session-timeout", type=float, default=DEFAULT_TIMEOUT, help=f"Seconds allowed per session (default: {DEFAULT_TIMEOUT:g})")
+    parser.add_argument("--build-corpora", action="store_true", help="Run `nesso index` for the corpora first")
+    parser.add_argument("--index-timeout", type=float, default=3600.0, help="Seconds allowed per `nesso index` (default: 3600)")
+    parser.add_argument("--tasks", action="append", metavar="FILE", help=f"Task file; repeatable (default: {eat.DEFAULT_TASKS})")
+    parser.add_argument("--queries", type=Path, default=eat.DEFAULT_QUERIES, help="Queries file (default: the committed one)")
+    parser.add_argument("--data-dir", type=Path, default=eat.DEFAULT_DATA_DIR, help="Output of scripts/derive-otel-demo-labels")
+    parser.add_argument("--manifest", type=Path, default=eat.DEFAULT_MANIFEST, help="Capture manifest (default: the committed one)")
+    parser.add_argument("--faults", type=Path, default=eat.DEFAULT_FAULTS, help="Fault rules (default: the committed ones)")
+    parser.add_argument("--out", help="JSON report path (default: stdout)")
+    parser.add_argument("--markdown", type=Path, help="Also write a markdown table")
+    parser.add_argument("--transcripts", type=Path, help="Write each session's raw stream-json output into this directory")
+    args = parser.parse_args(argv)
+    if not args.gate:
+        print("error: this calls a language model; pass --i-know-this-calls-a-model to run it", file=sys.stderr)
+        return 2
+    if args.repeat < 1 or args.max_turns < 1 or args.session_timeout <= 0 or args.index_timeout <= 0:
+        print("error: --repeat and --max-turns must be at least 1 and timeouts positive", file=sys.stderr)
+        return 2
+    try:
+        report, any_error = run(args)
+    except UsageError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    payload = render_json(report)
+    if args.out and args.out != "-":
+        eat.write_bytes(Path(args.out), payload.encode("utf-8"))
+    else:
+        sys.stdout.write(payload)
+    if args.markdown:
+        eat.write_bytes(args.markdown, render_markdown(report).encode("utf-8"))
+    summary = report["summary"]
+    print(
+        "eval-agent-llm: "
+        + ", ".join(f"{arm} {row['cited_hit_runs']}/{row['runs']} runs cite a fault line" for arm, row in summary.items())
+        + f", {sum(row['error_runs'] for row in summary.values())} errored runs",
+        file=sys.stderr,
+    )
+    return 1 if any_error else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""A stand-in for `claude`, for the tests of scripts/eval-agent-llm. It never calls a model.
+
+`--version` prints one line. Otherwise it checks the restrictions the benchmark promises (no built-in tools,
+one strict MCP config naming exactly one server, allowedTools of that server only, no setting sources, an
+empty working directory, no flag that skips permissions), appends one JSON line to FAKE_CLAUDE_LOG (the
+argv, the working directory's entries, and any violations), then starts the configured MCP server, makes
+one tools/call from the prompt, and prints a canned stream-json session.
+
+FAKE_CLAUDE_MODE: ok (default), wrong (cites a line that is not relevant), nojson (no final object), error
+(an is_error result), hang (never answers), flood (assistant turns without end), crash (exit 3, no result),
+extra_tool (init lists a built-in tool), long (cites 12 lines). FAKE_CLAUDE_CITE is a JSON list that overrides
+the cited lines of mode ok.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+MODE = os.environ.get("FAKE_CLAUDE_MODE", "ok")
+LOG = os.environ.get("FAKE_CLAUDE_LOG")
+
+
+def emit(event):
+    sys.stdout.write(json.dumps(event) + "\n")
+    sys.stdout.flush()
+
+
+def option_values(argv, flag):
+    """The values after `flag` up to the next option (the CLI's variadic options)."""
+    values = []
+    index = argv.index(flag) + 1
+    while index < len(argv) and not argv[index].startswith("--"):
+        values.append(argv[index])
+        index += 1
+    return values
+
+
+def value_after(argv, flag):
+    index = argv.index(flag) + 1 if flag in argv else None
+    return argv[index] if index is not None and index < len(argv) else None
+
+
+def violations_of(argv):
+    found = []
+    for flag in ("--strict-mcp-config", "--no-session-persistence", "--disable-slash-commands"):
+        if flag not in argv:
+            found.append("missing " + flag)
+    for flag in ("--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--add-dir", "--bare"):
+        if flag in argv:
+            found.append("forbidden " + flag)
+    if value_after(argv, "--tools") != "":
+        found.append('--tools is not ""')
+    if value_after(argv, "--setting-sources") != "":
+        found.append('--setting-sources is not ""')
+    if argv.count("--mcp-config") != 1:
+        found.append("not exactly one --mcp-config")
+    if os.listdir("."):
+        found.append("the working directory is not empty")
+    return found
+
+
+def main():
+    argv = sys.argv[1:]
+    if argv == ["--version"]:
+        print("9.9.9 (Claude Code)")
+        return 0
+    prompt = argv[argv.index("-p") + 1]
+    violations = violations_of(argv)
+    server_name = None
+    config = None
+    if "--mcp-config" in argv:
+        with open(value_after(argv, "--mcp-config"), encoding="utf-8") as handle:
+            config = json.load(handle)
+        servers = config.get("mcpServers", {})
+        if len(servers) != 1:
+            violations.append("the config does not name exactly one server")
+        else:
+            server_name = next(iter(servers))
+    allowed = value_after(argv, "--allowedTools")
+    allowed = allowed.split(",") if allowed else []
+    if server_name and (not allowed or not all(tool.startswith(f"mcp__{server_name}__") for tool in allowed)):
+        violations.append("allowedTools are not limited to the server")
+    if LOG:
+        with open(LOG, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps({"argv": argv, "entries": os.listdir("."), "violations": violations}) + "\n")
+    if violations or server_name is None:
+        print("fake claude: " + "; ".join(violations), file=sys.stderr)
+        return 97
+    if MODE == "crash":
+        print("fake claude: crashing", file=sys.stderr)
+        return 3
+
+    tools = list(allowed)
+    if MODE == "extra_tool":
+        tools = ["Bash", *tools]
+    emit({"type": "system", "subtype": "init", "model": "fake-model-1", "tools": tools})
+    if MODE == "hang":
+        time.sleep(60)
+    if MODE == "flood":
+        for number in range(1, 40):
+            emit({"type": "assistant", "message": {"id": f"m{number}", "content": [{"type": "text", "text": "thinking"}]}})
+            time.sleep(0.01)
+        return 0
+
+    server = config["mcpServers"][server_name]
+    proc = subprocess.Popen(
+        [server["command"], *server["args"]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1
+    )
+
+    def rpc(identifier, method, params):
+        proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": identifier, "method": method, "params": params}) + "\n")
+        proc.stdin.flush()
+        return json.loads(proc.stdout.readline()).get("result", {})
+
+    rpc(1, "initialize", {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "fake", "version": "0"}})
+    proc.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
+    rpc(2, "tools/list", {})
+    query = prompt.split("says:\n\n", 1)[1].split("\n", 1)[0]
+    path = re.search(r"The log file is (.+?)\. ", prompt).group(1)
+    if server_name == "nesso":
+        name, arguments = "grep", {"query": query, "files": [path], "top_k": 10}
+        if '"body"' in prompt:
+            arguments["json_field"] = "body"
+    else:
+        name, arguments = "grep", {"pattern": query, "fixed_string": True, "ignore_case": True}
+    result = rpc(3, "tools/call", {"name": name, "arguments": arguments})
+    proc.stdin.close()
+    proc.wait(timeout=10)
+    texts = [block["text"] for block in result["content"]]
+    emit(
+        {
+            "type": "assistant",
+            "message": {
+                "id": "m1",
+                "content": [{"type": "tool_use", "id": "t1", "name": f"mcp__{server_name}__{name}", "input": arguments}],
+            },
+        }
+    )
+    blocks = [{"type": "text", "text": text} for text in texts]
+    emit({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": blocks}]}})
+    print("not json: a stray line")
+    sys.stdout.flush()
+    if server_name == "nesso":
+        returned = [json.loads(text)["line"] for text in texts if text.startswith("{")]
+    else:
+        returned = [int(row.split(":", 1)[0]) for text in texts for row in text.split("\n") if row.split(":", 1)[0].isdigit()]
+    cited = returned[:10]
+    if MODE == "wrong":
+        cited = [999]
+    if MODE == "long":
+        cited = list(range(100, 112))
+    if "FAKE_CLAUDE_CITE" in os.environ and MODE == "ok":
+        cited = json.loads(os.environ["FAKE_CLAUDE_CITE"])
+    final = "These lines show it.\n```json\n" + json.dumps({"lines": cited}) + "\n```"
+    if MODE == "nojson":
+        final = "I could not tell."
+    emit({"type": "assistant", "message": {"id": "m2", "content": [{"type": "text", "text": final}]}})
+    usage = {"input_tokens": 120, "output_tokens": 45, "cache_creation_input_tokens": 1000, "cache_read_input_tokens": 2000}
+    emit(
+        {
+            "type": "result",
+            "subtype": "error_during_execution" if MODE == "error" else "success",
+            "is_error": MODE == "error",
+            "num_turns": 2,
+            "result": final,
+            "stop_reason": "end_turn",
+            "total_cost_usd": 0.0123,
+            "usage": usage,
+            "modelUsage": {"fake-model-1": {"inputTokens": 120, "outputTokens": 45, "costUSD": 0.0123}},
+        }
+    )
+    return 0
+
+
+raise SystemExit(main())
