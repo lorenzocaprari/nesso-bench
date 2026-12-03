@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "fetch-otel-demo"
@@ -35,10 +36,23 @@ class CheckedInFilesTest(unittest.TestCase):
         cls.mod = load(SCRIPT, "fetch_otel_demo_under_test")
 
     def test_committed_files_are_consistent(self) -> None:
-        # The check CI relies on: pins, fault rules and manifest agree (a placeholder passes).
-        self.assertIn(self.mod.check_all(), ("placeholder", "captured"))
+        # The check CI relies on: pins, fault rules and the captured manifest agree.
+        self.assertEqual(self.mod.check_all(), "captured")
         completed = subprocess.run([sys.executable, str(SCRIPT), "--check"], capture_output=True, text=True, check=False)
         self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn("(captured)", completed.stderr)
+
+    def test_the_committed_manifest_is_a_pinned_release_capture(self) -> None:
+        manifest = read("manifest.json")
+        self.assertEqual(manifest["status"], "captured")
+        self.assertFalse(manifest["probe"])
+        self.assertEqual(manifest["storage"], "release")
+        self.assertRegex(manifest["archive"]["sha256"], r"^[0-9a-f]{64}$")
+        self.assertTrue(manifest["archive"]["url"].startswith("https://"))
+        self.assertTrue(manifest["runner"]["development_only"])
+        self.mod.require_captured(manifest)  # does not raise
+        window_ids = {window["id"] for window in manifest["windows"]}
+        self.assertEqual(window_ids, {"baseline"} | {fault["id"] for fault in read("faults.json")["faults"]})
 
     def test_every_image_is_pinned_by_digest(self) -> None:
         pins = read("pins.json")
@@ -51,7 +65,10 @@ class CheckedInFilesTest(unittest.TestCase):
 
     def test_flags_are_in_the_demos_flag_file_vocabulary(self) -> None:
         faults = read("faults.json")
-        self.assertEqual(len(faults["faults"]), 7)
+        self.assertEqual(
+            [fault["id"] for fault in faults["faults"]],
+            ["payment-failure", "product-catalog-lock-contention", "ad-manual-gc", "recommendation-cache-failure"],
+        )
         excluded = {entry["flag"] for entry in faults["excluded"]}
         self.assertFalse(excluded & {fault["flag"] for fault in faults["faults"]})
 
@@ -140,25 +157,47 @@ class ManifestTest(unittest.TestCase):
             self.check(manifest, root)
         self.assertIn(text, str(raised.exception))
 
+    def placeholder(self) -> dict:
+        """A placeholder manifest built here; the committed one is a capture."""
+        return {
+            "schema": 1,
+            "status": "placeholder",
+            "note": "PLACEHOLDER: nothing has been captured yet.",
+            "demo": {key: self.pins["demo"][key] for key in ("repo", "tag", "commit")},
+            "storage": None,
+            "archive": {"name": None, "path": None, "url": None, "sha256": None, "bytes": None},
+            "windows": [],
+            "load": {"LOCUST_USERS": None, "LOCUST_SPAWN_RATE": None},
+            "runner": None,
+            "probe": False,
+        }
+
     def test_the_placeholder_is_accepted_and_refused_for_data(self) -> None:
-        manifest = read("manifest.json")
-        self.assertEqual(manifest["status"], "placeholder")
+        manifest = self.placeholder()
         self.assertEqual(self.check(manifest), "placeholder")
         with self.assertRaises(SystemExit) as raised:
             self.mod.require_captured(manifest)
         self.assertIn("placeholder", str(raised.exception))
-        # The command that fetches data stops at the placeholder.
-        completed = subprocess.run([sys.executable, str(SCRIPT)], capture_output=True, text=True, check=False)
-        self.assertNotEqual(completed.returncode, 0)
-        self.assertIn("placeholder", completed.stderr)
+        # The command that fetches data stops at the placeholder, whatever the committed manifest is.
+        with tempfile.TemporaryDirectory() as temp:
+            path = pathlib.Path(temp) / "manifest.json"
+            path.write_text(json.dumps(manifest), encoding="utf-8")
+            with mock.patch.object(self.mod, "MANIFEST", path):
+                with self.assertRaises(SystemExit) as raised:
+                    self.mod.main(["--out-dir", str(pathlib.Path(temp) / "out")])
+            self.assertIn("placeholder", str(raised.exception))
+            self.assertFalse((pathlib.Path(temp) / "out").exists())
 
     def test_a_placeholder_cannot_carry_data(self) -> None:
-        manifest = read("manifest.json")
+        manifest = self.placeholder()
         manifest["archive"]["sha256"] = SHA
         self.refused(manifest, "empty archive")
-        manifest = read("manifest.json")
+        manifest = self.placeholder()
         manifest["note"] = ""
         self.refused(manifest, "say so in note")
+        manifest = self.placeholder()
+        manifest["storage"] = "release"
+        self.refused(manifest, "no storage and no windows")
 
     def test_a_valid_capture_passes(self) -> None:
         self.assertEqual(self.check(self.captured()), "captured")

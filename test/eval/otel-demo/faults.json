@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "note": "Faults are the flagd feature flags the demo ships; the label is the flag, the variant and the recorded window, not a judgement. A rule only decides which lines of the affected service count as relevant. Rules apply to the window [start, end) of the matching entry in manifest.json. min_severity is checked on OTLP records only; docker container lines carry no severity, so a container line matches on service and body_regex alone. log_site_confirmed is false where the source shows the code path but not the exact log line, so the first capture (probe mode) decides whether the fault stays. This file is frozen by scripts/check-otel-demo-split.",
+  "note": "Faults are the flagd feature flags the demo ships; the label is the flag, the variant and the recorded window, not a judgement. A rule only decides which lines of the affected service count as relevant. Rules apply to the window [start, end) of the matching entry in manifest.json. min_severity is checked on OTLP records only; docker container lines carry no severity, so a container line matches on service and body_regex alone. log_site_confirmed is false where the source shows the code path but not the exact log line, so a probe run decides whether the fault stays. This file is frozen by scripts/check-otel-demo-split.",
   "faults": [
     {
       "id": "payment-failure",
@@ -14,19 +14,6 @@
       },
       "evidence": "src/payment/charge.js throws 'Payment request failed. Invalid token.' and src/payment/index.js logs it with logger.warn",
       "log_site_confirmed": true
-    },
-    {
-      "id": "payment-unreachable",
-      "flag": "paymentUnreachable",
-      "variant": "on",
-      "service": "checkout",
-      "rule": {
-        "service": "checkout",
-        "min_severity": "ERROR",
-        "body_regex": "failed to charge card|badAddress"
-      },
-      "evidence": "src/checkout/main.go chargeCard dials badAddress:50051 and PlaceOrder returns 'failed to charge card'; whether checkout logs the error is not shown by the source",
-      "log_site_confirmed": false
     },
     {
       "id": "product-catalog-lock-contention",
@@ -54,18 +41,6 @@
       "log_site_confirmed": true
     },
     {
-      "id": "intl-shipping-slowdown",
-      "flag": "intlShippingSlowdown",
-      "variant": "5sec",
-      "service": "shipping",
-      "rule": {
-        "service": "shipping",
-        "body_regex": "Delaying international shipment"
-      },
-      "evidence": "src/shipping/src/shipping_service.rs logs 'Delaying international shipment due to intlShippingSlowdown feature flag', only for non-US addresses; whether the load generator sends any is not shown by the source",
-      "log_site_confirmed": true
-    },
-    {
       "id": "recommendation-cache-failure",
       "flag": "recommendationCacheFailure",
       "variant": "on",
@@ -76,31 +51,64 @@
       },
       "evidence": "src/recommendation/recommendation_server.py logs 'cache miss' or 'cache hit' only inside the flag branch",
       "log_site_confirmed": true
-    },
-    {
-      "id": "cart-failure",
-      "flag": "cartFailure",
-      "variant": "100%",
-      "service": "cart",
-      "rule": {
-        "service": "cart",
-        "body_regex": "badhost:1234"
-      },
-      "evidence": "src/cart/src/services/CartService.cs sends EmptyCart to a store built for badhost:1234 (src/cart/src/Program.cs); src/cart/src/cartstore/ValkeyCartStore.cs logs its connection attempts; the exact text and severity are not checked",
-      "log_site_confirmed": false
     }
   ],
   "excluded": [
-    {"flag": "adFailure", "reason": "throws UNAVAILABLE in AdService.java with no log call; it shows in spans only"},
-    {"flag": "productCatalogFailure", "reason": "ships with a targeting rule that returns off in both branches, and its failure path only sets span status"},
-    {"flag": "adHighCpu", "reason": "CPU load only, no fault log line"},
-    {"flag": "imageSlowLoad", "reason": "latency only, no fault log line"},
-    {"flag": "loadGeneratorFloodHomepage", "reason": "load only, no fault log line"},
-    {"flag": "emailMemoryLeak", "reason": "memory only; the one log line is the same with the flag on or off"},
-    {"flag": "failedReadinessProbe", "reason": "returns an unhealthy status with no log line, and nothing in the base compose consumes the probe"},
-    {"flag": "emitRawPii", "reason": "not a failure; it only changes which attributes are emitted"},
-    {"flag": "kafkaQueueProblems", "reason": "needs Kafka and fraud-detection, which the base compose does not run, and checkout only logs it when KAFKA_ADDR is set"},
-    {"flag": "aiRunawayAgent", "reason": "needs the agent service, which the base compose does not run"},
-    {"flag": "aiSlowResponse", "reason": "needs the agent service, which the base compose does not run"}
+    {
+      "flag": "adFailure",
+      "reason": "throws UNAVAILABLE in AdService.java with no log call; it shows in spans only"
+    },
+    {
+      "flag": "productCatalogFailure",
+      "reason": "ships with a targeting rule that returns off in both branches, and its failure path only sets span status"
+    },
+    {
+      "flag": "adHighCpu",
+      "reason": "CPU load only, no fault log line"
+    },
+    {
+      "flag": "imageSlowLoad",
+      "reason": "latency only, no fault log line"
+    },
+    {
+      "flag": "loadGeneratorFloodHomepage",
+      "reason": "load only, no fault log line"
+    },
+    {
+      "flag": "emailMemoryLeak",
+      "reason": "memory only; the one log line is the same with the flag on or off"
+    },
+    {
+      "flag": "failedReadinessProbe",
+      "reason": "returns an unhealthy status with no log line, and nothing in the base compose consumes the probe"
+    },
+    {
+      "flag": "emitRawPii",
+      "reason": "not a failure; it only changes which attributes are emitted"
+    },
+    {
+      "flag": "kafkaQueueProblems",
+      "reason": "needs Kafka and fraud-detection, which the base compose does not run, and checkout only logs it when KAFKA_ADDR is set"
+    },
+    {
+      "flag": "aiRunawayAgent",
+      "reason": "needs the agent service, which the base compose does not run"
+    },
+    {
+      "flag": "aiSlowResponse",
+      "reason": "needs the agent service, which the base compose does not run"
+    },
+    {
+      "flag": "paymentUnreachable",
+      "reason": "left no matching line in the first probe; see issue 52"
+    },
+    {
+      "flag": "cartFailure",
+      "reason": "left no matching line in the first probe; see issue 52"
+    },
+    {
+      "flag": "intlShippingSlowdown",
+      "reason": "left no matching line in the first probe; see issue 52"
+    }
   ]
 }
