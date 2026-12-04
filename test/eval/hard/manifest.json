@@ -12,8 +12,8 @@
     },
     "otel_demo": {
       "manifest": "test/eval/otel-demo/manifest.json",
-      "release": "data-demo-faults-v1",
-      "archive_sha256": "41b82788b55a1fe87052fc6e69e7da508f5ac44c87ef7e3dfb60e0469da4e2d1"
+      "release": "data-demo-faults-v2",
+      "archive_sha256": "78f33619c90030de23a3fad6402035fcebddd1f45507e011a8449e2ce4b7eaed"
     }
   }
 }

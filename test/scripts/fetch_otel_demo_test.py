@@ -14,8 +14,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "fetch-otel-demo"
 DEMO = ROOT / "test" / "scripts" / "fixtures" / "otel-demo" / "demo"
 SHA = "a" * 64
-CAPTURED_V1 = ["payment-failure", "product-catalog-lock-contention", "ad-manual-gc", "recommendation-cache-failure"]
-UNCAPTURED = ["payment-unreachable", "cart-failure", "intl-shipping-slowdown"]
+CAPTURED = ["payment-failure", "product-catalog-lock-contention", "ad-manual-gc", "recommendation-cache-failure", "payment-unreachable", "cart-failure", "intl-shipping-slowdown"]
 
 
 def load(path: pathlib.Path, name: str):
@@ -55,9 +54,9 @@ class CheckedInFilesTest(unittest.TestCase):
         self.mod.require_captured(manifest)  # does not raise
         window_ids = {window["id"] for window in manifest["windows"]}
         faults = read("faults.json")["faults"]
-        # The first capture holds the four confirmed faults; the later ones have no window until they are captured.
-        self.assertEqual(window_ids, {"baseline", *CAPTURED_V1})
-        self.assertEqual({fault["id"] for fault in faults if fault["id"] not in window_ids}, set(UNCAPTURED))
+        # The v2 capture holds a window for every fault, including the rare one that left no matching line.
+        self.assertEqual(window_ids, {"baseline", *CAPTURED})
+        self.assertEqual({fault["id"] for fault in faults if fault["id"] not in window_ids}, set())
 
     def test_every_image_is_pinned_by_digest(self) -> None:
         pins = read("pins.json")
@@ -72,7 +71,7 @@ class CheckedInFilesTest(unittest.TestCase):
         faults = read("faults.json")
         self.assertEqual(
             [fault["id"] for fault in faults["faults"]],
-            [*CAPTURED_V1, *UNCAPTURED],
+            CAPTURED,
         )
         excluded = {entry["flag"] for entry in faults["excluded"]}
         self.assertFalse(excluded & {fault["flag"] for fault in faults["faults"]})

@@ -1,10 +1,10 @@
 # Queries on the OpenTelemetry demo fault logs (scripts/fetch-otel-demo, scripts/derive-otel-demo-labels).
 # One JSON object per line: {"id","class","query","fault","split"}. Every fifth query of a class is "test". See test/eval/README.md.
-{"id":"exact_01","class":"exact_id","query":"d6c61a35d99e74150d68abcdb181f653","fault":"recommendation-cache-failure","split":"dev"}
-{"id":"exact_02","class":"exact_id","query":"71c746c7ae20062f0336698adce79065","fault":"payment-failure","split":"dev"}
+{"id":"exact_01","class":"exact_id","query":"e74786a7be3304d10f7e50d4ccfc1735","fault":"recommendation-cache-failure","split":"dev"}
+{"id":"exact_02","class":"exact_id","query":"5846466e5f94d171aae7074e1a44a3d7","fault":"payment-failure","split":"dev"}
 {"id":"exact_03","class":"exact_id","query":"catalog.products","fault":"product-catalog-lock-contention","split":"dev"}
-{"id":"exact_04","class":"exact_id","query":"d274d1c1aa93953e28dcdbf68071be53","fault":"recommendation-cache-failure","split":"dev"}
-{"id":"exact_05","class":"exact_id","query":"0e5d5865bae49132adc4b5617f451839","fault":"payment-failure","split":"test"}
+{"id":"exact_04","class":"exact_id","query":"1b774261273a0c576e9c472dbcb4d38a","fault":"recommendation-cache-failure","split":"dev"}
+{"id":"exact_05","class":"exact_id","query":"4a9cf04aafc9de8cf947a280bcf305cd","fault":"payment-failure","split":"test"}
 {"id":"para_01","class":"paraphrase","query":"card charge rejected at checkout, the token was not valid","fault":"payment-failure","split":"dev"}
 {"id":"para_02","class":"paraphrase","query":"recommendations refetching the product list instead of reading it from memory","fault":"recommendation-cache-failure","split":"dev"}
 {"id":"para_03","class":"paraphrase","query":"product catalog is holding an exclusive table lock on its products","fault":"product-catalog-lock-contention","split":"dev"}
