@@ -51,7 +51,9 @@ class CheckOtelDemoSplitTest(unittest.TestCase):
             self.assertEqual(splits, ["dev", "dev", "dev", "dev", "test"], kind)
         faults = json.loads((ROOT / "test" / "eval" / "otel-demo" / "faults.json").read_text(encoding="utf-8"))["faults"]
         self.assertEqual(len(faults), 7)
-        # ad-manual-gc left no line in the capture and the last three faults are not captured yet, so they have no queries.
+        # The query set is still the three faults that had lines in the first capture.
+        # ad-manual-gc, payment-unreachable and cart-failure now have lines but no queries yet;
+        # intl-shipping-slowdown (rare) left no line in this capture.
         without = {"ad-manual-gc", "payment-unreachable", "cart-failure", "intl-shipping-slowdown"}
         self.assertEqual({row["fault"] for row in rows}, {fault["id"] for fault in faults} - without)
 

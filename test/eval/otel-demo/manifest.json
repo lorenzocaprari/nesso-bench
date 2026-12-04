@@ -31,47 +31,68 @@
   },
   "storage": "release",
   "archive": {
-    "name": "otel-demo-faults-v1.tar.gz",
+    "name": "otel-demo-faults-v2.tar.gz",
     "path": null,
-    "url": "https://github.com/lorenzocaprari/nesso-bench/releases/download/data-demo-faults-v1/otel-demo-faults-v1.tar.gz",
-    "sha256": "41b82788b55a1fe87052fc6e69e7da508f5ac44c87ef7e3dfb60e0469da4e2d1",
-    "bytes": 3276989
+    "url": "https://github.com/lorenzocaprari/nesso-bench/releases/download/data-demo-faults-v2/otel-demo-faults-v2.tar.gz",
+    "sha256": "78f33619c90030de23a3fad6402035fcebddd1f45507e011a8449e2ce4b7eaed",
+    "bytes": 8863789
   },
   "windows": [
     {
       "id": "baseline",
       "flag": null,
       "variant": null,
-      "start": "2026-12-02T23:40:52.690193Z",
-      "end": "2026-12-02T23:44:52.690346Z"
+      "start": "2026-12-04T10:49:46.388085Z",
+      "end": "2026-12-04T10:53:46.388239Z"
     },
     {
       "id": "payment-failure",
       "flag": "paymentFailure",
       "variant": "100%",
-      "start": "2026-12-02T23:44:53.743987Z",
-      "end": "2026-12-02T23:46:53.744097Z"
+      "start": "2026-12-04T10:53:47.471336Z",
+      "end": "2026-12-04T10:58:47.471453Z"
     },
     {
       "id": "product-catalog-lock-contention",
       "flag": "productCatalogLockContention",
       "variant": "on",
-      "start": "2026-12-02T23:47:15.864655Z",
-      "end": "2026-12-02T23:49:15.864768Z"
+      "start": "2026-12-04T10:59:09.602717Z",
+      "end": "2026-12-04T11:04:09.602840Z"
     },
     {
       "id": "ad-manual-gc",
       "flag": "adManualGc",
       "variant": "on",
-      "start": "2026-12-02T23:49:38.025606Z",
-      "end": "2026-12-02T23:51:38.025729Z"
+      "start": "2026-12-04T11:04:31.764184Z",
+      "end": "2026-12-04T11:09:31.764304Z"
     },
     {
       "id": "recommendation-cache-failure",
       "flag": "recommendationCacheFailure",
       "variant": "on",
-      "start": "2026-12-02T23:52:00.168231Z",
-      "end": "2026-12-02T23:54:00.168348Z"
+      "start": "2026-12-04T11:09:53.985627Z",
+      "end": "2026-12-04T11:14:53.985744Z"
+    },
+    {
+      "id": "payment-unreachable",
+      "flag": "paymentUnreachable",
+      "variant": "on",
+      "start": "2026-12-04T11:15:15.144276Z",
+      "end": "2026-12-04T11:20:15.144383Z"
+    },
+    {
+      "id": "cart-failure",
+      "flag": "cartFailure",
+      "variant": "100%",
+      "start": "2026-12-04T11:20:37.281682Z",
+      "end": "2026-12-04T11:25:37.281797Z"
+    },
+    {
+      "id": "intl-shipping-slowdown",
+      "flag": "intlShippingSlowdown",
+      "variant": "5sec",
+      "start": "2026-12-04T11:25:59.445264Z",
+      "end": "2026-12-04T11:30:59.445384Z"
     }
   ],
   "load": {
@@ -82,7 +103,7 @@
     "os": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
     "docker": "29.4.2",
     "compose": "5.1.3",
-    "date": "2026-12-02",
+    "date": "2026-12-04",
     "github_actions": true,
     "development_only": true
   },

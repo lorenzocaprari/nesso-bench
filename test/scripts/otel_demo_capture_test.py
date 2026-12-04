@@ -399,10 +399,11 @@ class GateTest(unittest.TestCase):
         result, switches, _ = self.switch("ad-manual-gc", needed=99, gate=0)
         self.assertEqual(switches, ["on"])
 
-    def test_only_the_intl_shipping_fault_is_rare_and_the_new_faults_are_unconfirmed(self) -> None:
+    def test_only_the_intl_shipping_fault_is_rare_and_still_unconfirmed(self) -> None:
         self.assertEqual([fault_id for fault_id, fault in self.faults.items() if fault.get("rare")], ["intl-shipping-slowdown"])
-        for fault_id in ("payment-unreachable", "cart-failure", "intl-shipping-slowdown"):
-            self.assertFalse(self.faults[fault_id]["log_site_confirmed"], fault_id)
+        self.assertTrue(self.faults["payment-unreachable"]["log_site_confirmed"])
+        self.assertTrue(self.faults["cart-failure"]["log_site_confirmed"])
+        self.assertFalse(self.faults["intl-shipping-slowdown"]["log_site_confirmed"])
 
     def test_the_gate_seconds_argument_defaults_to_sixty_and_accepts_zero(self) -> None:
         completed = subprocess.run(

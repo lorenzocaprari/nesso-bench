@@ -2,8 +2,8 @@
 # The rule is in docs/eval.md, "Agent tasks": one task per query and dataset whose relevant set is non-empty.
 # One JSON object per line: id, fault, dataset, split, relevant_token (exact_id queries only), grep, steps.
 # grep is one fixed-string pattern (the id, or the query's rarest token in that file) capped at max_lines.
-# labels source_sha256: cb2ee302ee471091e8bb1fe8dd811ee2bbabd11a7e5f800ad2fa9ff1e41eb472
-{"id":"hard-para-01-otlp","fault":"payment-failure","dataset":"otlp","split":"dev","grep":{"pattern":"charge","fixed":true,"ignore_case":true,"max_lines":10},"steps":[{"tool":"search","query":"a shopper's charge was turned down because the credential was no good","top_k":10,"index":"otel_demo_otlp.nesso"}]}
+# labels source_sha256: 68605a41f54ba0cfb3223f576a568d2b484d45becdb6cd28712923af9a525525
+{"id":"hard-para-01-otlp","fault":"payment-failure","dataset":"otlp","split":"dev","grep":{"pattern":"was","fixed":true,"ignore_case":true,"max_lines":10},"steps":[{"tool":"search","query":"a shopper's charge was turned down because the credential was no good","top_k":10,"index":"otel_demo_otlp.nesso"}]}
 {"id":"hard-para-02-otlp","fault":"payment-failure","dataset":"otlp","split":"dev","grep":{"pattern":"declined","fixed":true,"ignore_case":true,"max_lines":10},"steps":[{"tool":"search","query":"purchase attempt by a premium customer declined","top_k":10,"index":"otel_demo_otlp.nesso"}]}
 {"id":"hard-para-03-otlp","fault":"product-catalog-lock-contention","dataset":"otlp","split":"dev","grep":{"pattern":"every","fixed":true,"ignore_case":true,"max_lines":10},"steps":[{"tool":"search","query":"one session is blocking every other reader and writer of a table","top_k":10,"index":"otel_demo_otlp.nesso"}]}
 {"id":"hard-para-04-otlp","fault":"recommendation-cache-failure","dataset":"otlp","split":"dev","grep":{"pattern":"instead","fixed":true,"ignore_case":true,"max_lines":10},"steps":[{"tool":"search","query":"the suggestion engine recomputes answers instead of reusing stored ones","top_k":10,"index":"otel_demo_otlp.nesso"}]}

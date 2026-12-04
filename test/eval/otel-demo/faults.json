@@ -63,7 +63,7 @@
         "body_regex": "Checkout failed to place order"
       },
       "evidence": "src/checkout/main.go chargeCard dials badAddress:50051 when the flag is on and PlaceOrder returns 'failed to charge card: ...' without logging it; src/frontend/pages/api/checkout.ts logs the failure with logger.error 'Checkout failed to place order' (the codes Unavailable and Internal are not treated as a decline). The checkout service itself writes no line for it",
-      "log_site_confirmed": false
+      "log_site_confirmed": true
     },
     {
       "id": "cart-failure",
@@ -76,7 +76,7 @@
         "body_regex": "Wasn't able to connect to redis"
       },
       "evidence": "src/cart/src/services/CartService.cs EmptyCart uses a second store on badhost:1234 with the flag's probability; src/cart/src/Log.cs logs the connection string at Debug (not emitted at the default Information level) and 'Wasn't able to connect to redis' at Error, which ValkeyCartStore.EnsureRedisConnected writes only when Connect returns a multiplexer that is not connected",
-      "log_site_confirmed": false
+      "log_site_confirmed": true
     },
     {
       "id": "intl-shipping-slowdown",
