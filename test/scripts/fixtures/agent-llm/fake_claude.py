@@ -125,6 +125,8 @@ def main():
         name, arguments = "grep", {"query": query, "files": [path], "top_k": 10}
         if '"body"' in prompt:
             arguments["json_field"] = "body"
+    elif server_name == "xerj":
+        name, arguments = "search", {"query": query}
     else:
         name, arguments = "grep", {"pattern": query, "fixed_string": True, "ignore_case": True}
     calls = []

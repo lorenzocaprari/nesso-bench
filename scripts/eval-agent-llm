@@ -2,7 +2,8 @@
 """Report-only agent benchmark: Claude Code headless (`claude -p`) is the agent under test.
 
     scripts/eval-agent-llm --i-know-this-calls-a-model --claude PATH --binary PATH [--model-dir DIR]
-                           [--model sonnet] [--split dev|test] [--repeat N] [--arm nesso|grep ...]
+                           [--model sonnet] [--split dev|test] [--repeat N] [--arm nesso|grep|xerj ...]
+                           [--xerj-bin PATH | --xerj-url URL]
                            [--build-corpora] [--out report.json] [--markdown report.md]
 
 THIS CALLS A LANGUAGE MODEL. It refuses to run without --i-know-this-calls-a-model, it is never run by
@@ -13,8 +14,11 @@ For each task of the split (the tasks of scripts/eval-agent-tasks) and each arm,
 
   nesso arm  `nesso mcp` (overview, grep, search), with the server's default privacy.
   grep arm   scripts/grep_mcp_server.py: one `grep` tool over the one dataset file.
+  xerj arm   (opt-in) scripts/xerj_mcp_server.py: one `search` tool, BM25 `match` on `text`, over a prebuilt lexical
+             index of the file in a local xerj node that the run starts (--xerj-bin or PATH) or reaches (--xerj-url,
+             loopback only). It is not the official `xerj mcp` server.
 
-Both arms get the same prompt, which differs only in the tool line: the task's natural-language query
+All arms get the same prompt, which differs only in the tool line: the task's natural-language query
 (from the queries file), the path of the dataset file, and the request to end with {"lines": [...]}
 citing at most 10 line numbers. The nesso tool line also names the prebuilt corpus and, for the OTLP
 file, says to pass json_field "body". The prompt holds no label, no fault name, and no task id.
@@ -42,6 +46,7 @@ import importlib.util
 import json
 import os
 import queue
+import shutil
 import signal
 import statistics
 import subprocess
@@ -53,6 +58,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 GREP_SERVER = ROOT / "scripts" / "grep_mcp_server.py"
+XERJ_SERVER = ROOT / "scripts" / "xerj_mcp_server.py"
 CLOCK = time.monotonic
 
 
@@ -71,12 +77,27 @@ def _load_eval_agent_tasks():
     return module
 
 
+def _load_xerj_eval():
+    name = "xerj_eval"
+    if name in sys.modules:
+        return sys.modules[name]
+    path = ROOT / "scripts" / "xerj_eval.py"
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
 eat = _load_eval_agent_tasks()
+xe = _load_xerj_eval()
 UsageError = eat.UsageError
 
 SCHEMA_VERSION = 1
-ARMS = ("nesso", "grep", "nesso-overview")
-# The arms a run covers unless --arm narrows or extends them; nesso-overview is opt-in.
+ARMS = ("nesso", "grep", "nesso-overview", "xerj")
+# The arms a run covers unless --arm narrows or extends them; nesso-overview and xerj are opt-in.
 DEFAULT_ARMS = ("nesso", "grep")
 NESSO_ARMS = ("nesso", "nesso-overview")
 MAX_CITED = 10
@@ -89,7 +110,7 @@ NONDETERMINISM = (
     "The agent is a language model and the CLI exposes no seed or temperature: results vary from run to run. "
     "Read every repeat, not one run."
 )
-SERVER_NAMES = {"nesso": "nesso", "grep": "grep", "nesso-overview": "nesso"}
+SERVER_NAMES = {"nesso": "nesso", "grep": "grep", "nesso-overview": "nesso", "xerj": "xerj"}
 NESSO_TOOLS = ("overview", "grep", "search")
 OVERVIEW_ARM = "nesso-overview"
 STOPS_OK = ("end_turn", "turn_budget")
@@ -111,8 +132,11 @@ Find the log lines that show this problem. When you are done, end your reply wit
 # Prompt and session command
 
 
-def prompt_for(arm: str, query: str, data_file: Path, dataset: str, corpus: Path | None) -> str:
-    """The same text for every arm except the tool line; nesso-overview adds one sentence to the nesso tool line."""
+def prompt_for(arm: str, query: str, data_file: Path, dataset: str, corpus: Path | str | None) -> str:
+    """The same text for every arm except the tool line; nesso-overview adds one sentence to the nesso tool line.
+
+    `corpus` is the path of the nesso corpus (nesso arms) or the name of the xerj index (xerj arm).
+    """
     field = eat.DATASET_JSON_FIELD.get(dataset)
     file_note = f'It is JSON Lines; the text of each log line is in the JSON field "{field}".' if field else "Each line is a log line."
     if arm in NESSO_ARMS:
@@ -123,13 +147,23 @@ def prompt_for(arm: str, query: str, data_file: Path, dataset: str, corpus: Path
             tool_line += f' Pass json_field "{field}" to overview and grep.'
         if arm == OVERVIEW_ARM:
             tool_line += " Call the overview tool first, before any other tool."
+    elif arm == "xerj":
+        tool_line = "Tools: a search tool over this file."
+        if corpus is not None:
+            tool_line += f" The prebuilt index of this file is {corpus}; search runs a BM25 match on the text of each line."
     else:
         tool_line = "Tools: a grep tool over this file (line-numbered matches, patterns are case-sensitive unless told otherwise)."
     return PROMPT_TEMPLATE.format(query=query, path=data_file, file_note=file_note, tool_line=tool_line)
 
 
-def mcp_config(arm: str, binary: str | None, model_dir: str | None, data_file: Path) -> dict:
-    if arm in NESSO_ARMS:
+def mcp_config(
+    arm: str, binary: str | None, model_dir: str | None, data_file: Path, xerj_url: str | None = None, xerj_index: str | None = None
+) -> dict:
+    if arm == "xerj":
+        assert xerj_url is not None and xerj_index is not None
+        args = [str(XERJ_SERVER), "--url", xerj_url, "--index", xerj_index, "--file", str(data_file)]
+        server = {"command": sys.executable, "args": args}
+    elif arm in NESSO_ARMS:
         assert binary is not None
         args = ["mcp"] + (["--model-dir", model_dir] if model_dir else [])
         server = {"command": binary, "args": args}
@@ -140,7 +174,8 @@ def mcp_config(arm: str, binary: str | None, model_dir: str | None, data_file: P
 
 def allowed_tools(arm: str) -> list[str]:
     name = SERVER_NAMES[arm]
-    return [f"mcp__{name}__{tool}" for tool in (NESSO_TOOLS if arm in NESSO_ARMS else ("grep",))]
+    tools = NESSO_TOOLS if arm in NESSO_ARMS else ("search",) if arm == "xerj" else ("grep",)
+    return [f"mcp__{name}__{tool}" for tool in tools]
 
 
 def claude_argv(claude: str, model: str, prompt: str, config_path: Path, arm: str) -> list[str]:
@@ -242,7 +277,7 @@ def returned_lines(arm: str, data_name: str, results: list[tuple[str, list[str]]
             for source, line in eat.rows_of(blocks):
                 if source == data_name:
                     found.add(line)
-        elif name.endswith("__grep"):
+        elif name.endswith(("__grep", "__search")):
             for text in texts:
                 for raw in text.split("\n"):
                     head, colon, _ = raw.partition(":")
@@ -625,6 +660,48 @@ def run(args: argparse.Namespace) -> tuple[dict, bool]:
             if not (args.data_dir / name).is_file():
                 raise UsageError(f"missing corpus {args.data_dir / name} (--build-corpora writes it)")
     version = claude_version(claude)
+    if "xerj" not in arms:
+        return run_sessions(args, arms, entries, inputs, nesso, claude, version, None)
+    xerj_bin = resolve_xerj_binary(args.xerj_bin, args.xerj_url)
+    try:
+        node = xe.XerjNode(binary=xerj_bin, url=args.xerj_url)
+        with node:
+            datasets = {entry["task"]["dataset"]: entry["data_file"] for entry in entries}
+            for dataset, path in sorted(datasets.items()):
+                texts = xe.line_texts(path, eat.DATASET_JSON_FIELD.get(dataset))
+                xe.index_lines(node.url, xe.INDEX_NAMES[dataset], texts)
+            return run_sessions(args, arms, entries, inputs, nesso, claude, version, node)
+    except xe.XerjError as exc:
+        raise UsageError(f"xerj: {exc}") from exc
+
+
+def resolve_xerj_binary(explicit: str | None, url: str | None) -> str | None:
+    """The xerj binary to spawn or to ask for its version; a missing binary and URL is a usage error."""
+    if explicit and url:
+        raise UsageError("--xerj-bin and --xerj-url are mutually exclusive")
+    if explicit:
+        path = Path(explicit)
+        if not path.is_file() or not os.access(path, os.X_OK):
+            raise UsageError(f"xerj binary {explicit} is not an executable file")
+        return str(path.resolve())
+    if url:
+        return None
+    found = shutil.which("xerj")
+    if found is None:
+        raise UsageError("the xerj arm needs a node: pass --xerj-bin or --xerj-url, or put xerj on PATH")
+    return found
+
+
+def run_sessions(
+    args: argparse.Namespace,
+    arms: list[str],
+    entries: list[dict],
+    inputs: dict,
+    nesso: str | None,
+    claude: str,
+    version: str,
+    node,
+) -> tuple[dict, bool]:
     results: list[dict] = []
     any_error = False
     for entry in entries:
@@ -634,13 +711,15 @@ def run(args: argparse.Namespace) -> tuple[dict, bool]:
         per_arm: dict[str, dict] = {}
         for arm in arms:
             runs: list[dict] = []
-            prompt = prompt_for(arm, entry["query"], data_file, task["dataset"], corpus if arm in NESSO_ARMS else None)
+            index = xe.INDEX_NAMES[task["dataset"]]
+            named = corpus if arm in NESSO_ARMS else index if arm == "xerj" else None
+            prompt = prompt_for(arm, entry["query"], data_file, task["dataset"], named)
             for repeat in range(1, args.repeat + 1):
                 with tempfile.TemporaryDirectory(prefix="eval-agent-llm-cwd-") as work, tempfile.TemporaryDirectory(
                     prefix="eval-agent-llm-cfg-"
                 ) as config_dir:
                     config_path = Path(config_dir) / "mcp.json"
-                    config_path.write_text(json.dumps(mcp_config(arm, nesso, args.model_dir, data_file)), encoding="utf-8")
+                    config_path.write_text(json.dumps(mcp_config(arm, nesso, args.model_dir, data_file, node.url if node else None, index)), encoding="utf-8")
                     argv = claude_argv(claude, args.model, prompt, config_path, arm)
                     state, stop, wall, code, raw = run_session(argv, Path(work), args.session_timeout, args.max_turns)
                 record = run_record(arm, state, stop, wall, entry["relevant"], data_file.name, code)
@@ -661,11 +740,14 @@ def run(args: argparse.Namespace) -> tuple[dict, bool]:
             }
         )
     summary = {arm: arm_summary([run_ for task in results for run_ in task["arms"][arm]["runs"]]) for arm in arms}
+    agent = {"client": "Claude Code", "version": version, "model_requested": args.model}
+    if node is not None:
+        agent["xerj_version"] = node.version
     report = {
         "schema_version": SCHEMA_VERSION,
         "development_only": True,
         "report_only": True,
-        "agent": {"client": "Claude Code", "version": version, "model_requested": args.model},
+        "agent": agent,
         "settings": {
             "max_turns": args.max_turns,
             "repeat": args.repeat,
@@ -686,10 +768,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--i-know-this-calls-a-model", action="store_true", dest="gate", help="Required: every session calls a model")
     parser.add_argument("--claude", help="Claude Code binary (default: $CLAUDE_BINARY)")
     parser.add_argument("--binary", help="nesso binary with `nesso mcp` and `nesso index` (default: $NESSO_BINARY)")
+    parser.add_argument("--xerj-bin", help="xerj binary the xerj arm starts as a loopback node (default: xerj on PATH)")
+    parser.add_argument("--xerj-url", help="Base URL of an already running loopback xerj node for the xerj arm (the run indexes into it)")
     parser.add_argument("--model-dir", help="Passed to `nesso mcp --model-dir` and `nesso index --model-dir`")
     parser.add_argument("--model", default=DEFAULT_MODEL, help=f"Model alias or name for --model (default: {DEFAULT_MODEL})")
     parser.add_argument("--split", choices=eat.SPLITS, default=eat.DEFAULT_SPLIT, help="Tasks to run (default: dev; test is read at release only)")
-    parser.add_argument("--arm", action="append", choices=ARMS, help="Arm to run; repeatable (default: nesso and grep; nesso-overview is the nesso arm told to call overview first)")
+    parser.add_argument("--arm", action="append", choices=ARMS, help="Arm to run; repeatable (default: nesso and grep; nesso-overview is the nesso arm told to call overview first; xerj is the lexical xerj search tool)")
     parser.add_argument("--task", action="append", metavar="ID", help="Run only this task; repeatable")
     parser.add_argument("--repeat", type=int, default=1, help="Sessions per task and arm (default: 1)")
     parser.add_argument("--max-turns", type=int, default=DEFAULT_MAX_TURNS, help=f"Assistant turns allowed per session (default: {DEFAULT_MAX_TURNS})")
