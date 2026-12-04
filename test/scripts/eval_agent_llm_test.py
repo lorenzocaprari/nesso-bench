@@ -224,6 +224,45 @@ class Scoring(Workspace):
         self.assertEqual([run["repeat"] for run in runs], [1, 2])
         self.assertEqual(report["settings"]["repeat"], 2)
         self.assertEqual(report["tasks"][0]["arms"]["nesso"]["summary"]["runs"], 2)
+        # The per-task summary stays the existing shape; repeat totals live on the top-level summary.
+        self.assertNotIn("repeats", report["tasks"][0]["arms"]["nesso"]["summary"])
+        summary = report["summary"]["nesso"]
+        self.assertEqual(summary["repeats"], [
+            {"repeat": 1, "found": 1, "calls": 1, "input_total_tokens": 3120, "output_tokens": 45},
+            {"repeat": 2, "found": 1, "calls": 1, "input_total_tokens": 3120, "output_tokens": 45},
+        ])
+        self.assertEqual((summary["mean_found"], summary["min_found"], summary["max_found"]), (1, 1, 1))
+        self.assertEqual((summary["mean_calls"], summary["min_calls"], summary["max_calls"]), (1, 1, 1))
+        self.assertEqual((summary["mean_input_total_tokens"], summary["min_input_total_tokens"], summary["max_input_total_tokens"]), (3120, 3120, 3120))
+        self.assertEqual((summary["mean_output_tokens"], summary["min_output_tokens"], summary["max_output_tokens"]), (45, 45, 45))
+
+    def test_repeats_is_a_synonym_and_summarises_across_tasks(self) -> None:
+        via_repeat = self.report_of(self.run_cli("--repeats", "2"))
+        self.assertEqual(via_repeat["settings"]["repeat"], 2)
+        # Three dev tasks, two arms, two independent sessions each.
+        self.assertEqual(len(self.log_entries()), 12)
+        via_alias_flag = self.report_of(self.run_cli("--repeat", "2"))
+        self.assertEqual(via_alias_flag["settings"]["repeat"], 2)
+        for report in (via_repeat, via_alias_flag):
+            for arm in ("nesso", "grep"):
+                summary = report["summary"][arm]
+                self.assertEqual([run["repeat"] for task in report["tasks"] for run in task["arms"][arm]["runs"]], [1, 2] * 3)
+                self.assertEqual(summary["runs"], 6)
+                self.assertEqual(summary["cited_hit_runs"], 6)
+                self.assertEqual(summary["repeats"], [
+                    {"repeat": 1, "found": 3, "calls": 3, "input_total_tokens": 9360, "output_tokens": 135},
+                    {"repeat": 2, "found": 3, "calls": 3, "input_total_tokens": 9360, "output_tokens": 135},
+                ])
+                self.assertEqual((summary["mean_found"], summary["min_found"], summary["max_found"]), (3, 3, 3))
+                self.assertEqual((summary["mean_calls"], summary["min_calls"], summary["max_calls"]), (3, 3, 3))
+                self.assertEqual(summary["mean_input_total_tokens"], 9360)
+                self.assertEqual(summary["mean_output_tokens"], 135)
+        # Default remains one session per task and arm, with the same additive summary fields.
+        default = self.report_of(self.run_cli())
+        self.assertEqual(default["settings"]["repeat"], 1)
+        self.assertEqual(default["summary"]["nesso"]["repeats"], [
+            {"repeat": 1, "found": 3, "calls": 3, "input_total_tokens": 9360, "output_tokens": 135},
+        ])
 
 
 class Failures(Workspace):
@@ -272,6 +311,7 @@ class Failures(Workspace):
     def test_unknown_task_and_bad_numbers(self) -> None:
         self.assertEqual(self.run_cli("--task", "nope").returncode, 2)
         self.assertEqual(self.run_cli("--repeat", "0").returncode, 2)
+        self.assertEqual(self.run_cli("--repeats", "0").returncode, 2)
         self.assertEqual(self.run_cli("--max-turns", "0").returncode, 2)
 
     def test_missing_claude_binary(self) -> None:
@@ -306,6 +346,9 @@ class SplitsAndReport(Workspace):
         self.assertEqual(markdown.count("median wall s"), 2)
         self.assertNotIn("median input tokens |", markdown)
         self.assertIn("| 3120 |", markdown)
+        self.assertIn("found by repeat", markdown)
+        self.assertIn("input tokens incl. cache mean (min-max)", markdown)
+        self.assertIn("| nesso | 3 | 3 (3-3) | 3 (3-3) | 9360 (9360-9360) | 135 (135-135) |", markdown)
         self.assertIn("vary from run to run", markdown)
 
     def test_same_inputs_same_bytes(self) -> None:
@@ -393,6 +436,41 @@ class Parsing(unittest.TestCase):
         self.assertEqual(list(grep["mcpServers"]), ["grep"])
         self.assertEqual(eal.allowed_tools("grep"), ["mcp__grep__grep"])
         self.assertEqual(eal.allowed_tools("nesso"), ["mcp__nesso__overview", "mcp__nesso__grep", "mcp__nesso__search"])
+
+    def test_arm_repeat_stats(self) -> None:
+        def session(repeat: int, hit: bool, calls: int, inp: int, out: int, tokens: bool = True) -> dict:
+            usage = None if not tokens else {"input": 0, "output": out, "cache_creation": 0, "cache_read": 0, "input_total": inp}
+            return {"repeat": repeat, "cited_hit": hit, "tool_calls": calls, "tokens": usage}
+
+        runs = [
+            session(1, True, 2, 100, 10),
+            session(1, False, 3, 200, 20),
+            session(2, True, 4, 300, 30),
+            session(2, True, 5, 500, 50),
+        ]
+        stats = eal.arm_repeat_stats(runs)
+        self.assertEqual(
+            stats["repeats"],
+            [
+                {"repeat": 1, "found": 1, "calls": 5, "input_total_tokens": 300, "output_tokens": 30},
+                {"repeat": 2, "found": 2, "calls": 9, "input_total_tokens": 800, "output_tokens": 80},
+            ],
+        )
+        self.assertEqual((stats["mean_found"], stats["min_found"], stats["max_found"]), (1.5, 1, 2))
+        self.assertEqual((stats["mean_calls"], stats["min_calls"], stats["max_calls"]), (7, 5, 9))
+        self.assertEqual((stats["mean_input_total_tokens"], stats["min_input_total_tokens"], stats["max_input_total_tokens"]), (550, 300, 800))
+        self.assertEqual((stats["mean_output_tokens"], stats["min_output_tokens"], stats["max_output_tokens"]), (55, 30, 80))
+        missing = eal.arm_repeat_stats([session(1, False, 1, 0, 0, tokens=False), session(2, True, 2, 40, 8)])
+        self.assertEqual(missing["repeats"][0]["input_total_tokens"], 0)
+        self.assertEqual(missing["min_found"], 0)
+        self.assertEqual(missing["max_found"], 1)
+        self.assertEqual(eal.arm_repeat_stats([]), {
+            "repeats": [],
+            "max_calls": 0, "mean_calls": 0, "min_calls": 0,
+            "max_found": 0, "mean_found": 0, "min_found": 0,
+            "max_input_total_tokens": 0, "mean_input_total_tokens": 0, "min_input_total_tokens": 0,
+            "max_output_tokens": 0, "mean_output_tokens": 0, "min_output_tokens": 0,
+        })
 
 
 class OverviewArm(Workspace):
@@ -674,6 +752,8 @@ class NotInCi(unittest.TestCase):
         self.assertIn("--i-know-this-calls-a-model", body)
         self.assertIn("vary from run to run", body)
         self.assertIn("Claude Code", body)
+        self.assertIn("--repeats", body)
+        self.assertIn("schema_version` stays 1", body)
         self.assertIn("scripts/eval-agent-llm", METHOD_DOC.read_text(encoding="utf-8"))
 
 
