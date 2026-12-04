@@ -11,11 +11,15 @@ import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "test" / "scripts" / "fixtures" / "agent-llm"))
+from fake_es import FakeES  # noqa: E402
+
 SCRIPT = ROOT / "scripts" / "eval-agent-llm"
 FIXTURES = ROOT / "test" / "scripts" / "fixtures"
 LLM = FIXTURES / "agent-llm"
 TASKS_FIXTURE = FIXTURES / "agent-tasks"
 FAKE_CLAUDE = LLM / "fake_claude.py"
+FAKE_XERJ = LLM / "fake_xerj.py"
 FAKE_NESSO = TASKS_FIXTURE / "fake_mcp_server.py"
 EVAL_DOC = ROOT / "docs" / "eval.md"
 METHOD_DOC = ROOT / "docs" / "method.md"
@@ -474,6 +478,157 @@ class OverviewArm(Workspace):
         self.assertEqual((summary["overview_calls"], summary["overview_first_runs"], summary["overview_runs"]), (0, 0, 0))
 
 
+class XerjArm(Workspace):
+    def setUp(self) -> None:
+        super().setUp()
+        self.es = FakeES().start()
+        self.addCleanup(self.es.stop)
+
+    def run_xerj(self, *extra: str, nesso: bool = False, mode: str = "ok", arms: tuple[str, ...] = ("xerj",)):
+        """A run that names the fake node; without `nesso` the run has no nesso binary and builds no corpora."""
+        environment = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_BINARY", "NESSO_BINARY", "PATH")}
+        environment.update({"FAKE_CLAUDE_MODE": mode, "FAKE_CLAUDE_LOG": str(self.log), "PATH": os.path.dirname(sys.executable)})
+        arguments = self.base(arms)
+        if not nesso:
+            index = arguments.index("--binary")
+            del arguments[index : index + 2]
+            arguments.remove("--build-corpora")
+        return subprocess.run([sys.executable, str(SCRIPT), *arguments, *extra], capture_output=True, text=True, check=False, env=environment, cwd=self.tmp)
+
+    def entries(self) -> list[dict]:
+        return [entry for entry in self.log_entries() if "violations" in entry]
+
+    def test_the_arm_is_opt_in(self) -> None:
+        report = self.report_of(self.run_cli())
+        self.assertEqual(report["arms"], ["nesso", "grep"])
+        self.assertNotIn("xerj_version", report["agent"])
+        self.assertEqual(eal.DEFAULT_ARMS, ("nesso", "grep"))
+        self.assertIn("xerj", eal.ARMS)
+        self.assertFalse(any("mcp__xerj__" in str(entry) for entry in self.log_entries()))
+
+    def test_a_xerj_only_run_needs_no_nesso_binary_and_indexes_the_files(self) -> None:
+        completed = self.run_xerj("--xerj-url", self.es.url)
+        report = self.report_of(completed)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(report["arms"], ["xerj"])
+        self.assertEqual(report["agent"]["xerj_version"], "unknown")  # an external node and no binary: no version to read
+        self.assertFalse(any(self.data.glob("*.nesso")))
+        self.assertEqual(sorted(self.es.indices), ["nesso-eval-containers", "nesso-eval-otlp"])
+        otlp = self.es.indices["nesso-eval-otlp"]
+        self.assertEqual(otlp["2"], {"line": 2, "text": "Payment request failed. Invalid token."})  # the body, with _id = line
+        containers = self.es.indices["nesso-eval-containers"]
+        raw = (self.data / "otel_demo_containers.log").read_text(encoding="utf-8").split("\n")
+        self.assertEqual(containers["1"], {"line": 1, "text": raw[0]})
+        for run in (item for task in report["tasks"] for item in task["arms"]["xerj"]["runs"]):
+            self.assertEqual(run["tool_counts"], {"search": 1})
+            self.assertEqual(run["unexpected_tools"], [])
+        pay = next(task for task in report["tasks"] if task["id"] == "pay-01-otlp")["arms"]["xerj"]["runs"][0]
+        self.assertTrue(pay["returned_hit"])
+        self.assertTrue(pay["cited_hit"])
+
+    def test_allowed_tools_are_only_the_search_tool_and_the_server_is_configured(self) -> None:
+        self.report_of(self.run_xerj("--xerj-url", self.es.url))
+        entries = self.entries()
+        self.assertEqual(len(entries), 3)
+        for entry in entries:
+            self.assertEqual(entry["violations"], [])
+            argv = entry["argv"]
+            self.assertEqual(argv[argv.index("--allowedTools") + 1], "mcp__xerj__search")
+        self.assertEqual(eal.allowed_tools("xerj"), ["mcp__xerj__search"])
+        config = eal.mcp_config("xerj", None, None, pathlib.Path("/d.log"), "http://127.0.0.1:9", "nesso-eval-bgl")
+        self.assertEqual(
+            config,
+            {"mcpServers": {"xerj": {"command": sys.executable, "args": [str(eal.XERJ_SERVER), "--url", "http://127.0.0.1:9", "--index", "nesso-eval-bgl", "--file", "/d.log"]}}},
+        )
+
+    def test_the_search_calls_reach_the_node_with_the_lexical_match(self) -> None:
+        self.report_of(self.run_xerj("--xerj-url", self.es.url, "--task", "pay-01-otlp"))
+        searches = [body for method, path, body in self.es.requests if path.endswith("/_search")]
+        self.assertEqual(len(searches), 1)
+        self.assertEqual(set(searches[0]), {"size", "query"})
+        self.assertEqual(list(searches[0]["query"]), ["match"])
+        self.assertEqual(list(searches[0]["query"]["match"]), ["text"])
+
+    def test_prompts_differ_only_in_the_tool_line_and_name_the_index(self) -> None:
+        self.report_of(self.run_cli("--task", "pay-01-otlp", "--task", "gc-01-containers", "--xerj-url", self.es.url, arms=("nesso", "grep", "xerj")))
+        prompts: dict[str, list[str]] = {}
+        for entry in self.entries():
+            argv = entry["argv"]
+            arm = argv[argv.index("--allowedTools") + 1].split("__")[1]
+            prompt = argv[argv.index("-p") + 1]
+            for name in PRIVATE_NAMES + ("pay-01", "gc-01", "labels", "relevant", "split", "fault"):
+                self.assertNotIn(name, prompt)
+            prompts.setdefault(arm, []).append(prompt)
+        self.assertEqual(len(prompts["xerj"]), 2)
+        for grep, xerj in zip(prompts["grep"], prompts["xerj"]):
+            differing = [(a, b) for a, b in zip(grep.split("\n"), xerj.split("\n")) if a != b]
+            self.assertEqual(len(differing), 1)
+            self.assertEqual(len(grep.split("\n")), len(xerj.split("\n")))
+            self.assertTrue(differing[0][1].startswith("Tools: a search tool over this file."))
+            self.assertNotIn("first", differing[0][1])
+            self.assertNotIn("json_field", xerj)
+            self.assertNotIn("official", xerj)
+        self.assertIn("nesso-eval-otlp", prompts["xerj"][0])
+        self.assertIn("nesso-eval-containers", prompts["xerj"][1])
+        self.assertIn("BM25", prompts["xerj"][0])
+        self.assertIn('JSON field "body"', prompts["xerj"][0])  # the shared file note stays
+        self.assertNotIn("nesso-eval", prompts["grep"][0])
+
+    def test_missing_binary_and_url_is_a_usage_error(self) -> None:
+        completed = self.run_xerj()
+        self.assertEqual(completed.returncode, 2)
+        self.assertIn("--xerj-bin", completed.stderr)
+        self.assertEqual(completed.stdout, "")
+        self.assertFalse(self.log.exists())
+        self.assertEqual(self.run_xerj("--xerj-bin", str(self.tmp / "absent")).returncode, 2)
+        self.assertEqual(self.run_xerj("--xerj-bin", str(FAKE_XERJ), "--xerj-url", self.es.url).returncode, 2)
+
+    def test_the_url_must_be_loopback(self) -> None:
+        completed = self.run_xerj("--xerj-url", "http://example.com:9200")
+        self.assertEqual(completed.returncode, 2)
+        self.assertIn("localhost", completed.stderr)
+        self.assertFalse(self.log.exists())
+
+    def test_an_unreachable_node_is_a_usage_error(self) -> None:
+        self.assertEqual(self.run_xerj("--xerj-url", "http://127.0.0.1:9").returncode, 2)
+        self.assertFalse(self.log.exists())
+
+    def test_a_spawned_node_is_used_and_its_version_recorded(self) -> None:
+        completed = self.run_xerj("--xerj-bin", str(FAKE_XERJ))
+        report = self.report_of(completed)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(report["agent"]["xerj_version"], "xerj 0.0.0-fake")
+        self.assertTrue(all(run["cited_hit"] or run["returned_hit"] for task in report["tasks"] for run in task["arms"]["xerj"]["runs"]))
+
+    def test_the_xerj_binary_on_path_is_found(self) -> None:
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "xerj").symlink_to(FAKE_XERJ)
+        environment = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_BINARY", "NESSO_BINARY")}
+        environment.update({"PATH": f"{bin_dir}:{os.environ.get('PATH', '')}", "FAKE_CLAUDE_LOG": str(self.log)})
+        arguments = self.base(("xerj",))
+        index = arguments.index("--binary")
+        del arguments[index : index + 2]
+        arguments.remove("--build-corpora")
+        completed = subprocess.run([sys.executable, str(SCRIPT), *arguments, "--task", "pay-01-otlp"], capture_output=True, text=True, check=False, env=environment, cwd=self.tmp)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(json.loads(completed.stdout)["agent"]["xerj_version"], "xerj 0.0.0-fake")
+
+    def test_four_arms_in_one_run(self) -> None:
+        report = self.report_of(self.run_cli("--xerj-url", self.es.url, "--task", "pay-01-otlp", arms=("nesso", "grep", "nesso-overview", "xerj")))
+        self.assertEqual(report["arms"], ["nesso", "grep", "nesso-overview", "xerj"])
+        self.assertEqual(set(report["summary"]), {"nesso", "grep", "nesso-overview", "xerj"})
+
+    def test_returned_lines_accepts_n_colon_text(self) -> None:
+        results = [("mcp__xerj__search", ["3:a\n12:b: c\n[more lines match; showing the first 10]\nno line matched"]), ("other", ["99:x"])]
+        self.assertEqual(eal.returned_lines("xerj", "data.log", results), {3, 12})
+        self.assertEqual(eal.returned_lines("xerj", "data.log", [("mcp__xerj__search", ["0:x\nabc:1"])]), set())
+
+    def test_the_markdown_lists_the_arm(self) -> None:
+        self.report_of(self.run_xerj("--xerj-url", self.es.url, "--task", "pay-01-otlp", "--markdown", str(self.tmp / "r.md")))
+        self.assertIn("| xerj |", (self.tmp / "r.md").read_text(encoding="utf-8"))
+
+
 class HardTasks(unittest.TestCase):
     """The hard task set (test/eval/hard) runs through the same script: every dev task finds its query."""
 
@@ -498,12 +653,16 @@ class HardTasks(unittest.TestCase):
 
 class NotInCi(unittest.TestCase):
     def test_never_wired_into_the_test_runner_or_a_workflow(self) -> None:
-        self.assertNotIn("eval-agent-llm", (ROOT / "scripts" / "test").read_text(encoding="utf-8"))
+        runner = (ROOT / "scripts" / "test").read_text(encoding="utf-8")
+        self.assertNotIn("eval-agent-llm", runner)
+        self.assertNotIn("xerj_mcp_server", runner)
         for path in sorted((ROOT / ".github").rglob("*")) if (ROOT / ".github").exists() else []:
             if path.is_file():
                 text = path.read_text(encoding="utf-8", errors="replace")
                 self.assertNotIn("eval-agent-llm", text, path)
                 self.assertNotIn("grep_mcp_server", text, path)
+                self.assertNotIn("xerj_mcp_server", text, path)
+                self.assertNotIn("xerj_eval", text, path)
 
     def test_docs_place_the_section_after_agent_tasks(self) -> None:
         text = EVAL_DOC.read_text(encoding="utf-8")
