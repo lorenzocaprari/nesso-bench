@@ -127,8 +127,20 @@ def call_tool(params: object, allowed: str) -> dict:
     return {"content": [{"type": "text", "text": text}], "isError": is_error}
 
 
-def answer(message: dict, allowed: str) -> dict | None:
-    """The response to one request, or None for a notification."""
+def answer(
+    message: dict,
+    allowed: object,
+    tool: dict = TOOL,
+    call=None,
+    server_name: str = SERVER_NAME,
+    server_version: str = SERVER_VERSION,
+) -> dict | None:
+    """The response to one request, or None for a notification.
+
+    The tool, its call function, and the server's name default to this server's; scripts/xerj_mcp_server.py
+    reuses the protocol handling with its own.
+    """
+    call = call or call_tool
     if "id" not in message:
         return None
     identifier = message["id"]
@@ -140,15 +152,15 @@ def answer(message: dict, allowed: str) -> dict | None:
         result: dict = {
             "protocolVersion": version,
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
+            "serverInfo": {"name": server_name, "version": server_version},
         }
     elif method == "ping":
         result = {}
     elif method == "tools/list":
-        result = {"tools": [TOOL]}
+        result = {"tools": [tool]}
     elif method == "tools/call":
         try:
-            result = call_tool(params, allowed)
+            result = call(params, allowed)
         except ValueError as exc:
             return {"jsonrpc": "2.0", "id": identifier, "error": {"code": -32602, "message": str(exc)}}
     else:
@@ -161,7 +173,8 @@ def send(payload: dict) -> None:
     sys.stdout.flush()
 
 
-def serve(allowed: str) -> None:
+def serve(allowed: object, handler=None) -> None:
+    handler = handler or answer
     for raw in sys.stdin:
         raw = raw.strip()
         if not raw:
@@ -175,7 +188,7 @@ def serve(allowed: str) -> None:
             identifier = message.get("id") if isinstance(message, dict) else None
             send({"jsonrpc": "2.0", "id": identifier, "error": {"code": -32600, "message": "invalid request"}})
             continue
-        response = answer(message, allowed)
+        response = handler(message, allowed)
         if response is not None:
             send(response)
 
