@@ -2,7 +2,7 @@
 """Report-only agent benchmark: Claude Code headless (`claude -p`) is the agent under test.
 
     scripts/eval-agent-llm --i-know-this-calls-a-model --claude PATH --binary PATH [--model-dir DIR]
-                           [--model sonnet] [--split dev|test] [--repeat N] [--arm nesso|grep|xerj ...]
+                           [--model sonnet] [--split dev|test] [--repeat N | --repeats N] [--arm nesso|grep|xerj ...]
                            [--xerj-bin PATH | --xerj-url URL]
                            [--build-corpora] [--out report.json] [--markdown report.md]
 
@@ -34,7 +34,11 @@ position among the cited lines, whether a relevant line was in a tool result, th
 the tokens of the result's usage (input, output, cache creation, cache read, and input_total, their input side), the bytes of the tool
 results, the wall time, num_turns, the stop reason, and the model ids. There is no cost field. The relevant
 set is the one of scripts/eval-agent-tasks. The CLI has no seed or temperature: results vary from run to
-run, so use --repeat and read every repeat. The report is development-only and report-only, has no
+run, so use --repeat / --repeats and read every repeat. The top-level per-arm summary also has, for each
+repeat, how many tasks cited a relevant line and the sums of tool calls, input_total tokens, and output
+tokens, plus the mean, min, and max of those four quantities across repeats, so a rule such as mean input
+tokens at most X and found at least Y in every repeat can be read off the report. schema_version stays 1:
+those fields are additive. The report is development-only and report-only, has no
 timestamps and no paths, and has sorted keys; wall time is measured, so it is not byte-stable across real runs. No pass bar is set.
 """
 
@@ -610,6 +614,62 @@ def arm_summary(runs: list[dict]) -> dict:
     }
 
 
+def _mean(values: list[int]) -> int | float:
+    if not values:
+        return 0
+    average = statistics.mean(values)
+    return int(average) if average == int(average) else average
+
+
+def repeat_totals(runs: list[dict]) -> list[dict]:
+    """Per-repeat sums across tasks: found (cited a relevant line), tool calls, and tokens."""
+    by_repeat: dict[int, list[dict]] = {}
+    for run in runs:
+        by_repeat.setdefault(run["repeat"], []).append(run)
+    rows: list[dict] = []
+    for number in sorted(by_repeat):
+        group = by_repeat[number]
+        tokens = [run["tokens"] for run in group if run["tokens"] is not None]
+        rows.append(
+            {
+                "calls": sum(run["tool_calls"] for run in group),
+                "found": sum(1 for run in group if run["cited_hit"]),
+                "input_total_tokens": sum(item["input_total"] for item in tokens),
+                "output_tokens": sum(item["output"] for item in tokens),
+                "repeat": number,
+            }
+        )
+    return rows
+
+
+def arm_repeat_stats(runs: list[dict]) -> dict:
+    """Mean, min, and max of the per-repeat totals, and the per-repeat found counts.
+
+    These fields are added only to the top-level per-arm summary. Token sums use input_total
+    (input plus cache), the same quantity as median_input_total_tokens. A session with no usage
+    record contributes 0 to that repeat's token sums.
+    """
+    rows = repeat_totals(runs)
+
+    def values(key: str) -> list[int]:
+        return [row[key] for row in rows]
+
+    def spread(name: str, key: str) -> dict[str, int | float]:
+        series = values(key)
+        return {
+            f"max_{name}": max(series) if series else 0,
+            f"mean_{name}": _mean(series),
+            f"min_{name}": min(series) if series else 0,
+        }
+
+    stats: dict = {"repeats": rows}
+    stats.update(spread("calls", "calls"))
+    stats.update(spread("found", "found"))
+    stats.update(spread("input_total_tokens", "input_total_tokens"))
+    stats.update(spread("output_tokens", "output_tokens"))
+    return stats
+
+
 def render_json(report: dict) -> str:
     return json.dumps(report, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
 
@@ -638,6 +698,19 @@ def render_markdown(report: dict) -> str:
             f"| {arm} | {row['runs']} | {row['cited_hit_runs']} | {row['returned_hit_runs']} | "
             f"{row['median_input_total_tokens']} | {row['median_wall_seconds']} | {row['error_runs']} |"
         )
+    lines += [
+        "",
+        "| arm | found by repeat | found mean (min-max) | calls mean (min-max) | input tokens incl. cache mean (min-max) | output tokens mean (min-max) |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ]
+    for arm in report["arms"]:
+        row = report["summary"][arm]
+        found = ", ".join(str(item["found"]) for item in row["repeats"])
+        found_span = f"{row['mean_found']} ({row['min_found']}-{row['max_found']})"
+        calls_span = f"{row['mean_calls']} ({row['min_calls']}-{row['max_calls']})"
+        input_span = f"{row['mean_input_total_tokens']} ({row['min_input_total_tokens']}-{row['max_input_total_tokens']})"
+        output_span = f"{row['mean_output_tokens']} ({row['min_output_tokens']}-{row['max_output_tokens']})"
+        lines.append(f"| {arm} | {found} | {found_span} | {calls_span} | {input_span} | {output_span} |")
     lines += ["", report["nondeterminism"], "", f"Development-only, report-only run of the {report['split']} split; not a published result.", ""]
     return "\n".join(lines)
 
@@ -739,7 +812,10 @@ def run_sessions(
                 "arms": per_arm,
             }
         )
-    summary = {arm: arm_summary([run_ for task in results for run_ in task["arms"][arm]["runs"]]) for arm in arms}
+    summary = {}
+    for arm in arms:
+        runs = [run_ for task in results for run_ in task["arms"][arm]["runs"]]
+        summary[arm] = {**arm_summary(runs), **arm_repeat_stats(runs)}
     agent = {"client": "Claude Code", "version": version, "model_requested": args.model}
     if node is not None:
         agent["xerj_version"] = node.version
@@ -775,7 +851,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--split", choices=eat.SPLITS, default=eat.DEFAULT_SPLIT, help="Tasks to run (default: dev; test is read at release only)")
     parser.add_argument("--arm", action="append", choices=ARMS, help="Arm to run; repeatable (default: nesso and grep; nesso-overview is the nesso arm told to call overview first; xerj is the lexical xerj search tool)")
     parser.add_argument("--task", action="append", metavar="ID", help="Run only this task; repeatable")
-    parser.add_argument("--repeat", type=int, default=1, help="Sessions per task and arm (default: 1)")
+    parser.add_argument("--repeat", "--repeats", type=int, default=1, metavar="N", help="Independent sessions per task and arm (default: 1); --repeats is a synonym")
     parser.add_argument("--max-turns", type=int, default=DEFAULT_MAX_TURNS, help=f"Assistant turns allowed per session (default: {DEFAULT_MAX_TURNS})")
     parser.add_argument("--session-timeout", type=float, default=DEFAULT_TIMEOUT, help=f"Seconds allowed per session (default: {DEFAULT_TIMEOUT:g})")
     parser.add_argument("--build-corpora", action="store_true", help="Run `nesso index` for the corpora first")
@@ -793,7 +869,7 @@ def main(argv: list[str] | None = None) -> int:
         print("error: this calls a language model; pass --i-know-this-calls-a-model to run it", file=sys.stderr)
         return 2
     if args.repeat < 1 or args.max_turns < 1 or args.session_timeout <= 0 or args.index_timeout <= 0:
-        print("error: --repeat and --max-turns must be at least 1 and timeouts positive", file=sys.stderr)
+        print("error: --repeat / --repeats and --max-turns must be at least 1 and timeouts positive", file=sys.stderr)
         return 2
     try:
         report, any_error = run(args)
