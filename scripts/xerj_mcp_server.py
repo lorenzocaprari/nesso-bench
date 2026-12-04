@@ -25,9 +25,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import grep_mcp_server as protocol  # the JSON-RPC loop; this file sits beside it, so its directory is on sys.path
+
 SERVER_NAME = "xerj-mcp-server"
 SERVER_VERSION = "1"
-PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 DEFAULT_SIZE = 10
 SIZE_LIMIT = 1000
 LINE_CHARS = 2000
@@ -150,57 +151,14 @@ def call_tool(params: object, target: Target) -> dict:
     return {"content": [{"type": "text", "text": text}], "isError": is_error}
 
 
-def answer(message: dict, target: Target) -> dict | None:
-    """The response to one request, or None for a notification."""
-    if "id" not in message:
-        return None
-    identifier = message["id"]
-    method = message.get("method")
-    params = message.get("params")
-    if method == "initialize":
-        asked = params.get("protocolVersion") if isinstance(params, dict) else None
-        version = asked if asked in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0]
-        result: dict = {
-            "protocolVersion": version,
-            "capabilities": {"tools": {}},
-            "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
-        }
-    elif method == "ping":
-        result = {}
-    elif method == "tools/list":
-        result = {"tools": [TOOL]}
-    elif method == "tools/call":
-        try:
-            result = call_tool(params, target)
-        except ValueError as exc:
-            return {"jsonrpc": "2.0", "id": identifier, "error": {"code": -32602, "message": str(exc)}}
-    else:
-        return {"jsonrpc": "2.0", "id": identifier, "error": {"code": -32601, "message": "method not found"}}
-    return {"jsonrpc": "2.0", "id": identifier, "result": result}
-
-
-def send(payload: dict) -> None:
-    sys.stdout.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
-    sys.stdout.flush()
+def handle(message: dict, target: Target) -> dict | None:
+    return protocol.answer(
+        message, target, tool=TOOL, call=call_tool, server_name=SERVER_NAME, server_version=SERVER_VERSION
+    )
 
 
 def serve(target: Target) -> None:
-    for raw in sys.stdin:
-        raw = raw.strip()
-        if not raw:
-            continue
-        try:
-            message = json.loads(raw)
-        except json.JSONDecodeError:
-            send({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}})
-            continue
-        if not isinstance(message, dict) or not isinstance(message.get("method"), str):
-            identifier = message.get("id") if isinstance(message, dict) else None
-            send({"jsonrpc": "2.0", "id": identifier, "error": {"code": -32600, "message": "invalid request"}})
-            continue
-        response = answer(message, target)
-        if response is not None:
-            send(response)
+    protocol.serve(target, handle)
 
 
 def main(argv: list[str] | None = None) -> int:
