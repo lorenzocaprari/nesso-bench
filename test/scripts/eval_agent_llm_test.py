@@ -351,6 +351,15 @@ class SplitsAndReport(Workspace):
         self.assertIn("| nesso | 3 | 3 (3-3) | 3 (3-3) | 9360 (9360-9360) | 135 (135-135) |", markdown)
         self.assertIn("vary from run to run", markdown)
 
+    def test_nesso_format_is_recorded_only_when_set(self) -> None:
+        default = self.report_of(self.run_cli("--task", "pay-01-containers"))
+        self.assertNotIn("nesso_format", default["settings"])
+        self.assertEqual(default["tasks"][0]["arms"]["nesso"]["runs"][0]["tokens_source"], "result")
+        proxied = self.report_of(self.run_cli("--task", "pay-01-containers", "--nesso-format", "json"))
+        self.assertEqual(proxied["settings"]["nesso_format"], "json")
+        run = proxied["tasks"][0]["arms"]["nesso"]["runs"][0]
+        self.assertEqual(run["tool_counts"], default["tasks"][0]["arms"]["nesso"]["runs"][0]["tool_counts"])
+
     def test_same_inputs_same_bytes(self) -> None:
         outputs = []
         for _ in range(2):
@@ -421,6 +430,76 @@ class Parsing(unittest.TestCase):
         self.assertEqual(eal.returned_lines("nesso", "data.log", both_blocks), {4})
         grep = [("mcp__grep__grep", ["3:a\n12:b:c\n[more lines match]"]), ("other", ["99:x"])]
         self.assertEqual(eal.returned_lines("grep", "data.log", grep), {3, 12})
+
+    def test_returned_lines_reads_the_compact_text_block(self) -> None:
+        def nesso(*texts: str) -> set[int]:
+            return eal.returned_lines("nesso", "data.log", [("mcp__nesso__grep", list(texts))])
+
+        self.assertEqual(nesso("== /x/data.log\n12:ERROR db\n40:ERROR db x3"), {12, 40})
+        two = "== /srv/other.log\n7:a\n8:b\n== /x/data.log\n3:c\n== /srv/other.log\n9:d"
+        self.assertEqual(nesso(two), {3})
+        self.assertEqual(nesso("== /x/data.log\n5:x x3"), {5})
+        self.assertEqual(nesso("No matches."), set())
+        self.assertEqual(nesso("== /x/data.log\n5:== not a header\n6:ok"), {5, 6})
+        self.assertEqual(nesso("== /x/data.log\nabc:1\n0:x\nplain"), set())
+        self.assertEqual(nesso("7:no header yet"), set())
+        self.assertEqual(nesso("== /x/data.log\n1:a", "== /y/other.log\n2:b"), {1})
+        json_rows = ['{"source":"/x/data.log","line":4,"text":"a"}', '{"source":"/x/other.log","line":9}']
+        self.assertEqual(nesso(*json_rows), {4})
+
+    def test_tokens_come_from_the_result_or_the_stream(self) -> None:
+        def usage(i: int, o: int, cc: int, cr: int) -> dict:
+            return {"input_tokens": i, "output_tokens": o, "cache_creation_input_tokens": cc, "cache_read_input_tokens": cr}
+
+        def assistant(identifier: str, **counts: int) -> dict:
+            return {"type": "assistant", "message": {"id": identifier, "content": [], "usage": usage(**counts)}}
+
+        state = eal.StreamState()
+        for event in (
+            assistant("a", i=3, o=5, cc=100, cr=1000),
+            assistant("a", i=3, o=5, cc=100, cr=1000),
+            assistant("b", i=1, o=7, cc=10, cr=2000),
+            {"type": "assistant", "message": {"id": "c", "content": []}},
+        ):
+            state.feed(event)
+        self.assertEqual(
+            eal.tokens_of(state),
+            ({"input": 4, "output": 12, "cache_creation": 110, "cache_read": 3000, "input_total": 3114}, "stream"),
+        )
+        state.feed({"type": "result", "usage": usage(i=4, o=40, cc=110, cr=3000)})
+        tokens, source = eal.tokens_of(state)
+        self.assertEqual((source, tokens["input_total"], tokens["output"]), ("result", 3114, 40))
+        self.assertEqual(eal.tokens_of(eal.StreamState()), (None, None))
+        bare = eal.StreamState()
+        bare.feed({"type": "assistant", "message": {"id": "x", "content": []}})
+        self.assertEqual(eal.tokens_of(bare), (None, None))
+
+    def test_run_records_carry_tokens_source(self) -> None:
+        state = eal.StreamState()
+        state.feed({"type": "assistant", "message": {"id": "a", "content": [], "usage": {"input_tokens": 2, "output_tokens": 3}}})
+        cut = eal.run_record("grep", state, "turn_budget", 1.0, set(), "data.log", None)
+        self.assertEqual((cut["tokens_source"], cut["tokens"]["input_total"], cut["tokens"]["output"]), ("stream", 2, 3))
+        state.feed({"type": "result", "usage": {"input_tokens": 9}})
+        done = eal.run_record("grep", state, "end", 1.0, set(), "data.log", 0)
+        self.assertEqual((done["tokens_source"], done["tokens"]["input"]), ("result", 9))
+        none = eal.run_record("grep", eal.StreamState(), "crash", 1.0, set(), "data.log", 3)
+        self.assertEqual((none["tokens_source"], none["tokens"]), (None, None))
+
+    def test_stream_tokens_count_in_the_repeat_sums(self) -> None:
+        tokens = {"input": 1, "output": 2, "cache_creation": 0, "cache_read": 0, "input_total": 50}
+        runs = [{"repeat": 1, "cited_hit": False, "tool_calls": 1, "tokens": tokens, "tokens_source": "stream"}]
+        self.assertEqual(eal.arm_repeat_stats(runs)["repeats"][0]["input_total_tokens"], 50)
+
+    def test_config_with_and_without_the_nesso_format(self) -> None:
+        plain = eal.mcp_config("nesso", "/bin/nesso", "/m", pathlib.Path("/d.log"), nesso_format=None)
+        self.assertEqual(plain["mcpServers"]["nesso"], {"command": "/bin/nesso", "args": ["mcp", "--model-dir", "/m"]})
+        proxied = eal.mcp_config("nesso", "/bin/nesso", None, pathlib.Path("/d.log"), nesso_format="json")["mcpServers"]["nesso"]
+        self.assertEqual(proxied["command"], sys.executable)
+        self.assertEqual(proxied["args"], [str(ROOT / "scripts" / "mcp_format_proxy.py"), "--format", "json", "--", "/bin/nesso", "mcp"])
+        with_dir = eal.mcp_config("nesso-overview", "/bin/nesso", "/m", pathlib.Path("/d.log"), nesso_format="text")
+        self.assertEqual(with_dir["mcpServers"]["nesso"]["args"][-3:], ["mcp", "--model-dir", "/m"])
+        grep = eal.mcp_config("grep", None, None, pathlib.Path("/d.log"), nesso_format="json")
+        self.assertEqual(grep, eal.mcp_config("grep", None, None, pathlib.Path("/d.log")))
 
     def test_query_for_task(self) -> None:
         queries = {"exact_01": {"id": "exact_01", "query": "q", "fault": "f"}}
