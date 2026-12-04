@@ -45,16 +45,14 @@ class CheckOtelDemoSplitTest(unittest.TestCase):
             for line in (ROOT / "test" / "eval" / "otel-demo" / "queries" / "otel_demo.jsonl").read_text(encoding="utf-8").splitlines()
             if line.strip() and not line.startswith("#")
         ]
-        self.assertEqual(len(rows), 15)
+        self.assertEqual(len(rows), 24)
         for kind in ("exact_id", "paraphrase", "cause"):
             splits = [row["split"] for row in rows if row["class"] == kind]
-            self.assertEqual(splits, ["dev", "dev", "dev", "dev", "test"], kind)
+            self.assertEqual(splits, ["dev", "dev", "dev", "dev", "test", "dev", "dev", "dev"], kind)
         faults = json.loads((ROOT / "test" / "eval" / "otel-demo" / "faults.json").read_text(encoding="utf-8"))["faults"]
         self.assertEqual(len(faults), 7)
-        # The query set is still the three faults that had lines in the first capture.
-        # ad-manual-gc, payment-unreachable and cart-failure now have lines but no queries yet;
-        # intl-shipping-slowdown (rare) left no line in this capture.
-        without = {"ad-manual-gc", "payment-unreachable", "cart-failure", "intl-shipping-slowdown"}
+        # intl-shipping-slowdown (rare) left no line in this capture, so it has no queries.
+        without = {"intl-shipping-slowdown"}
         self.assertEqual({row["fault"] for row in rows}, {fault["id"] for fault in faults} - without)
 
     def test_zero_queries_is_valid(self) -> None:

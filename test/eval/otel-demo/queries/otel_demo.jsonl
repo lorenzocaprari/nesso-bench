@@ -5,13 +5,22 @@
 {"id":"exact_03","class":"exact_id","query":"catalog.products","fault":"product-catalog-lock-contention","split":"dev"}
 {"id":"exact_04","class":"exact_id","query":"1b774261273a0c576e9c472dbcb4d38a","fault":"recommendation-cache-failure","split":"dev"}
 {"id":"exact_05","class":"exact_id","query":"4a9cf04aafc9de8cf947a280bcf305cd","fault":"payment-failure","split":"test"}
+{"id":"exact_06","class":"exact_id","query":"c56c0c7a1efd4df86385ea6d3e06f879","fault":"ad-manual-gc","split":"dev"}
+{"id":"exact_07","class":"exact_id","query":"820eec01ed25aadaf5a9fa82478e6d37","fault":"payment-unreachable","split":"dev"}
+{"id":"exact_08","class":"exact_id","query":"4108143daaeccf38ff8fd7b963b8a720","fault":"cart-failure","split":"dev"}
 {"id":"para_01","class":"paraphrase","query":"card charge rejected at checkout, the token was not valid","fault":"payment-failure","split":"dev"}
 {"id":"para_02","class":"paraphrase","query":"recommendations refetching the product list instead of reading it from memory","fault":"recommendation-cache-failure","split":"dev"}
 {"id":"para_03","class":"paraphrase","query":"product catalog is holding an exclusive table lock on its products","fault":"product-catalog-lock-contention","split":"dev"}
 {"id":"para_04","class":"paraphrase","query":"product list answered straight from the cache","fault":"recommendation-cache-failure","split":"dev"}
 {"id":"para_05","class":"paraphrase","query":"payment service warns that a customer's charge attempt was refused","fault":"payment-failure","split":"test"}
+{"id":"para_06","class":"paraphrase","query":"the ad service is forcing a garbage collection on each request","fault":"ad-manual-gc","split":"dev"}
+{"id":"para_07","class":"paraphrase","query":"checkout cannot finish an order because the payment service has no reachable address","fault":"payment-unreachable","split":"dev"}
+{"id":"para_08","class":"paraphrase","query":"the shopping cart cannot reach its backing store","fault":"cart-failure","split":"dev"}
 {"id":"cause_01","class":"cause","query":"why do checkout payments fail for gold loyalty customers","fault":"payment-failure","split":"dev"}
 {"id":"cause_02","class":"cause","query":"why is the recommendation service going back to the catalog so often","fault":"recommendation-cache-failure","split":"dev"}
 {"id":"cause_03","class":"cause","query":"why do product catalog queries stall, something holds a lock on the products table","fault":"product-catalog-lock-contention","split":"dev"}
 {"id":"cause_04","class":"cause","query":"is the recommendation cache broken","fault":"recommendation-cache-failure","split":"dev"}
 {"id":"cause_05","class":"cause","query":"what made orders fail at the payment step","fault":"payment-failure","split":"test"}
+{"id":"cause_06","class":"cause","query":"why is the ad service running a garbage collection so often","fault":"ad-manual-gc","split":"dev"}
+{"id":"cause_07","class":"cause","query":"why can checkout no longer reach the payment service","fault":"payment-unreachable","split":"dev"}
+{"id":"cause_08","class":"cause","query":"why are shoppers unable to read or update their carts","fault":"cart-failure","split":"dev"}
