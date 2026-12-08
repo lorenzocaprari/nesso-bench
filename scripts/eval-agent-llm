@@ -53,9 +53,9 @@ to the first tool result that holds a line of the task's relevant set, read from
 monotonic clock when the line is read from stdout; null when no tool result holds one. It measures retrieval reaching
 the agent, so it is not "cited_hit", which is the agent's final answer citing a relevant line. The summaries give,
 per arm and per repeat, "first_hit_runs" (sessions with a first hit) and "median_first_hit_seconds" (over those
-sessions; null with none). Index time is reported beside it, not in it: with --build-corpora the report has
-"index_build_seconds" with the wall seconds of each `nesso index` per dataset ("nesso") and, for the xerj arm, of
-each bulk indexing into its node ("xerj"). It applies only to arms that read a prebuilt index; the grep arm and
+sessions; null with none). Index time is reported beside it, not in it: the report has "index_build_seconds"
+with the wall seconds of each `nesso index` per dataset ("nesso"; --build-corpora builds nesso corpora only) and,
+whenever the xerj arm runs, of each bulk indexing into its node ("xerj"), with or without --build-corpora. It applies only to arms that read a prebuilt index; the grep arm and
 nesso's own grep tool read the file inside the call. Add it to first_hit_seconds to compare an indexed arm with a
 scan. All of it is additive, schema_version stays 1.
 
