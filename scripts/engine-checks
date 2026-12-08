@@ -35,6 +35,7 @@ import ipaddress
 import json
 import os
 import re
+import secrets
 import shlex
 import shutil
 import signal
@@ -341,6 +342,7 @@ def proc_sampling_works() -> bool:
 
 
 STRACE_CALL = re.compile(r"^(?:\[pid\s+\d+\]\s+|\d+\s+)?(connect|bind|listen|sendto|sendmsg|sendmmsg)\(")
+STRACE_RESUMED_LISTEN = re.compile(r"^(?:\[pid\s+\d+\]\s+|\d+\s+)?<\.\.\. listen resumed>")
 STRACE_V4 = re.compile(r'inet_addr\("([^"]+)"\)')
 STRACE_V6 = re.compile(r'inet_pton\(AF_INET6, "([^"]+)"')
 
@@ -349,6 +351,10 @@ def parse_strace(text: str) -> tuple[bool, bool]:
     """(loopback_listener, outbound_connection) from `strace -f` output of the traced calls."""
     listener = outbound = False
     for line in text.splitlines():
+        if STRACE_RESUMED_LISTEN.match(line):
+            # `strace -f` can split a call into "<unfinished ...>" and "<... resumed>" lines; the return value is on the second.
+            listener = listener or bool(re.search(r"=\s*0\b", line))
+            continue
         call = STRACE_CALL.match(line)
         if call is None:
             continue
@@ -675,6 +681,14 @@ def not_measured_install(reason: str, local) -> dict:
     }
 
 
+def remove_container(runtime: str, name: str) -> None:
+    """Force-remove the named container; a timeout kills only the client, not the container."""
+    try:
+        subprocess.run([runtime, "rm", "-f", name], capture_output=True, check=False, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
 def install_cell(engine: str, args: argparse.Namespace, version: str, query: str, local) -> dict:
     runtime = find_runtime()
     if runtime is None:
@@ -684,8 +698,9 @@ def install_cell(engine: str, args: argparse.Namespace, version: str, query: str
     if engine == "nesso" and not version:
         return not_measured_install("nesso version unknown; pass --nesso-version", local)
     script, labels = container_script(engine, version, query)
+    name = f"engine-checks-{os.getpid()}-{secrets.token_hex(4)}"
     command = [
-        runtime, "run", "--rm",
+        runtime, "run", "--rm", "--name", name,
         "-v", f"{ROOT / 'scripts' / 'install-nesso'}:/repo/scripts/install-nesso:ro",
         "-v", f"{ROOT / 'scripts' / 'install-competitors'}:/repo/scripts/install-competitors:ro",
         "-v", f"{ROOT / 'bench' / 'competitors' / 'diy-faiss.hashes.txt'}:/repo/bench/competitors/diy-faiss.hashes.txt:ro",
@@ -696,6 +711,8 @@ def install_cell(engine: str, args: argparse.Namespace, version: str, query: str
         done = subprocess.run(command, capture_output=True, text=True, check=False, timeout=args.container_timeout)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return not_measured_install(f"container run failed: {type(exc).__name__}", local)
+    finally:
+        remove_container(runtime, name)
     if done.returncode != 0:
         detail = scrub(done.stderr) or f"exit {done.returncode}"
         return not_measured_install(f"container run failed: {detail}", local)

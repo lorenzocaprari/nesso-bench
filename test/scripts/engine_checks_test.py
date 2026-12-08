@@ -119,11 +119,18 @@ FAKE_DOCKER = textwrap.dedent(
     #!/usr/bin/env python3
     import os, sys
     args = sys.argv[1:]
+    if args[:2] == ["rm", "-f"]:
+        with open(os.environ["FAKE_DOCKER_ARGS"] + ".rm", "a") as handle:
+            handle.write(" ".join(args) + "\\n")
+        sys.exit(0)
     with open(os.environ["FAKE_DOCKER_ARGS"], "w") as handle:
         handle.write("\\n".join(args[:-1]))
     if os.environ.get("FAKE_DOCKER_FAIL"):
         sys.stderr.write("cannot connect to the daemon at /var/run/fake.sock\\n")
         sys.exit(125)
+    if os.environ.get("FAKE_DOCKER_HANG"):
+        import time
+        time.sleep(30)
     script = args[-1]
     sizes = {"install-nesso": (111, 222, 3.5), "ripgrep": (333, 444, 1.25), "xerj": (555, 666, 7.0)}
     for marker, (down, installed, seconds) in sizes.items():
@@ -255,6 +262,19 @@ class ParsingTest(unittest.TestCase):
         self.assertEqual(self.mod.parse_strace(v6), (False, True))
         failed_listen = "8 listen(3, 1) = -1 EADDRINUSE\n"
         self.assertEqual(self.mod.parse_strace(failed_listen), (False, False))
+
+    def test_strace_resumed_calls(self) -> None:
+        ok = '9 listen(3, 128 <unfinished ...>\n10 write(1, "x", 1) = 1\n9 <... listen resumed>) = 0\n'
+        self.assertEqual(self.mod.parse_strace(ok), (True, False))
+        tagged = "[pid 9] listen(3, 128 <unfinished ...>\n[pid 9] <... listen resumed>) = 0\n"
+        self.assertEqual(self.mod.parse_strace(tagged), (True, False))
+        failed = "9 listen(3, 1 <unfinished ...>\n9 <... listen resumed>) = -1 EADDRINUSE\n"
+        self.assertEqual(self.mod.parse_strace(failed), (False, False))
+        connect = (
+            '11 connect(6, {sa_family=AF_INET, sin_port=htons(443), sin_addr=inet_addr("192.0.2.9")}, 16 <unfinished ...>\n'
+            "11 <... connect resumed>) = 0\n"
+        )
+        self.assertEqual(self.mod.parse_strace(connect), (False, True))
 
     def test_scrub_removes_absolute_paths(self) -> None:
         text = "first\nerror: nesso binary not found: /home/someone/build/nesso (tried /tmp/x/y)"
@@ -557,6 +577,20 @@ class InstallTest(unittest.TestCase):
                     recorded = fixture.docker_args.read_text()
                     self.assertIn("example.invalid/image", recorded)
                     self.assertIn(":/repo/scripts/install-competitors:ro", recorded)
+
+    def test_container_is_named_and_removed_after_timeout(self) -> None:
+        fixture = Fixture(self)
+        path = tool_path(fixture.directory, {"docker": FAKE_DOCKER})
+        args = self._args(fixture, "--container-image", "example.invalid/image")
+        args.container_timeout = 1
+        with mock.patch.dict(os.environ, fixture.env(path, FAKE_DOCKER_HANG="1"), clear=True):
+            cell = self.mod.install_cell("nesso", args, "0.4.0", "alpha", "not measured")
+        self.assertIn("TimeoutExpired", cell["reason"])
+        recorded = fixture.docker_args.read_text().split("\n")
+        name = recorded[recorded.index("--name") + 1]
+        self.assertTrue(name.startswith("engine-checks-"))
+        removed = pathlib.Path(str(fixture.docker_args) + ".rm").read_text()
+        self.assertEqual(removed.strip(), f"rm -f {name}")
 
     def test_failing_runtime_is_not_measured(self) -> None:
         fixture = Fixture(self)
