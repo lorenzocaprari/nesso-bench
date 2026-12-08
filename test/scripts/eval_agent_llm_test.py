@@ -786,6 +786,296 @@ class XerjArm(Workspace):
         self.assertIn("| xerj |", (self.tmp / "r.md").read_text(encoding="utf-8"))
 
 
+class BuiltinArms(Workspace):
+    """nesso-builtin and builtin: Read, Grep, and Glob, in a sandbox of one neutrally named copy of the data file."""
+
+    ARMS = ("nesso", "nesso-builtin", "builtin")
+
+    def sessions(self) -> dict[str, list[dict]]:
+        found: dict[str, list[dict]] = {}
+        for entry in self.log_entries():
+            argv = entry["argv"]
+            allowed = argv[argv.index("--allowedTools") + 1]
+            arm = "builtin" if argv[argv.index("--tools") + 1] and "--mcp-config" not in argv else (
+                "nesso-builtin" if argv[argv.index("--tools") + 1] else allowed.split("__")[1]
+            )
+            found.setdefault(arm, []).append(entry)
+        return found
+
+    def run_three(self, *extra: str, **kwargs):
+        return self.run_cli("--task", "pay-01-containers", *extra, arms=self.ARMS, **kwargs)
+
+    def test_command_lines(self) -> None:
+        self.report_of(self.run_three())
+        sessions = self.sessions()
+        for entry in sessions["nesso-builtin"] + sessions["builtin"]:
+            self.assertEqual(entry["violations"], [])
+            argv = entry["argv"]
+            self.assertEqual(argv[argv.index("--tools") + 1], "Read,Grep,Glob")
+            self.assertIn("--strict-mcp-config", argv)
+            self.assertEqual(argv[argv.index("--setting-sources") + 1], "")
+            self.assertEqual(argv[argv.index("--permission-mode") + 1], "dontAsk")
+            allowed = argv[argv.index("--allowedTools") + 1].split(",")
+            for banned in ("Bash", "Write", "Edit", "WebFetch", "WebSearch"):
+                self.assertNotIn(banned, allowed)
+                self.assertNotIn(banned, argv[argv.index("--tools") + 1])
+            denied = argv[argv.index("--disallowedTools") + 1].split(",")
+            self.assertIn(f"Read(/{self.data.resolve().as_posix()}/**)", denied)
+            self.assertIn(f"Grep(/{ROOT.as_posix()}/**)", denied)
+        (both,) = sessions["nesso-builtin"]
+        argv = both["argv"]
+        self.assertEqual(argv.count("--mcp-config"), 1)
+        self.assertEqual(
+            argv[argv.index("--allowedTools") + 1].split(","),
+            ["mcp__nesso__overview", "mcp__nesso__grep", "mcp__nesso__search", "Read", "Grep", "Glob"],
+        )
+        (alone,) = sessions["builtin"]
+        self.assertNotIn("--mcp-config", alone["argv"])
+        self.assertEqual(alone["argv"][alone["argv"].index("--allowedTools") + 1], "Read,Grep,Glob")
+        (plain,) = sessions["nesso"]
+        self.assertEqual(plain["argv"][plain["argv"].index("--tools") + 1], "")
+        self.assertNotIn("--disallowedTools", plain["argv"])
+
+    def test_prompts_are_neutral_and_equal_to_the_nesso_prompt_but_for_the_tool_part(self) -> None:
+        self.report_of(self.run_three())
+        sessions = self.sessions()
+        prompts = {arm: entries[0]["argv"][entries[0]["argv"].index("-p") + 1] for arm, entries in sessions.items()}
+        path_of = lambda prompt: re.search(r"The log file is (.+?)\. ", prompt).group(1)  # noqa: E731
+        built = prompts["builtin"]
+        self.assertEqual(prompts["nesso-builtin"].replace(path_of(prompts["nesso-builtin"]), path_of(built)), built)
+        for text in ("nesso", "Nesso", "MCP", "mcp", "server", "Tools:", "overview", "index", "json_field", "tool"):
+            self.assertNotIn(text, built)
+        for name in PRIVATE_NAMES + ("pay-01", "labels", "label", "relevant", "split", "fault", "query", "result"):
+            self.assertNotIn(name, built)
+        self.assertIn("app.log. Each line is a log line.", built)
+        self.assertNotIn("app.nesso", built)
+        self.assertNotIn("corpus", built)
+        lines = prompts["nesso"].split("\n")
+        tool_at = next(number for number, line in enumerate(lines) if line.startswith("Tools: "))
+        without_tools = "\n".join(lines[:tool_at] + lines[tool_at + 2 :])
+        path = re.search(r"The log file is (.+?)\. ", built).group(1)
+        original = re.search(r"The log file is (.+?)\. ", without_tools).group(1)
+        self.assertEqual(without_tools.replace(original, path), built)
+
+    def test_the_prompt_text(self) -> None:
+        path = pathlib.Path("/sandbox/app.log")
+        self.assertEqual(
+            eal.prompt_for("builtin", "the query", path, "containers", None),
+            "You are investigating a log file. A report of the problem says:\n\nthe query\n\n"
+            "The log file is /sandbox/app.log. Each line is a log line.\n\n"
+            'Find the log lines that show this problem. When you are done, end your reply with a final JSON object and nothing after it: {"lines": [<line numbers>]}. Cite at most 10 lines, numbered from 1 as in the file.\n',
+        )
+        otlp = eal.prompt_for("nesso-builtin", "q", pathlib.Path("/s/app.jsonl"), "otlp", pathlib.Path("/c.nesso"))
+        self.assertEqual(otlp, eal.prompt_for("builtin", "q", pathlib.Path("/s/app.jsonl"), "otlp", None))
+        self.assertIn('the text of each log line is in the JSON field "body"', otlp)
+        self.assertNotIn("c.nesso", otlp)
+
+    def test_the_sandbox_holds_exactly_the_log_and_its_corpus(self) -> None:
+        self.report_of(self.run_three("--task", "pay-01-otlp", "--task", "pay-01-containers"))
+        sessions = self.sessions()
+        for arm in ("nesso-builtin", "builtin"):
+            for entry in sessions[arm]:
+                self.assertEqual(entry["violations"], [])
+        listings = {arm: sorted(tuple(sorted(entry["entries"])) for entry in sessions[arm]) for arm in ("nesso-builtin", "builtin")}
+        self.assertEqual(listings["nesso-builtin"], [("app.jsonl", "app.nesso"), ("app.log", "app.nesso")])
+        self.assertEqual(listings["nesso-builtin"], listings["builtin"])  # both arms see identical directories
+
+    def test_the_stage_is_an_index_of_the_neutral_copy_and_holds_no_answers(self) -> None:
+        self.report_of(self.run_three("--task", "pay-01-containers"))
+        stage = eal.sandbox_stage(self.data, "containers")
+        self.assertEqual(sorted(path.name for path in stage.iterdir()), ["app.log", "app.nesso"])
+        self.assertEqual((stage / "app.log").read_bytes(), (self.data / "otel_demo_containers.log").read_bytes())
+        # The fake `nesso index` copies the file it is given, which is the relative neutral copy, not the original.
+        self.assertEqual((stage / "app.nesso").read_bytes(), (stage / "app.log").read_bytes())
+
+    def test_without_build_corpora_the_stage_is_required(self) -> None:
+        environment = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_BINARY", "NESSO_BINARY")}
+
+        def without_build(arm: str):
+            arguments = [a for a in self.base((arm,)) if a != "--build-corpora"]
+            return subprocess.run([sys.executable, str(SCRIPT), *arguments, "--task", "pay-01-containers"], capture_output=True, text=True, check=False, env=environment, cwd=self.tmp)
+
+        missing = without_build("builtin")
+        self.assertEqual(missing.returncode, 2)
+        self.assertIn("--build-corpora", missing.stderr)
+        self.assertFalse(self.log.exists())
+        self.report_of(self.run_cli("--task", "pay-01-containers", arms=("nesso-builtin",)))  # builds the stage
+        again = without_build("nesso-builtin")
+        self.assertEqual(again.returncode, 0, again.stderr)
+
+    def test_make_sandbox(self) -> None:
+        source = self.data / "otel_demo_containers.log"
+        work = self.tmp / "work"
+        work.mkdir()
+        stage = self.tmp / "stage"
+        stage.mkdir()
+        (stage / "app.log").write_bytes(source.read_bytes())
+        (stage / "app.nesso").write_bytes(b"corpus")
+        copies = eal.make_sandbox(work, [stage / "app.log", stage / "app.nesso"])
+        copy = copies[0]
+        self.assertEqual(sorted(item.name for item in work.iterdir()), ["app.log", "app.nesso"])
+        self.assertEqual(copies, [work / "app.log", work / "app.nesso"])
+        (self.tmp / "only").mkdir()
+        self.assertEqual(eal.make_sandbox(self.tmp / "only", [stage / "app.log"]), [self.tmp / "only" / "app.log"])
+        self.assertEqual([item.name for item in (self.tmp / "only").iterdir()], ["app.log"])  # no corpus wanted: only the log
+        self.assertEqual(copy.read_bytes(), source.read_bytes())
+        self.assertTrue(any("label" in path.name for path in self.data.iterdir()))  # the data directory does hold them
+        for name in os.listdir(work):
+            for bad in ("label", "quer", "result", "pay", "gc", "otel", "task"):
+                self.assertNotIn(bad, name)
+        # A hard link or a copy: never a path back into the data directory.
+        self.assertNotIn(str(self.data), str(copy.resolve()))
+
+    def test_make_sandbox_copies_when_a_link_is_impossible(self) -> None:
+        original = os.link
+        os.link = lambda *_: (_ for _ in ()).throw(OSError("cross-device"))
+        self.addCleanup(setattr, os, "link", original)
+        work = self.tmp / "work2"
+        work.mkdir()
+        (self.tmp / "app.log").write_bytes((self.data / "otel_demo_containers.log").read_bytes())
+        (copy,) = eal.make_sandbox(work, [self.tmp / "app.log"])
+        self.assertEqual(copy.read_bytes(), (self.data / "otel_demo_containers.log").read_bytes())
+        self.assertEqual(copy.stat().st_nlink, 1)
+
+    def test_fell_back_and_call_accounting(self) -> None:
+        report = self.report_of(self.run_three())
+        arms = report["tasks"][0]["arms"]
+        (clean,) = arms["nesso-builtin"]["runs"]
+        self.assertIs(clean["fell_back"], False)
+        self.assertEqual((clean["tool_calls"], clean["mcp_calls"], clean["builtin_calls"], clean["builtin_counts"]), (1, 1, 0, {}))
+        (alone,) = arms["builtin"]["runs"]
+        self.assertIsNone(alone["fell_back"])
+        self.assertEqual((alone["tool_calls"], alone["mcp_calls"], alone["builtin_calls"], alone["builtin_counts"]), (1, 0, 1, {"Grep": 1}))
+        self.assertEqual(alone["tool_counts"], {"Grep": 1})
+        self.assertTrue(alone["returned_hit"] and alone["cited_hit"])
+        self.assertEqual(alone["unexpected_tools"], [])
+        self.assertEqual(clean["unexpected_tools"], [])
+        (plain,) = arms["nesso"]["runs"]
+        self.assertIsNone(plain["fell_back"])
+        self.assertIsNone(plain["outside_sandbox"])
+        self.assertEqual(plain["builtin_calls"], 0)
+        for run in (clean, alone):
+            self.assertIs(run["outside_sandbox"], False)
+            self.assertEqual(run["outside_sandbox_calls"], 0)
+
+    def test_a_fallback_is_counted_with_the_other_calls(self) -> None:
+        report = self.report_of(self.run_three(env={"FAKE_CLAUDE_BUILTIN": "Read,Grep"}))
+        arms = report["tasks"][0]["arms"]
+        (run,) = arms["nesso-builtin"]["runs"]
+        self.assertIs(run["fell_back"], True)
+        self.assertEqual((run["tool_calls"], run["mcp_calls"], run["builtin_calls"]), (3, 1, 2))
+        self.assertEqual(run["builtin_counts"], {"Grep": 1, "Read": 1})
+        self.assertEqual(run["tool_counts"], {"Grep": 1, "grep": 1, "Read": 1})
+        self.assertIs(run["outside_sandbox"], False)
+        self.assertGreater(run["tool_result_bytes"], 0)
+        self.assertEqual(run["tokens"]["input_total"], 3120)
+        summary = report["summary"]["nesso-builtin"]
+        self.assertEqual((summary["fell_back_sessions"], summary["sessions"], summary["fallback_share"]), (1, 1, 1.0))
+        self.assertEqual((summary["builtin_calls"], summary["mcp_calls"]), (2, 1))
+        self.assertEqual(summary["repeats"][0]["fallback_share"], 1.0)
+        self.assertEqual(summary["repeats"][0]["calls"], 3)
+        self.assertNotIn("fell_back_sessions", report["summary"]["builtin"])
+        self.assertNotIn("fell_back_sessions", report["summary"]["nesso"])
+        self.assertNotIn("fallback_share", report["summary"]["builtin"]["repeats"][0])
+
+    def test_no_fallback_share_per_repeat(self) -> None:
+        report = self.report_of(self.run_three("--repeat", "2"))
+        summary = report["summary"]["nesso-builtin"]
+        self.assertEqual((summary["fell_back_sessions"], summary["sessions"], summary["fallback_share"]), (0, 2, 0.0))
+        self.assertEqual([(row["fell_back_sessions"], row["sessions"], row["fallback_share"]) for row in summary["repeats"]], [(0, 1, 0.0), (0, 1, 0.0)])
+
+    def test_fallback_share_arithmetic(self) -> None:
+        def session(repeat: int, fell: bool | None) -> dict:
+            return {"repeat": repeat, "cited_hit": True, "tool_calls": 1, "tokens": None, "fell_back": fell}
+
+        runs = [session(1, True), session(1, False), session(1, False), session(2, False), session(2, False), session(2, False)]
+        stats = eal.arm_repeat_stats(runs)
+        self.assertEqual(
+            [(row["fell_back_sessions"], row["sessions"], row["fallback_share"]) for row in stats["repeats"]],
+            [(1, 3, 0.333), (0, 3, 0.0)],
+        )
+        self.assertEqual((stats["fell_back_sessions"], stats["sessions"], stats["fallback_share"]), (1, 6, 0.167))
+        self.assertEqual(eal.fallback_fields([session(1, None)]), {})
+
+    def test_outside_sandbox_is_flagged_in_the_session_record(self) -> None:
+        report = self.report_of(self.run_three(env={"FAKE_CLAUDE_BUILTIN": "Read=/etc/hostname,Glob=../*,Read=app.log,Glob=**/*.log"}))
+        (run,) = report["tasks"][0]["arms"]["nesso-builtin"]["runs"]
+        self.assertIs(run["outside_sandbox"], True)
+        self.assertEqual(run["outside_sandbox_calls"], 2)
+        self.assertEqual(report["summary"]["nesso-builtin"]["outside_sandbox_runs"], 1)
+        self.assertEqual(report["summary"]["builtin"]["outside_sandbox_runs"], 1)  # the fake makes the same calls in every arm
+        self.assertEqual(report["summary"]["nesso"]["outside_sandbox_runs"], 0)
+        alone = self.report_of(self.run_cli("--task", "pay-01-containers", arms=("builtin",), env={"FAKE_CLAUDE_BUILTIN": "Grep=/tmp/elsewhere.log"}))
+        self.assertIs(alone["tasks"][0]["arms"]["builtin"]["runs"][0]["outside_sandbox"], True)
+        text = json.dumps(report)
+        self.assertNotIn("/etc/hostname", text)  # the report holds no paths, only the count
+
+    def test_outside_paths(self) -> None:
+        box = pathlib.Path("/tmp/box")
+        self.assertEqual(eal.outside_paths("Read", {"file_path": "/tmp/box/app.log"}, box), [])
+        self.assertEqual(eal.outside_paths("Read", {"file_path": "app.log"}, box), [])
+        self.assertEqual(eal.outside_paths("Read", {"file_path": "/tmp/box2/app.log"}, box), ["/tmp/box2/app.log"])
+        self.assertEqual(eal.outside_paths("Read", {"file_path": "/tmp/box/../other"}, box), ["/tmp/box/../other"])
+        self.assertEqual(eal.outside_paths("Read", {"file_path": "~/x"}, box), ["~/x"])
+        self.assertEqual(eal.outside_paths("Grep", {"pattern": "/etc/passwd", "path": "/etc"}, box), ["/etc"])
+        self.assertEqual(eal.outside_paths("Grep", {"pattern": "x", "path": "/tmp/box", "glob": "*.log"}, box), [])
+        self.assertEqual(eal.outside_paths("Grep", {"pattern": "x", "glob": "../*.log"}, box), ["../*.log"])
+        self.assertEqual(eal.outside_paths("Glob", {"pattern": "/**/labels*"}, box), ["/**/labels*"])
+        self.assertEqual(eal.outside_paths("Glob", {"pattern": "**/*", "path": "/tmp/box"}, box), [])
+        self.assertEqual(eal.outside_paths("Glob", {"pattern": "/tmp/box/*.log"}, box), [])
+        self.assertEqual(eal.outside_paths("mcp__nesso__grep", {"query": "/etc", "files": ["/tmp/box/app.log", "/data/x.log"]}, box), ["/data/x.log"])
+        self.assertEqual(eal.outside_paths("Read", None, box), [])
+        self.assertEqual(eal.outside_paths("Read", {"file_path": 3}, box), [])
+
+    def test_a_fake_tool_call_outside_the_sandbox_is_flagged(self) -> None:
+        state = eal.StreamState()
+        box = pathlib.Path("/tmp/box")
+        for number, arguments in enumerate(({"file_path": "/tmp/box/app.log"}, {"file_path": "/home/x/labels.json"})):
+            state.feed({"type": "assistant", "message": {"id": f"m{number}", "content": [{"type": "tool_use", "id": f"t{number}", "name": "Read", "input": arguments}]}})
+        record = eal.run_record("builtin", state, "end_turn", 1.0, set(), "app.log", 0, box)
+        self.assertEqual((record["outside_sandbox"], record["outside_sandbox_calls"], record["builtin_calls"]), (True, 1, 2))
+        other = eal.run_record("grep", state, "end_turn", 1.0, set(), "app.log", 0, box)
+        self.assertIsNone(other["outside_sandbox"])
+
+    def test_returned_lines_of_builtin_results(self) -> None:
+        results = [("Grep", ["2:payment failed\n5:again"]), ("Read", ["     3\u2192line\n     4\u2192line"]), ("Glob", ["/x/app.log"])]
+        self.assertEqual(eal.returned_lines("builtin", "app.log", results), {2, 3, 4, 5})
+        both = results + [("mcp__nesso__grep", ["== /x/app.log\n9:x"])]
+        self.assertEqual(eal.returned_lines("nesso-builtin", "app.log", both), {2, 3, 4, 5, 9})
+        self.assertEqual(eal.returned_lines("nesso", "app.log", results), set())
+
+    def test_unexpected_tools(self) -> None:
+        run = self.report_of(self.run_cli("--task", "pay-01-containers", arms=("builtin",), mode="extra_tool"))["tasks"][0]["arms"]["builtin"]["runs"][0]
+        self.assertEqual(run["unexpected_tools"], ["Bash"])
+
+    def test_markdown_lists_the_fallback_table_only_for_builtin_arms(self) -> None:
+        self.report_of(self.run_three("--markdown", str(self.tmp / "r.md"), env={"FAKE_CLAUDE_BUILTIN": "Read"}))
+        markdown = (self.tmp / "r.md").read_text(encoding="utf-8")
+        self.assertIn("fallback share by repeat", markdown)
+        self.assertIn("| nesso-builtin | 1 | 1 | 1.0 | 1 | 1 | 0 |", markdown)
+        self.assertIn("| builtin | 1 | n/a | n/a | 2 | 0 | 0 |", markdown)
+        self.assertNotIn("| nesso | 1 | 1 | 1.0", markdown)
+        self.report_of(self.run_cli("--markdown", str(self.tmp / "plain.md")))
+        self.assertNotIn("fallback", (self.tmp / "plain.md").read_text(encoding="utf-8"))
+
+    def test_build_corpora_covers_the_builtin_arms(self) -> None:
+        self.report_of(self.run_cli("--task", "pay-01-containers", arms=("builtin",)))
+        self.assertTrue((eal.sandbox_stage(self.data, "containers") / "app.nesso").is_file())
+        self.assertFalse((self.data / "otel_demo_containers.nesso").exists())  # the nesso arms' corpus is not built for them
+
+    def test_the_default_arms_are_unchanged(self) -> None:
+        self.assertEqual(eal.DEFAULT_ARMS, ("nesso", "grep"))
+        self.assertEqual(eal.ARMS[-2:], ("nesso-builtin", "builtin"))
+        self.assertEqual(eal.allowed_tools("builtin"), ["Read", "Grep", "Glob"])
+        self.assertIsNone(eal.mcp_config("builtin", None, None, pathlib.Path("/d.log")))
+
+    def test_the_docs_describe_the_arms_and_their_limits(self) -> None:
+        text = EVAL_DOC.read_text(encoding="utf-8")
+        body = text[text.index("### Agent benchmark with a language model") :]
+        for needle in ("nesso-builtin", "`builtin`", "outside_sandbox", "fell_back", "fallback share", "not comparable", "`Read`, `Grep`, and `Glob`"):
+            self.assertTrue(needle in body, needle)
+
+
 class HardTasks(unittest.TestCase):
     """The hard task set (test/eval/hard) runs through the same script: every dev task finds its query."""
 
