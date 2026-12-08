@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "status": "captured",
+  "note": "Inputs of the long-log agent tasks. Nothing is stored in the repository: scripts/fetch-loghub fetches the window by pin and scripts/derive-hard-labels --set long-log assembles build/bench/long-log/. The queries and faults are derived from the symptom queries of test/eval/needles/bgl.jsonl.",
+  "sources": {
+    "bgl": {
+      "dataset": "bgl-loghub2",
+      "window": "3200001:1000000",
+      "log_sha256": "df2665f262c49bc82034541109a3ebeffe51f3ba3a171eedc0830c25fb5c16b2",
+      "labels_sha256": "70b0b19c1f33a06d64a7603e8fc5d4a17057cc704b7ce3da693c9004c2e95704",
+      "license": "CC-BY-4.0 (Loghub 2.0, Zenodo record 8275861)"
+    },
+    "needles": "test/eval/needles/bgl.jsonl"
+  }
+}

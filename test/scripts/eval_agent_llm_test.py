@@ -84,6 +84,11 @@ class Workspace(unittest.TestCase):
         self.assertIn(completed.returncode, (0, 1), completed.stderr)
         return json.loads(completed.stdout)
 
+    @staticmethod
+    def untimed(repeats: list[dict]) -> list[dict]:
+        """The per-repeat rows without the measured first-hit median (its count stays)."""
+        return [{key: value for key, value in row.items() if key != "median_first_hit_seconds"} for row in repeats]
+
     def log_entries(self) -> list[dict]:
         if not self.log.exists():
             return []
@@ -227,9 +232,9 @@ class Scoring(Workspace):
         # The per-task summary stays the existing shape; repeat totals live on the top-level summary.
         self.assertNotIn("repeats", report["tasks"][0]["arms"]["nesso"]["summary"])
         summary = report["summary"]["nesso"]
-        self.assertEqual(summary["repeats"], [
-            {"repeat": 1, "found": 1, "calls": 1, "input_total_tokens": 3120, "output_tokens": 45},
-            {"repeat": 2, "found": 1, "calls": 1, "input_total_tokens": 3120, "output_tokens": 45},
+        self.assertEqual(self.untimed(summary["repeats"]), [
+            {"repeat": 1, "found": 1, "calls": 1, "input_total_tokens": 3120, "output_tokens": 45, "first_hit_runs": 1},
+            {"repeat": 2, "found": 1, "calls": 1, "input_total_tokens": 3120, "output_tokens": 45, "first_hit_runs": 1},
         ])
         self.assertEqual((summary["mean_found"], summary["min_found"], summary["max_found"]), (1, 1, 1))
         self.assertEqual((summary["mean_calls"], summary["min_calls"], summary["max_calls"]), (1, 1, 1))
@@ -249,9 +254,9 @@ class Scoring(Workspace):
                 self.assertEqual([run["repeat"] for task in report["tasks"] for run in task["arms"][arm]["runs"]], [1, 2] * 3)
                 self.assertEqual(summary["runs"], 6)
                 self.assertEqual(summary["cited_hit_runs"], 6)
-                self.assertEqual(summary["repeats"], [
-                    {"repeat": 1, "found": 3, "calls": 3, "input_total_tokens": 9360, "output_tokens": 135},
-                    {"repeat": 2, "found": 3, "calls": 3, "input_total_tokens": 9360, "output_tokens": 135},
+                self.assertEqual(self.untimed(summary["repeats"]), [
+                    {"repeat": 1, "found": 3, "calls": 3, "input_total_tokens": 9360, "output_tokens": 135, "first_hit_runs": 3},
+                    {"repeat": 2, "found": 3, "calls": 3, "input_total_tokens": 9360, "output_tokens": 135, "first_hit_runs": 3},
                 ])
                 self.assertEqual((summary["mean_found"], summary["min_found"], summary["max_found"]), (3, 3, 3))
                 self.assertEqual((summary["mean_calls"], summary["min_calls"], summary["max_calls"]), (3, 3, 3))
@@ -260,8 +265,8 @@ class Scoring(Workspace):
         # Default remains one session per task and arm, with the same additive summary fields.
         default = self.report_of(self.run_cli())
         self.assertEqual(default["settings"]["repeat"], 1)
-        self.assertEqual(default["summary"]["nesso"]["repeats"], [
-            {"repeat": 1, "found": 3, "calls": 3, "input_total_tokens": 9360, "output_tokens": 135},
+        self.assertEqual(self.untimed(default["summary"]["nesso"]["repeats"]), [
+            {"repeat": 1, "found": 3, "calls": 3, "input_total_tokens": 9360, "output_tokens": 135, "first_hit_runs": 3},
         ])
 
 
@@ -348,7 +353,9 @@ class SplitsAndReport(Workspace):
         self.assertIn("| 3120 |", markdown)
         self.assertIn("found by repeat", markdown)
         self.assertIn("input tokens incl. cache mean (min-max)", markdown)
-        self.assertIn("| nesso | 3 | 3 (3-3) | 3 (3-3) | 9360 (9360-9360) | 135 (135-135) |", markdown)
+        self.assertRegex(markdown, r"\| nesso \| 3 \| 3 \| [0-9.]+ \| 3 \(3-3\) \| 3 \(3-3\) \| 9360 \(9360-9360\) \| 135 \(135-135\) \|")
+        self.assertIn("first hit runs by repeat", markdown)
+        self.assertEqual(markdown.count("median first hit s"), 3)
         self.assertIn("vary from run to run", markdown)
 
     def test_nesso_format_is_recorded_only_when_set(self) -> None:
@@ -368,10 +375,16 @@ class SplitsAndReport(Workspace):
             for task in report["tasks"]:
                 for arm in task["arms"].values():
                     for run in arm["runs"]:
-                        run["wall_seconds"] = 0  # the only measured, non-deterministic field ...
-                    arm["summary"]["median_wall_seconds"] = 0  # ... and its median
+                        run["wall_seconds"] = 0  # the measured, non-deterministic fields ...
+                        run["first_hit_seconds"] = 0
+                    arm["summary"]["median_wall_seconds"] = 0  # ... and their medians
+                    arm["summary"]["median_first_hit_seconds"] = 0
             for arm in report["summary"].values():
                 arm["median_wall_seconds"] = 0
+                arm["median_first_hit_seconds"] = 0
+                for repeat in arm["repeats"]:
+                    repeat["median_first_hit_seconds"] = 0
+            report["index_build_seconds"] = 0
             outputs.append(json.dumps(report, sort_keys=True))
         self.assertEqual(outputs[0], outputs[1])
 
@@ -394,6 +407,116 @@ class SplitsAndReport(Workspace):
             self.assertEqual(status, 0)
             outputs.append(out.read_bytes())
         self.assertEqual(outputs[0], outputs[1])
+
+
+class FirstHit(Workspace):
+    """Seconds to the first tool result that holds a relevant line, with the fake claude's delay."""
+
+    def test_the_first_hit_is_after_the_delay_and_within_the_session(self) -> None:
+        report = self.report_of(self.run_cli("--task", "pay-01-containers", env={"FAKE_CLAUDE_DELAY": "0.05"}))
+        for arm in ("nesso", "grep"):
+            run = report["tasks"][0]["arms"][arm]["runs"][0]
+            self.assertGreaterEqual(run["first_hit_seconds"], 0.05, arm)
+            self.assertLessEqual(run["first_hit_seconds"], run["wall_seconds"] + 0.05, arm)
+            summary = report["tasks"][0]["arms"][arm]["summary"]
+            self.assertEqual((summary["first_hit_runs"], summary["median_first_hit_seconds"]), (1, run["first_hit_seconds"]))
+            self.assertEqual(report["summary"][arm]["repeats"][0]["first_hit_runs"], 1)
+
+    def test_a_later_result_gives_a_later_first_hit(self) -> None:
+        quick = self.report_of(self.run_cli("--task", "pay-01-containers", arms=("grep",)))
+        slow = self.report_of(self.run_cli("--task", "pay-01-containers", arms=("grep",), env={"FAKE_CLAUDE_DELAY": "0.3"}))
+        fast = quick["tasks"][0]["arms"]["grep"]["runs"][0]["first_hit_seconds"]
+        late = slow["tasks"][0]["arms"]["grep"]["runs"][0]["first_hit_seconds"]
+        self.assertGreater(late, fast)
+
+    def test_no_relevant_result_is_null_though_the_answer_may_cite(self) -> None:
+        report = self.report_of(self.run_cli("--task", "pay-01-containers", mode="miss"))
+        for arm in ("nesso", "grep"):
+            run = report["tasks"][0]["arms"][arm]["runs"][0]
+            self.assertIsNone(run["first_hit_seconds"])
+            self.assertFalse(run["returned_hit"])
+            summary = report["tasks"][0]["arms"][arm]["summary"]
+            self.assertEqual((summary["first_hit_runs"], summary["median_first_hit_seconds"]), (0, None))
+            self.assertIsNone(report["summary"][arm]["repeats"][0]["median_first_hit_seconds"])
+
+    def test_a_session_without_events_has_no_first_hit(self) -> None:
+        run = eal.run_record("grep", eal.StreamState(), "crash", 1.0, {1}, "data.log", 3)
+        self.assertIsNone(run["first_hit_seconds"])
+
+    def test_the_stamps_are_the_reading_times_and_the_first_relevant_result_wins(self) -> None:
+        def result(identifier: str, text: str) -> dict:
+            return {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": identifier, "content": text}]}}
+
+        state = eal.StreamState()
+        for number, (event, at) in enumerate(
+            [
+                ({"type": "assistant", "message": {"id": "a", "content": [{"type": "tool_use", "id": "t1", "name": "mcp__grep__grep"}]}}, 0.5),
+                (result("t1", "9:not it"), 1.25),
+                ({"type": "assistant", "message": {"id": "b", "content": [{"type": "tool_use", "id": "t2", "name": "mcp__grep__grep"}]}}, 2.0),
+                (result("t2", "4:it"), 3.5),
+                (result("t2", "4:again"), 9.0),
+            ]
+        ):
+            state.feed(event, at)
+        self.assertEqual(state.result_times, [1.25, 3.5, 9.0])
+        self.assertEqual(eal.first_hit_seconds("grep", "data.log", state, {4}), 3.5)
+        self.assertIsNone(eal.first_hit_seconds("grep", "data.log", state, {5}))
+        self.assertEqual(eal.run_record("grep", state, "end_turn", 10.0, {4}, "data.log", 0)["first_hit_seconds"], 3.5)
+
+    def test_summaries_use_the_sessions_that_had_a_first_hit(self) -> None:
+        def session(repeat: int, seconds: float | None) -> dict:
+            return {"repeat": repeat, "cited_hit": False, "tool_calls": 1, "tokens": None, "first_hit_seconds": seconds}
+
+        runs = [session(1, 2.0), session(1, None), session(1, 4.0), session(2, None), session(2, 1.0)]
+        stats = eal.arm_repeat_stats(runs)
+        self.assertEqual([(row["first_hit_runs"], row["median_first_hit_seconds"]) for row in stats["repeats"]], [(2, 3.0), (1, 1.0)])
+        self.assertEqual(eal.median_first_hit(runs), 2.0)
+        self.assertEqual(eal.arm_summary([{**session(1, None), "stop": "end_turn", "is_error": False, "returned_hit": False, "tool_result_bytes": 0, "wall_seconds": 1.0}])["first_hit_runs"], 0)
+        old = {"repeat": 1, "cited_hit": False, "tool_calls": 1, "tokens": None}  # a report from before the field
+        self.assertEqual(eal.arm_repeat_stats([old])["repeats"][0]["first_hit_runs"], 0)
+
+    def test_rows_of_each_arm_are_a_first_hit(self) -> None:
+        def hit(arm: str, name: str, *texts: str) -> float | None:
+            state = eal.StreamState()
+            state.tool_uses["t"] = name
+            state.feed({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t", "content": list_of(texts)}]}}, 0.75)
+            return eal.first_hit_seconds(arm, "data.log", state, {12})
+
+        def list_of(texts: tuple[str, ...]) -> list[dict]:
+            return [{"type": "text", "text": text} for text in texts]
+
+        # nesso main's text rows: <line>:<score>:<text>, the leading integer is the line
+        self.assertEqual(hit("nesso", "mcp__nesso__search", "== /x/data.log\n3:0.91:a\n12:0.87:ERROR db: down x2"), 0.75)
+        self.assertIsNone(hit("nesso", "mcp__nesso__search", "== /x/data.log\n3:0.91:a\n13:12:b"))
+        self.assertEqual(hit("nesso", "mcp__nesso__grep", "== /x/data.log\n12:ERROR db"), 0.75)  # <line>:<text>
+        self.assertEqual(hit("nesso", "mcp__nesso__grep", '{"source":"/x/data.log","line":12,"text":"a"}'), 0.75)  # JSON rows
+        self.assertIsNone(hit("nesso", "mcp__nesso__grep", '{"source":"/x/other.log","line":12}'))
+        self.assertEqual(hit("grep", "mcp__grep__grep", "7:a\n12:b: c"), 0.75)  # the grep arm: <line>:<text>
+        self.assertIsNone(hit("grep", "mcp__grep__grep", "No matches."))
+        self.assertEqual(hit("xerj", "mcp__xerj__search", "12:b\n[more lines match; showing the first 10]"), 0.75)
+        self.assertIsNone(hit("xerj", "mcp__xerj__search", "13:b"))
+
+
+class IndexSeconds(Workspace):
+    def test_corpus_build_seconds_are_per_dataset_and_not_in_the_first_hit(self) -> None:
+        report = self.report_of(self.run_cli())
+        built = report["index_build_seconds"]
+        self.assertEqual(list(built), ["nesso"])
+        self.assertEqual(set(built["nesso"]), {"containers", "otlp"})
+        for seconds in built["nesso"].values():
+            self.assertIsInstance(seconds, float)
+            self.assertGreaterEqual(seconds, 0)
+
+    def test_no_build_no_field(self) -> None:
+        arguments = [argument for argument in self.base(("grep",)) if argument != "--build-corpora"]
+        completed = subprocess.run([sys.executable, str(SCRIPT), *arguments], capture_output=True, text=True, check=False, cwd=self.tmp, env={**os.environ, "FAKE_CLAUDE_MODE": "ok"})
+        self.assertNotIn("index_build_seconds", json.loads(completed.stdout))
+
+    def test_build_corpora_returns_seconds_from_the_clock_it_is_given(self) -> None:
+        eat = eal.eat
+        ticks = iter([10.0, 12.5, 20.0, 20.5])
+        seconds = eat.build_corpora(str(FAKE_NESSO), self.data, {"otel_demo_otlp.nesso": "otlp", "otel_demo_containers.nesso": "containers"}, None, 60.0, lambda: next(ticks))
+        self.assertEqual(seconds, {"containers": 2.5, "otlp": 0.5})
 
 
 class Parsing(unittest.TestCase):
@@ -531,8 +654,8 @@ class Parsing(unittest.TestCase):
         self.assertEqual(
             stats["repeats"],
             [
-                {"repeat": 1, "found": 1, "calls": 5, "input_total_tokens": 300, "output_tokens": 30},
-                {"repeat": 2, "found": 2, "calls": 9, "input_total_tokens": 800, "output_tokens": 80},
+                {"repeat": 1, "found": 1, "calls": 5, "input_total_tokens": 300, "output_tokens": 30, "first_hit_runs": 0, "median_first_hit_seconds": None},
+                {"repeat": 2, "found": 2, "calls": 9, "input_total_tokens": 800, "output_tokens": 80, "first_hit_runs": 0, "median_first_hit_seconds": None},
             ],
         )
         self.assertEqual((stats["mean_found"], stats["min_found"], stats["max_found"]), (1.5, 1, 2))
@@ -756,6 +879,13 @@ class XerjArm(Workspace):
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertEqual(report["agent"]["xerj_version"], "xerj 0.0.0-fake")
         self.assertTrue(all(run["cited_hit"] or run["returned_hit"] for task in report["tasks"] for run in task["arms"]["xerj"]["runs"]))
+
+    def test_the_node_index_seconds_are_per_dataset(self) -> None:
+        report = self.report_of(self.run_xerj("--xerj-url", self.es.url, arms=("xerj", "nesso"), nesso=True))
+        self.assertEqual(set(report["index_build_seconds"]), {"nesso", "xerj"})
+        self.assertEqual(set(report["index_build_seconds"]["xerj"]), {"containers", "otlp"})
+        for run in (run for task in report["tasks"] for run in task["arms"]["xerj"]["runs"]):
+            self.assertNotIn("index", " ".join(run))  # index time is beside first_hit_seconds, not inside a run
 
     def test_the_xerj_binary_on_path_is_found(self) -> None:
         bin_dir = self.tmp / "bin"
@@ -1135,6 +1265,25 @@ class HardTasks(unittest.TestCase):
         self.assertNotIn("json_field", prompt)
         self.assertIn("/x/bgl.nesso", prompt)
         self.assertTrue(bgl["id"].endswith("-bgl"))
+
+
+class LongLogTasks(unittest.TestCase):
+    """The long-log task set (test/eval/long-log) runs through the same script as the hard set."""
+
+    def test_every_long_log_task_has_a_query_a_corpus_and_a_prompt(self) -> None:
+        long_log = ROOT / "test" / "eval" / "long-log"
+        faults = json.loads((long_log / "faults.json").read_text(encoding="utf-8"))["faults"]
+        tasks, _ = eal.eat.collect_tasks([long_log / "tasks" / "long_log_tasks.jsonl"], {item["id"] for item in faults})
+        queries = {query["id"]: query for query in eal.eat.read_queries(long_log / "queries" / "long_log.jsonl")}
+        self.assertEqual({task["split"] for task in tasks}, {"dev"})
+        for task in tasks:
+            self.assertEqual(task["dataset"], "bgl1m")
+            self.assertEqual(eal.query_for_task(task, queries), queries[task["id"].rsplit("-", 1)[0].replace("-", "_")]["query"])
+            self.assertEqual(task["steps"][0]["index"], eal.eat.CORPUS_NAMES["bgl1m"])
+        prompt = eal.prompt_for("nesso", "q", pathlib.Path("/x/BGL.log"), "bgl1m", pathlib.Path("/x/" + eal.eat.CORPUS_NAMES["bgl1m"]))
+        self.assertIn("Each line is a log line.", prompt)
+        self.assertNotIn("json_field", prompt)
+        self.assertEqual(eal.xe.INDEX_NAMES["bgl1m"], "nesso-eval-bgl1m")
 
 
 class NotInCi(unittest.TestCase):

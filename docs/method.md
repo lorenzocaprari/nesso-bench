@@ -460,7 +460,9 @@ report says how many sessions were rerun.
   ranked lines. For nesso the output bytes are compared too.
 - **Install friction.** The number of steps and the downloaded bytes from a clean container to a
   first answer, measured once per engine from the pinned downloads (`scripts/install-nesso`,
-  `scripts/install-competitors`).
+  `scripts/install-competitors`). The container sees only those two scripts and the hash file they
+  read, mounted read-only, plus the dev log. The run counts as not measured if an installer or the
+  first search fails, or if the xerj search returns an HTTP error.
 
 ### Reproducibility
 

@@ -11,7 +11,8 @@ one tools/call from the prompt (an overview call first when the prompt says to c
 
 FAKE_CLAUDE_MODE: ok (default), wrong (cites a line that is not relevant), nojson (no final object), error
 (an is_error result), hang (never answers), flood (assistant turns without end), crash (exit 3, no result),
-extra_tool (init lists a built-in tool), long (cites 12 lines). FAKE_CLAUDE_CITE is a JSON list that overrides
+extra_tool (init lists a built-in tool), long (cites 12 lines), miss (every tool result is "No matches.").
+FAKE_CLAUDE_DELAY is a number of seconds slept before each tool result. FAKE_CLAUDE_CITE is a JSON list that overrides
 the cited lines of mode ok. FAKE_CLAUDE_BUILTIN is a comma list of extra built-in tool calls the session makes
 after its first call (`Read`, `Grep`, `Glob`, each optionally `Tool=ARG` to name a path); the builtin arm
 always makes one Grep over the file.
@@ -188,6 +189,9 @@ def main():
         calls.append((tool, arguments, [text]))
     for number, (call_name, call_arguments, call_texts) in enumerate(calls, start=1):
         emit({"type": "assistant", "message": {"id": f"m{number}", "content": [{"type": "tool_use", "id": f"t{number}", "name": call_name, "input": call_arguments}]}})
+        if MODE == "miss":
+            call_texts = ["No matches."]
+        time.sleep(float(os.environ.get("FAKE_CLAUDE_DELAY", "0")))
         blocks = [{"type": "text", "text": text} for text in call_texts]
         emit({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": f"t{number}", "content": blocks}]}})
     print("not json: a stray line")

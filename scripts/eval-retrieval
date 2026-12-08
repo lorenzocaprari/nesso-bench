@@ -898,18 +898,24 @@ def run_command(
     ok_codes: frozenset[int] = frozenset({0}),
     cwd: Path | None = None,
     env: dict[str, str] | None = None,
+    capture_bytes: bool = False,
 ) -> subprocess.CompletedProcess[str]:
+    """Run command. With capture_bytes, the result also carries the undecoded output as stdout_bytes."""
     try:
         completed = subprocess.run(
             command,
             capture_output=True,
-            text=True,
+            text=not capture_bytes,
             check=False,
             cwd=cwd,
             env=env,
         )
     except OSError as exc:
         raise SystemExit(f"error: failed to run {label}: {exc}") from exc
+    if capture_bytes:
+        completed.stdout_bytes = completed.stdout
+        completed.stdout = completed.stdout.decode("utf-8", errors="replace")
+        completed.stderr = completed.stderr.decode("utf-8", errors="replace")
     if completed.returncode not in ok_codes:
         detail = completed.stderr.strip() or completed.stdout.strip() or f"exit {completed.returncode}"
         raise SystemExit(f"error: {label} failed: {detail}")

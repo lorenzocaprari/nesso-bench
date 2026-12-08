@@ -1,0 +1,29 @@
+# Queries of the long-log agent tasks: the symptom queries of test/eval/needles/bgl.jsonl, all dev.
+# Written by `scripts/derive-hard-labels --write-long-log-inputs`; do not edit by hand.
+{"class":"symptom","datasets":["bgl1m"],"fault":"APPCHILD","id":"appchild_sym","query":"job launcher could not fork helpers while loading the topology layout","split":"dev"}
+{"class":"symptom","datasets":["bgl1m"],"fault":"APPRES","id":"appres_sym","query":"the far end abruptly tore down the I/O daemon's network session","split":"dev"}
+{"class":"symptom","datasets":["bgl1m"],"fault":"APPSEV","id":"appsev_sym","query":"job load request broke because the network path was cut","split":"dev"}
+{"class":"symptom","datasets":["bgl1m"],"fault":"APPTO","id":"appto_sym","query":"I/O daemon gave up waiting for the front-end host to answer","split":"dev"}
+{"class":"symptom","datasets":["bgl1m"],"fault":"APPTORUS","id":"apptorus_sym","query":"unrecoverable fault on the 3D mesh network between compute chips","split":"dev"}
+{"class":"symptom","datasets":["bgl1m"],"fault":"KERNDTLB","id":"kerndtlb_sym","query":"processor address translation cache fault","split":"dev"}
+{"class":"symptom","datasets":["bgl1m"],"fault":"KERNEXT","id":"kernext_sym","query":"collective network delivered a message nobody was listening for","split":"dev"}
+{"class":"symptom","datasets":["bgl1m"],"fault":"KERNMC","id":"kernmc_sym","query":"CPU hardware self-test tripped on a cache fault","split":"dev"}
+{"class":"symptom","datasets":["bgl1m"],"fault":"KERNMICRO","id":"kernmicro_sym","query":"boot firmware loader hit a failed sanity check","split":"dev"}
+{"class":"symptom","datasets":["bgl1m"],"fault":"KERNMNT","id":"kernmnt_sym","query":"I/O node could not attach a disk volume at startup","split":"dev"}
+{"class":"symptom","datasets":["bgl1m"],"fault":"KERNMNTF","id":"kernmntf_sym","query":"parallel cluster storage could not be attached on an I/O node","split":"dev"}
+{"class":"symptom","datasets":["bgl1m"],"fault":"KERNNOETH","id":"kernnoeth_sym","query":"network cable unplugged or the NIC lost carrier","split":"dev"}
+{"class":"symptom","datasets":["bgl1m"],"fault":"KERNPAN","id":"kernpan_sym","query":"operating system core crashed and halted the node","split":"dev"}
+{"class":"symptom","datasets":["bgl1m"],"fault":"KERNPOW","id":"kernpow_sym","query":"electrical supply was switched off for a board","split":"dev"}
+{"class":"symptom","datasets":["bgl1m"],"fault":"KERNPROG","id":"kernprog_sym","query":"processor trapped on an illegal instruction","split":"dev"}
+{"class":"symptom","datasets":["bgl1m"],"fault":"KERNREC","id":"kernrec_sym","query":"collective network got a message of an unexpected kind","split":"dev"}
+{"class":"symptom","datasets":["bgl1m"],"fault":"KERNRTSP","id":"kernrtsp_sym","query":"runtime crashed and froze the compute job","split":"dev"}
+{"class":"symptom","datasets":["bgl1m"],"fault":"KERNSERV","id":"kernserv_sym","query":"board needs a technician because its supply health indicator went down","split":"dev"}
+{"class":"symptom","datasets":["bgl1m"],"fault":"KERNSOCK","id":"kernsock_sym","query":"monitoring loop lost its inter-process connection","split":"dev"}
+{"class":"symptom","datasets":["bgl1m"],"fault":"KERNSTOR","id":"kernstor_sym","query":"processor faulted on a bad memory access","split":"dev"}
+{"class":"symptom","datasets":["bgl1m"],"fault":"KERNTERM","id":"kernterm_sym","query":"compute node OS was shut down by the runtime with an error code","split":"dev"}
+{"class":"symptom","datasets":["bgl1m"],"fault":"LINKBLL","id":"linkbll_sym","query":"could not wipe a port on the interconnect switch board","split":"dev"}
+{"class":"symptom","datasets":["bgl1m"],"fault":"LINKIAP","id":"linkiap_sym","query":"link training on the interconnect switch did not complete","split":"dev"}
+{"class":"symptom","datasets":["bgl1m"],"fault":"LINKPAP","id":"linkpap_sym","query":"lane alignment check on the interconnect switch went wrong","split":"dev"}
+{"class":"symptom","datasets":["bgl1m"],"fault":"MASABNORM","id":"masabnorm_sym","query":"central job-control database service died unexpectedly","split":"dev"}
+{"class":"symptom","datasets":["bgl1m"],"fault":"MMCS","id":"mmcs_sym","query":"control system saw a severe level-3 cache fault","split":"dev"}
+{"class":"symptom","datasets":["bgl1m"],"fault":"MONPOW","id":"monpow_sym","query":"monitoring found a broken or absent supply unit on a board","split":"dev"}
