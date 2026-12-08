@@ -3,7 +3,7 @@
 
     scripts/dev-scorecard --nesso-binary PATH --nesso-model-dir DIR [--out DIR]
                           [--i-know-this-calls-a-model | --no-model] [--phases LIST] [--redo LIST]
-                          [--sets standard,hard,long-log] [--dev] [--dry-run]
+                          [--profile {full,lean}] [--sets standard,hard,long-log] [--dev] [--dry-run]
     scripts/dev-scorecard --nesso-version 0.3.1 [...]     a pinned release (scripts/install-nesso)
     scripts/dev-scorecard --check-dev-split DIR           check an existing folder; exit 1 on findings
 
@@ -30,6 +30,16 @@ Phases (a name is `group` or `group.detail`; --phases and --redo take names or g
                        Opus, 1 repeat, arms nesso and grep ("mcp") on the hard set only; Sonnet, 3 repeats, arms
                        nesso-builtin and builtin ("builtin") on the standard and hard sets.
 
+Profiles (--profile, default full). full is the plan above. lean is a first pass with fewer model sessions: the
+model phases (agent-llm.*) run Sonnet with 1 repeat, arms nesso, grep, xerj on the standard and hard sets only, and
+the fallback arms nesso-builtin and builtin, Sonnet, 1 repeat, on the standard set only. There is no Opus phase and
+no long-log model phase. The no-model phases (retrieval, retrieval-otel-demo, engine-checks, and agent-tasks.<set> on
+all three sets) are the same in both profiles. --sets, --repeats, --opus-repeats, --opus-sets, --fallback-sets,
+--mcp-arms, --opus-arms and --fallback-arms shape the full profile; with --profile lean they are an error, so that a
+lean run is always the lean plan (narrow it with --phases or --no-model). --dry-run prints the language-model
+sessions of each phase (dev tasks x arms x repeats; 0 without a model) and the totals for the whole plan and for the
+selected phases.
+
 Sets: standard (OpenTelemetry demo), hard, long-log (BGL 1,000,000-line window). Model aliases, sets, arms,
 and repeats are options (see --help). The inputs are prepared as docs/eval.md says; before a phase the runner
 checks they exist and, if not, fails that phase naming the command that prepares it. Only the pinned competitor
@@ -40,7 +50,8 @@ and model. Nothing is downloaded or installed by --dry-run.
 Output layout under --out (default results/dev-scorecard/<nesso -V output, path-safe>/); every JSON file the
 runner writes itself carries "development_only": true
 
-  report.json          index of the run: schema_version 1, sorted keys, no timestamps, no absolute paths. nesso
+  report.json          index of the run: schema_version 1, sorted keys, no timestamps, no absolute paths. profile
+                       (full or lean) and model_phases (sets, arms, repeats per model group). nesso
                        identity (-V output, binary sha256, model digests), nesso-bench commit, tool versions,
                        settings (sets, arms, models, repeats, max turns, session timeout, PYTHONHASHSEED=0),
                        per phase its outcome and the relative paths of its sub-reports, devSplitGuard, and
@@ -49,7 +60,10 @@ runner writes itself carries "development_only": true
   status.json          one entry per phase: name, group, outcome (ok, failed, timeout, skipped, usage_limit),
                        reason, wall_seconds, exit_code, argv (paths relative or placeholders), outputs, log;
                        plus devSplitGuard. A rerun skips an ok phase whose outputs exist and whose argv is
-                       unchanged; --redo PHASES forces it.
+                       unchanged; --redo PHASES forces it. Also profile and model_phases, as in report.json. A phase
+                       of an earlier run that the current plan does not have (another profile, other options) is kept
+                       with the outcome "not in profile": its files stay on disk, it is never reused as ok, and the
+                       renderer lists its agent reports apart from the current profile. Switching back runs it again.
   logs/<phase>.log     stdout and stderr of each phase
   retrieval/           scripts/scorecard output: machine.json, status.json, raw/<suite>/<group>.json and .log,
                        merged/<suite>.json
@@ -114,6 +128,12 @@ TIMEOUT_HOURS = {"retrieval": 72.0}
 DEFAULT_TIMEOUT_HOURS = 24.0
 LONG_LOG_INDEX_TIMEOUT = 10800.0
 CORPUS_MARKER = ".dev-scorecard-corpora"
+PROFILES = ("full", "lean")
+NOT_IN_PROFILE = "not in profile"
+# --profile lean fixes the model phases; these options shape them for full and are refused with lean.
+LEAN_REFUSED = ("--sets", "--repeats", "--opus-repeats", "--opus-sets", "--fallback-sets", "--mcp-arms", "--opus-arms", "--fallback-arms")
+LEAN_MODEL_SETS = ("standard", "hard")
+LEAN_FALLBACK_SETS = ("standard",)
 # What Claude Code prints, and the stream marks, when a plan's usage limit stops a session.
 USAGE_LIMIT_TEXT = re.compile(r"usage limit|hit your limit|limit reached|rate.?limit", re.IGNORECASE)
 NO_SEED_NOTE = (
@@ -251,6 +271,7 @@ class Phase:
     needs_claude: bool = False
     corpus_set: str | None = None
     detail: dict = field(default_factory=dict)
+    sessions: int = 0  # language-model sessions: dev tasks x arms x repeats; 0 without a model
 
 
 @dataclass
@@ -280,6 +301,8 @@ class Config:
     session_timeout: float
     index_timeout: float | None
     timeout_hours: float | None
+    profile: str = "full"
+    mcp_sets: list[str] | None = None  # sets of the Sonnet MCP runs; None means every set in `sets`
 
     def model_alias(self, model: str) -> str:
         return self.sonnet_model if model == "sonnet" else self.opus_model
@@ -346,7 +369,7 @@ def build_plan(cfg: Config) -> list[Phase]:
             (f"agent-tasks/{name}.json", f"agent-tasks/{name}.md"), needs=needs, corpus_set=name,
         ))
     runs: list[tuple[str, str, str, list[str], int]] = []  # set, model, group, arms, repeats
-    for name in cfg.sets:
+    for name in cfg.sets if cfg.mcp_sets is None else cfg.mcp_sets:
         runs.append((name, "sonnet", "mcp", cfg.mcp_arms, cfg.repeats))
     for name in cfg.opus_sets:
         if name in cfg.sets:
@@ -386,6 +409,7 @@ def build_plan(cfg: Config) -> list[Phase]:
             (f"agent-llm/{stem}.json", f"agent-llm/{stem}.md"), needs=needs, llm=True,
             tools=("xerj",) if "xerj" in arms else (), needs_claude=True, corpus_set=name,
             detail={"set": name, "model": alias, "arms": list(arms), "repeats": repeats},
+            sessions=dev_task_count(name) * len(arms) * repeats,
         ))
     return phases
 
@@ -606,8 +630,19 @@ def load_status(out: Path) -> dict[str, dict]:
     return {entry["name"]: entry for entry in data.get("phases", []) if isinstance(entry, dict) and "name" in entry}
 
 
-def write_status(out: Path, plan: list[Phase], entries: dict[str, dict], guard: dict | None) -> None:
-    status: dict = {"development_only": True, "phases": [entries[phase.name] for phase in plan if phase.name in entries]}
+def not_in_plan(plan: list[Phase], entries: dict[str, dict]) -> list[dict]:
+    """Entries of earlier runs that the current plan does not have, by name."""
+    names = {phase.name for phase in plan}
+    return [entries[name] for name in sorted(entries) if name not in names]
+
+
+def write_status(out: Path, plan: list[Phase], entries: dict[str, dict], guard: dict | None, cfg: Config) -> None:
+    status: dict = {
+        "development_only": True,
+        "model_phases": model_phases_of(cfg),
+        "phases": [entries[phase.name] for phase in plan if phase.name in entries] + not_in_plan(plan, entries),
+        "profile": cfg.profile,
+    }
     if guard is not None:
         status["devSplitGuard"] = guard
     (out / "status.json").write_text(dump(status), encoding="utf-8")
@@ -660,6 +695,20 @@ def run_phase(phase: Phase, cfg: Config, env: dict[str, str], previous: dict | N
     return entry
 
 
+def model_phases_of(cfg: Config) -> dict:
+    """The effective settings of each model group: its sets, arms, and repeats (no sets: the group does not run)."""
+    mcp_sets = cfg.sets if cfg.mcp_sets is None else cfg.mcp_sets
+    groups = {
+        "sonnet": (mcp_sets, cfg.mcp_arms, cfg.repeats),
+        "opus": ([name for name in cfg.opus_sets if name in cfg.sets], cfg.opus_arms, cfg.opus_repeats),
+        "fallback": ([name for name in cfg.fallback_sets if name in cfg.sets], cfg.fallback_arms, cfg.repeats),
+    }
+    return {
+        group: {"arms": list(arms) if sets else [], "repeats": repeats if sets else 0, "sets": list(sets)}
+        for group, (sets, arms, repeats) in groups.items()
+    }
+
+
 def settings_of(cfg: Config) -> dict:
     return {
         "arms": {"fallback": cfg.fallback_arms, "mcp": cfg.mcp_arms, "opus": cfg.opus_arms},
@@ -708,6 +757,11 @@ def build_report(cfg: Config, plan: list[Phase], entries: dict[str, dict], ident
             item["usage_limit_sessions"] = entry.get("usage_limit_sessions", 0)
             item.update(phase.detail)
         phases.append(item)
+    for entry in not_in_plan(plan, entries):
+        phases.append({
+            "name": entry["name"], "group": entry.get("group"), "outcome": entry.get("outcome"),
+            "reason": entry.get("reason"), "sub_reports": entry.get("outputs", []),
+        })
     return {
         "schema_version": SCHEMA_VERSION,
         "development_only": True,
@@ -717,11 +771,13 @@ def build_report(cfg: Config, plan: list[Phase], entries: dict[str, dict], ident
             "model": ident.get("nessoModel"),
             "version_output": ident.get("nessoVersionOutput"),
         },
+        "model_phases": model_phases_of(cfg),
         "nesso_bench": {"commit": machine.get("nessoBenchCommit"), "dirty": machine.get("nessoBenchDirty")},
+        "profile": cfg.profile,
         "tools": versions,
         "settings": settings_of(cfg),
         "phases": phases,
-        "usage_limit_sessions": sum(item.get("usage_limit_sessions", 0) for item in phases),
+        "usage_limit_sessions": sum(item.get("usage_limit_sessions", 0) for item in phases if item["outcome"] != NOT_IN_PROFILE),
         "devSplitGuard": guard,
     }
 
@@ -756,7 +812,10 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--redo", help="Comma-separated phase names or groups to rerun even if ok (or all)")
     parser.add_argument(GATE, action="store_true", dest="gate", help="Allow the language-model phases (forwarded to eval-agent-llm)")
     parser.add_argument("--dev", action="store_true", help="Passed to scripts/scorecard: allow WSL, a busy machine, or local changes")
-    parser.add_argument("--sets", default=",".join(SET_NAMES), help="Agent sets: standard, hard, long-log (default: all three)")
+    parser.add_argument("--profile", choices=PROFILES, default="full",
+                        help="full (default) or lean: Sonnet, 1 repeat, nesso/grep/xerj on standard and hard, fallback arms on standard, "
+                             "no Opus and no long-log model sessions; shaping options are refused with lean")
+    parser.add_argument("--sets", default=None, help="Agent sets: standard, hard, long-log (default: all three)")
     parser.add_argument("--suites", default=",".join(RETRIEVAL_SUITES), help="Retrieval suites for scripts/scorecard")
     parser.add_argument("--retrieval-repeat", type=int, help="scorecard --repeat, for a smoke run")
     parser.add_argument("--memory-max", help="scorecard --memory-max (default: its own)")
@@ -765,13 +824,13 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--container-image", help="Image for the install check of scripts/engine-checks")
     parser.add_argument("--sonnet-model", default="sonnet", help="Model alias of the Sonnet runs (default sonnet)")
     parser.add_argument("--opus-model", default="opus", help="Model alias of the Opus runs (default opus)")
-    parser.add_argument("--repeats", type=int, default=3, help="Sessions per task and arm for Sonnet (default 3)")
-    parser.add_argument("--opus-repeats", type=int, default=1, help="Sessions per task and arm for Opus (default 1)")
-    parser.add_argument("--opus-sets", default="hard", help="Sets the Opus runs cover (default hard; empty for none)")
-    parser.add_argument("--fallback-sets", default="standard,hard", help="Sets the fallback arms run on (default standard,hard; empty for none)")
-    parser.add_argument("--mcp-arms", default=",".join(ARM_GROUPS["mcp"]), help="Arms of the Sonnet MCP runs")
-    parser.add_argument("--opus-arms", default=",".join(OPUS_ARMS), help="Arms of the Opus runs")
-    parser.add_argument("--fallback-arms", default=",".join(ARM_GROUPS["builtin"]), help="Arms of the fallback runs")
+    parser.add_argument("--repeats", type=int, default=None, help="Sessions per task and arm for Sonnet (default 3)")
+    parser.add_argument("--opus-repeats", type=int, default=None, help="Sessions per task and arm for Opus (default 1)")
+    parser.add_argument("--opus-sets", default=None, help="Sets the Opus runs cover (default hard; empty for none)")
+    parser.add_argument("--fallback-sets", default=None, help="Sets the fallback arms run on (default standard,hard; empty for none)")
+    parser.add_argument("--mcp-arms", default=None, help="Arms of the Sonnet MCP runs")
+    parser.add_argument("--opus-arms", default=None, help="Arms of the Opus runs")
+    parser.add_argument("--fallback-arms", default=None, help="Arms of the fallback runs")
     parser.add_argument("--max-turns", type=int, default=llm.DEFAULT_MAX_TURNS, help="Assistant turns per session")
     parser.add_argument("--session-timeout", type=float, default=llm.DEFAULT_TIMEOUT, help="Seconds per session")
     parser.add_argument("--index-timeout", type=float, help="Seconds per `nesso index` (default: eval-agent-llm's, longer for long-log)")
@@ -791,15 +850,29 @@ def make_config(args: argparse.Namespace, out: Path, binary: str, model_dir: str
     unknown = [suite for suite in csv(args.suites) if suite not in {s.name for s in scorecard().SUITES}]
     if unknown or not csv(args.suites):
         raise SystemExit(f"error: --suites: unknown suite {', '.join(unknown) or '(none)'}")
+    lean = args.profile == "lean"
+    if lean:
+        given = [flag for flag, value in zip(LEAN_REFUSED, (args.sets, args.repeats, args.opus_repeats, args.opus_sets, args.fallback_sets,
+                                                          args.mcp_arms, args.opus_arms, args.fallback_arms), strict=True)
+                 if value is not None]
+        if given:
+            raise SystemExit(f"error: --profile lean fixes the model phases (Sonnet, 1 repeat, standard and hard, fallback on standard); "
+                             f"{', '.join(given)} cannot be combined with it. Use --profile full, or narrow the run with --phases or --no-model")
+    sets_text = ",".join(SET_NAMES) if args.sets is None else args.sets
     return Config(
-        out=out, binary=binary, model_dir=model_dir, sets=parse_sets(args.sets, "--sets"), suites=csv(args.suites),
+        out=out, binary=binary, model_dir=model_dir, sets=parse_sets(sets_text, "--sets"), suites=csv(args.suites),
         dev=args.dev, gate=args.gate, claude=args.claude, xerj_bin=args.xerj_bin, container_image=args.container_image,
         memory_max=args.memory_max, retrieval_repeat=args.retrieval_repeat, sonnet_model=args.sonnet_model,
-        opus_model=args.opus_model, repeats=args.repeats, opus_repeats=args.opus_repeats,
-        opus_sets=parse_sets(args.opus_sets, "--opus-sets"), fallback_sets=parse_sets(args.fallback_sets, "--fallback-sets"),
-        mcp_arms=arms_of(args.mcp_arms, "--mcp-arms"), opus_arms=arms_of(args.opus_arms, "--opus-arms"),
-        fallback_arms=arms_of(args.fallback_arms, "--fallback-arms"), max_turns=args.max_turns,
-        session_timeout=args.session_timeout, index_timeout=args.index_timeout, timeout_hours=args.timeout_hours,
+        opus_model=args.opus_model, repeats=1 if lean else 3 if args.repeats is None else args.repeats,
+        opus_repeats=0 if lean else 1 if args.opus_repeats is None else args.opus_repeats,
+        opus_sets=[] if lean else parse_sets("hard" if args.opus_sets is None else args.opus_sets, "--opus-sets"),
+        fallback_sets=list(LEAN_FALLBACK_SETS) if lean
+        else parse_sets("standard,hard" if args.fallback_sets is None else args.fallback_sets, "--fallback-sets"),
+        mcp_arms=arms_of(",".join(ARM_GROUPS["mcp"]) if args.mcp_arms is None else args.mcp_arms, "--mcp-arms"),
+        opus_arms=arms_of(",".join(OPUS_ARMS) if args.opus_arms is None else args.opus_arms, "--opus-arms"),
+        fallback_arms=arms_of(",".join(ARM_GROUPS["builtin"]) if args.fallback_arms is None else args.fallback_arms, "--fallback-arms"),
+        max_turns=args.max_turns, session_timeout=args.session_timeout, index_timeout=args.index_timeout, timeout_hours=args.timeout_hours,
+        profile=args.profile, mcp_sets=list(LEAN_MODEL_SETS) if lean else None,
     )
 
 
@@ -827,7 +900,7 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("error: --nesso-model-dir goes with --nesso-binary; a release stages its own model")
     if args.no_model and args.gate:
         raise SystemExit(f"error: --no-model and {GATE} contradict each other")
-    if min(args.repeats, args.opus_repeats) <= 0 or args.max_turns <= 0 or args.session_timeout <= 0:
+    if min(1 if args.repeats is None else args.repeats, 1 if args.opus_repeats is None else args.opus_repeats) <= 0 or args.max_turns <= 0 or args.session_timeout <= 0:
         raise SystemExit("error: repeats, --max-turns and --session-timeout must be positive")
     binary_path = Path(os.path.abspath(args.nesso_binary)) if args.nesso_binary else None
     out = default_out(args, binary_path)
@@ -844,12 +917,17 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.dry_run:
         for phase in plan:
-            note = ""
+            note = f"[sessions {phase.sessions}] "
             if phase.name not in selected:
-                note = "[not selected] "
+                note += "[not selected] "
             elif phase.llm and not cfg.gate:
-                note = "[skipped: no model flag] "
+                note += "[skipped: no model flag] "
             print(f"{phase.name}: {note}{shlex.join(phase.argv)}")
+        whole = sum(phase.sessions for phase in plan)
+        chosen = sum(phase.sessions for phase in plan if phase.name in selected)
+        print(f"total language-model sessions, whole plan ({cfg.profile} profile): {whole}")
+        print(f"total language-model sessions, selected phases: {chosen}"
+              + ("" if cfg.gate or not chosen else " (skipped: no model flag)"))
         return 0
 
     if args.nesso_binary is not None:
@@ -885,6 +963,11 @@ def main(argv: list[str] | None = None) -> int:
     plan = build_plan(cfg)
     previous = load_status(out)
     entries = dict(previous)
+    plan_names = {phase.name for phase in plan}
+    for name, old in previous.items():
+        if name not in plan_names:  # another profile or other options dropped it; its files stay, but it is not reused
+            entries[name] = {**old, "outcome": NOT_IN_PROFILE,
+                             "reason": f"not in the {cfg.profile} profile plan of this run; its files are from an earlier run"}
     todo: list[Phase] = []
     for phase in plan:
         shown = display_argv(phase.argv, cfg)
@@ -913,7 +996,7 @@ def main(argv: list[str] | None = None) -> int:
                 install_competitors([tool], env)
             except (subprocess.CalledProcessError, OSError) as exc:
                 print(f"dev-scorecard: cannot install {tool}: {exc}", file=sys.stderr)
-    write_status(out, plan, entries, None)
+    write_status(out, plan, entries, None, cfg)
     for phase in todo:
         problems = missing_inputs(phase, cfg.claude, env)
         if problems:
@@ -925,12 +1008,12 @@ def main(argv: list[str] | None = None) -> int:
             print(f"dev-scorecard: {phase.name}: failed: {entries[phase.name]['reason']}", file=sys.stderr)
         else:
             entries[phase.name] = run_phase(phase, cfg, env, previous.get(phase.name), stamp)
-        write_status(out, plan, entries, None)
+        write_status(out, plan, entries, None, cfg)
 
     findings = check_folder(out)
     guard = {"ok": not findings, "findings": findings}
     print_findings(findings)
-    write_status(out, plan, entries, guard)
+    write_status(out, plan, entries, guard, cfg)
     report = build_report(cfg, plan, entries, ident, machine, tool_versions(cfg, plan, entries, env), guard)
     (out / "report.json").write_text(dump(report), encoding="utf-8")
     bad = [name for name, entry in entries.items() if entry.get("outcome") in ("failed", "timeout", "usage_limit")]

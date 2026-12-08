@@ -306,6 +306,147 @@ class RunTest(RunnerTest):
         self.assertEqual(phases["agent-tasks.hard"]["sub_reports"], ["agent-tasks/hard.json", "agent-tasks/hard.md"])
 
 
+LEAN_LLM = ["agent-llm.standard.sonnet.mcp", "agent-llm.hard.sonnet.mcp", "agent-llm.standard.sonnet.builtin"]
+DROPPED_BY_LEAN = ["agent-llm.long-log.sonnet.mcp", "agent-llm.hard.opus.mcp", "agent-llm.hard.sonnet.builtin"]
+
+
+def llm_names(calls):
+    return [pathlib.Path(value_after(call, "--out")).stem for call in calls if call[1].endswith("eval-agent-llm")]
+
+
+class ProfileTest(RunnerTest):
+    def dry(self, *extra):
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            self.assertEqual(ds.main(self.args("--dry-run", *extra)), 0)
+        return stdout.getvalue().splitlines()
+
+    def test_lean_plan_has_exactly_the_lean_model_phases(self) -> None:
+        lines = {line.split(":", 1)[0]: line for line in self.dry("--profile", "lean")}
+        model = [name for name in lines if name.startswith("agent-llm.")]
+        self.assertEqual(model, LEAN_LLM)
+        for name in LEAN_LLM[:2]:
+            self.assertIn("--model sonnet --split dev --repeat 1 --arm nesso --arm grep --arm xerj --tasks", lines[name])
+        self.assertIn("--repeat 1 --arm nesso-builtin --arm builtin --tasks test/eval/otel-demo", lines[LEAN_LLM[2]])
+        self.assertNotIn("opus", " ".join(lines[name] for name in model))
+        self.assertFalse(any("long-log" in name for name in model))
+        for name in ("retrieval", "retrieval-otel-demo", "engine-checks", "agent-tasks.standard", "agent-tasks.hard", "agent-tasks.long-log"):
+            self.assertIn(name, lines)
+
+    def test_no_model_phase_is_different_between_profiles(self) -> None:
+        full = {line.split(":", 1)[0]: line for line in self.dry("--profile", "full")}
+        default = {line.split(":", 1)[0]: line for line in self.dry()}
+        lean = {line.split(":", 1)[0]: line for line in self.dry("--profile", "lean")}
+        self.assertEqual(full, default)
+        for name, line in lean.items():
+            if not name.startswith(("agent-llm.", "total")):
+                self.assertEqual(line, full[name])
+        for name in LEAN_LLM:
+            self.assertNotEqual(lean[name], full[name])
+        self.assertEqual(lean["agent-llm.hard.sonnet.mcp"].replace("--repeat 1", "--repeat 3").replace("[sessions 84]", "[sessions 252]"),
+                         full["agent-llm.hard.sonnet.mcp"])
+
+    def test_lean_refuses_options_that_shape_the_model_phases(self) -> None:
+        for flag, value in (("--sets", "standard"), ("--repeats", "2"), ("--opus-repeats", "1"), ("--opus-sets", "hard"),
+                            ("--fallback-sets", "standard"), ("--mcp-arms", "nesso"), ("--opus-arms", "nesso"),
+                            ("--fallback-arms", "builtin")):
+            with self.subTest(flag=flag), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as caught:
+                    ds.main(self.args("--dry-run", "--profile", "lean", flag, value))
+                self.assertIn(flag, str(caught.exception))
+                self.assertIn("lean", str(caught.exception))
+            self.dry("--profile", "full", flag, value)  # full still takes them
+
+    def test_dry_run_session_counts_and_totals(self) -> None:
+        std, hard, long_log = (ds.dev_task_count(name) for name in ("standard", "hard", "long-log"))
+        lines = self.dry()
+        by_name = {line.split(":", 1)[0]: line for line in lines}
+        self.assertIn(f"[sessions {std * 9}]", by_name["agent-llm.standard.sonnet.mcp"])
+        self.assertIn(f"[sessions {hard * 9}]", by_name["agent-llm.hard.sonnet.mcp"])
+        self.assertIn(f"[sessions {long_log * 9}]", by_name["agent-llm.long-log.sonnet.mcp"])
+        self.assertIn(f"[sessions {hard * 2}]", by_name["agent-llm.hard.opus.mcp"])
+        self.assertIn(f"[sessions {std * 6}]", by_name["agent-llm.standard.sonnet.builtin"])
+        self.assertIn(f"[sessions {hard * 6}]", by_name["agent-llm.hard.sonnet.builtin"])
+        self.assertIn("[sessions 0]", by_name["agent-tasks.hard"])
+        full_total = (std + hard + long_log) * 9 + hard * 2 + (std + hard) * 6
+        self.assertEqual(lines[-2], f"total language-model sessions, whole plan (full profile): {full_total}")
+        self.assertTrue(lines[-1].startswith(f"total language-model sessions, selected phases: {full_total}"))
+        lean = self.dry("--profile", "lean", GATE)
+        lean_total = (std + hard) * 3 + std * 2
+        self.assertEqual(lean[-2], f"total language-model sessions, whole plan (lean profile): {lean_total}")
+        self.assertEqual(lean[-1], f"total language-model sessions, selected phases: {lean_total}")
+        self.assertEqual(self.dry("--profile", "lean", "--no-model")[-1], "total language-model sessions, selected phases: 0")
+        picked = self.dry("--profile", "lean", GATE, "--phases", "agent-llm.hard.sonnet.mcp,engine-checks")
+        self.assertEqual(picked[-2].rsplit(" ", 1)[1], str(lean_total))
+        self.assertEqual(picked[-1], f"total language-model sessions, selected phases: {hard * 3}")
+        self.assertEqual(self.fakes.calls, [])
+        self.assertFalse(self.out.exists())
+
+    def test_profile_is_recorded_in_report_and_status(self) -> None:
+        self.run_main("--profile", "lean", GATE)
+        report = json.loads((self.out / "report.json").read_text(encoding="utf-8"))
+        status = json.loads((self.out / "status.json").read_text(encoding="utf-8"))
+        expected = {
+            "fallback": {"arms": ["nesso-builtin", "builtin"], "repeats": 1, "sets": ["standard"]},
+            "opus": {"arms": [], "repeats": 0, "sets": []},
+            "sonnet": {"arms": ["nesso", "grep", "xerj"], "repeats": 1, "sets": ["standard", "hard"]},
+        }
+        for data in (report, status):
+            self.assertEqual(data["profile"], "lean")
+            self.assertEqual(data["model_phases"], expected)
+        self.assertEqual(sorted(name for name in self.status() if name.startswith("agent-llm.")), sorted(LEAN_LLM))
+        self.assertEqual(llm_names(self.fakes.calls), ["standard.sonnet.mcp", "hard.sonnet.mcp", "standard.sonnet.builtin"])
+        full = self.tmp / "results" / "full"
+        self.run_main(GATE, out=full)
+        report = json.loads((full / "report.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["profile"], "full")
+        self.assertEqual(report["model_phases"]["sonnet"], {"arms": ["nesso", "grep", "xerj"], "repeats": 3, "sets": ["standard", "hard", "long-log"]})
+        self.assertEqual(report["model_phases"]["opus"], {"arms": ["nesso", "grep"], "repeats": 1, "sets": ["hard"]})
+        self.assertEqual(report["model_phases"]["fallback"]["sets"], ["standard", "hard"])
+        text = (self.out / "report.json").read_text(encoding="utf-8")
+        self.assertEqual(text, json.dumps(json.loads(text), indent=2, sort_keys=True) + "\n")
+        self.assertNotIn(str(self.tmp), text)
+
+    def test_full_to_lean_reruns_changed_phases_and_marks_the_dropped_ones(self) -> None:
+        self.run_main(GATE)
+        self.fakes.calls.clear()
+        code, _ = self.run_main("--profile", "lean", GATE)
+        self.assertEqual(code, 0)
+        self.assertEqual(sorted(llm_names(self.fakes.calls)), sorted(name.removeprefix("agent-llm.") for name in LEAN_LLM))
+        self.assertEqual(len(self.fakes.calls), 3)  # no-model phases are reused
+        status = self.status()
+        for name in DROPPED_BY_LEAN:
+            self.assertEqual(status[name]["outcome"], "not in profile", name)
+            self.assertIn("lean", status[name]["reason"])
+            self.assertTrue((self.out / "agent-llm" / (name.removeprefix("agent-llm.") + ".json")).is_file())
+        for name in LEAN_LLM:
+            self.assertEqual(status[name]["outcome"], "ok")
+            self.assertIn("1", value_after(status[name]["argv"], "--repeat"))
+        report = {item["name"]: item for item in json.loads((self.out / "report.json").read_text(encoding="utf-8"))["phases"]}
+        for name in DROPPED_BY_LEAN:
+            self.assertEqual(report[name]["outcome"], "not in profile")
+        self.assertEqual(self.run_main("--profile", "lean", GATE)[0], 0)  # not-in-profile phases are not failures
+        self.fakes.calls.clear()
+        self.run_main("--profile", "lean", GATE)
+        self.assertEqual(self.fakes.calls, [])
+
+    def test_lean_to_full_runs_the_restored_phases(self) -> None:
+        self.run_main("--profile", "lean", GATE)
+        self.fakes.calls.clear()
+        self.run_main(GATE)  # the three dropped phases are new, the three lean ones differ by --repeat
+        self.assertEqual(sorted(llm_names(self.fakes.calls)), sorted(name.removeprefix("agent-llm.") for name in (*DROPPED_BY_LEAN, *LEAN_LLM)))
+        self.run_main("--profile", "lean", GATE)  # full -> lean: dropped phases are marked, lean ones rerun
+        self.assertEqual(self.status()["agent-llm.hard.opus.mcp"]["outcome"], "not in profile")
+        self.fakes.calls.clear()
+        code, _ = self.run_main(GATE)  # lean -> full: marked phases are not reused although their files exist
+        self.assertEqual(code, 0)
+        self.assertEqual(sorted(llm_names(self.fakes.calls)), sorted(name.removeprefix("agent-llm.") for name in (*DROPPED_BY_LEAN, *LEAN_LLM)))
+        status = self.status()
+        for name in (*DROPPED_BY_LEAN, *LEAN_LLM):
+            self.assertEqual(status[name]["outcome"], "ok", name)
+        self.assertEqual(value_after(status["agent-llm.hard.sonnet.mcp"]["argv"], "--repeat"), "3")
+        self.assertEqual(json.loads((self.out / "status.json").read_text(encoding="utf-8"))["profile"], "full")
+
 class GuardTest(RunnerTest):
     def write(self, relative: str, report: object) -> None:
         path = self.out / relative

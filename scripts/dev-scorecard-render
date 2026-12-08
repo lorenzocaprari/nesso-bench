@@ -12,8 +12,13 @@ The folder is the one scripts/dev-scorecard writes. The renderer reads:
 
 - machine.json (required): the page's metadata (nesso -V, binary sha256,
   nesso-bench commit, CPU, tool versions, developmentOnly, developmentReasons).
-- status.json, else report.json: each phase's outcome, reason, and
-  usage_limit_sessions. A phase that is not ok and left no report is shown as
+- status.json, else report.json: the run's profile (full or lean; "not
+  recorded" for a folder from before the field) and its model-phase settings
+  (sets, arms, repeats per group), and each phase's outcome, reason, and
+  usage_limit_sessions. A phase with the outcome "not in profile" is a phase of
+  an earlier run that the current plan dropped: its agent reports are not
+  rendered in the agent and fallback tables, and are listed apart as from an
+  earlier run with another profile. A phase that is not ok and left no report is shown as
   "not run" with its outcome. report.json holds no numbers and is read for
   outcomes only; every number comes from a sub-report.
 - retrieval/merged/<suite>.json: quality and speed and memory. retrieval/status.json
@@ -62,6 +67,8 @@ BUILTIN_ARMS = ("nesso-builtin", "builtin")
 INDEX_KEY = {"nesso": "nesso", "nesso-overview": "nesso", "nesso-builtin": "nesso-builtin", "xerj": "xerj"}
 SET_BY_TASK_FILE = {"agent_tasks.jsonl": "standard", "hard_tasks.jsonl": "hard", "long_log_tasks.jsonl": "long-log"}
 SET_ORDER = ("standard", "hard", "long-log")
+NOT_IN_PROFILE = "not in profile"
+NOT_RECORDED = "not recorded"
 ARM_ORDER = ("nesso", "nesso-overview", "grep", "xerj", "nesso-builtin", "builtin")
 
 
@@ -180,6 +187,43 @@ def read_phases(results: Path) -> list[dict[str, Any]]:
     return []
 
 
+def read_run_info(results: Path) -> dict[str, Any]:
+    """The profile and the model-phase settings, from status.json, else report.json; absent keys are None."""
+    for name in ("status.json", "report.json"):
+        path = results / name
+        if path.is_file():
+            data = read_json(path, results)
+            if isinstance(data, dict) and ("profile" in data or "model_phases" in data):
+                profile = data.get("profile")
+                groups = data.get("model_phases")
+                return {"profile": profile if isinstance(profile, str) else None, "model_phases": groups if isinstance(groups, dict) else None}
+    return {"profile": None, "model_phases": None}
+
+
+def left_over(phases: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [item for item in phases if item.get("outcome") == NOT_IN_PROFILE]
+
+
+def leftover_stems(phases: list[dict[str, Any]], group: str) -> set[str]:
+    """File stems (<set>.<model>.<group> or <set>) of the reports of phases that the current plan dropped."""
+    prefix = group + "."
+    return {item["name"][len(prefix):] for item in left_over(phases) if item["name"].startswith(prefix)}
+
+
+def repeats_rows(info: dict[str, Any]) -> list[list[str]]:
+    groups = info.get("model_phases")
+    rows = [["Profile", info.get("profile") or NOT_RECORDED]]
+    for key, label in (("sonnet", "Sonnet repeats"), ("opus", "Opus repeats"), ("fallback", "Fallback repeats")):
+        entry = groups.get(key) if isinstance(groups, dict) else None
+        if not isinstance(entry, dict):
+            rows.append([label, NOT_RECORDED])
+        elif not entry.get("sets"):
+            rows.append([label, "none (no sessions)"])
+        else:
+            rows.append([label, f"{entry.get('repeats')} (sets: {', '.join(map(str, entry['sets']))}; arms: {', '.join(map(str, entry.get('arms') or []))})"])
+    return rows
+
+
 def phase_note(phases: list[dict[str, Any]], match: Any) -> str:
     """Why a section has no data: 'not run' with the recorded outcome, or 'not measured' for a phase that ran."""
     found = [item for item in phases if match(item["name"])]
@@ -225,7 +269,7 @@ def unreported(phases: list[dict[str, Any]], group: str, present: set[str]) -> l
     body = []
     for item in phases:
         name = item["name"]
-        if group_match(group)(name) and name != group and name.split(".", 1)[1] not in present:
+        if item.get("outcome") != NOT_IN_PROFILE and group_match(group)(name) and name != group and name.split(".", 1)[1] not in present:
             body.append([cell(name), "not run", cell(item.get("outcome")), cell(item.get("reason") or "—")])
     if not body:
         return []
@@ -284,7 +328,8 @@ def versions(merged: list[tuple[str, dict[str, Any]]]) -> dict[str, str]:
     return found
 
 
-def metadata_section(machine: dict[str, Any], merged: list[tuple[str, dict[str, Any]]], agents: list[dict[str, Any]]) -> list[str]:
+def metadata_section(machine: dict[str, Any], merged: list[tuple[str, dict[str, Any]]], agents: list[dict[str, Any]],
+                     info: dict[str, Any] | None = None) -> list[str]:
     tools = machine.get("tools") if isinstance(machine.get("tools"), dict) else {}
     rows = [
         ["CPU", f"{machine.get('cpuModel')} ({machine.get('nproc')} logical CPUs)"],
@@ -293,6 +338,7 @@ def metadata_section(machine: dict[str, Any], merged: list[tuple[str, dict[str, 
         *render.nesso_rows(machine),
         ["nesso-bench commit", f"{machine.get('nessoBenchCommit')}{' (dirty)' if machine.get('nessoBenchDirty') else ''}"],
         ["Run started", str(machine.get("startedAt"))],
+        *repeats_rows(info or {}),
         *[[f"Tool: {name}", str(tools[name])] for name in sorted(tools)],
         *[[f"Tool: {name}", value] for name, value in sorted(versions(merged).items())],
         *agent_metadata(agents),
@@ -658,7 +704,22 @@ def scripted_section(scripted: list[dict[str, Any]], phases: list[dict[str, Any]
     return [*lines, *render.table(headers, body), "", *unreported(phases, "agent-tasks", {str(r["_stem"]) for r in scripted})]
 
 
-def agent_section(agents: list[dict[str, Any]], phases: list[dict[str, Any]]) -> list[str]:
+def leftover_section(files: list[str]) -> list[str]:
+    """Reports of an earlier run with another profile: named, not rendered, so they are not read as part of this profile."""
+    if not files:
+        return []
+    return [
+        "### From an earlier run with another profile",
+        "",
+        "These reports are still in the folder but belong to phases that the plan of this run (profile above) does not "
+        "have. They are not in the tables on this page.",
+        "",
+        *render.table(["report", "phase"], [[cell(name), cell(f"{Path(name).parent.name}.{Path(name).stem}")] for name in files]),
+        "",
+    ]
+
+
+def agent_section(agents: list[dict[str, Any]], phases: list[dict[str, Any]], leftovers: list[str] | None = None) -> list[str]:
     lines = [
         "## Agent sessions",
         "",
@@ -674,11 +735,11 @@ def agent_section(agents: list[dict[str, Any]], phases: list[dict[str, Any]]) ->
     rows = [agent_cells(row, phases) for report in agents for row in agent_rows(report)]
     total = usage_total([item for item in phases if group_match("agent-llm")(item["name"])])
     if not rows:
-        return [*lines, f"Agent sessions: {phase_note(phases, group_match('agent-llm'))}", ""]
+        return [*lines, f"Agent sessions: {phase_note(phases, group_match('agent-llm'))}", "", *leftover_section(leftovers or [])]
     lines += [*render.table(AGENT_HEADERS, rows), ""]
     lines += [f"Sessions rerun after a usage limit, summed over the agent-llm phases: {total}. A session that stops on a usage limit is rerun, not counted as not found.", ""]
     lines += unreported(phases, "agent-llm", {str(report["_stem"]) for report in agents})
-    return lines
+    return [*lines, *leftover_section(leftovers or [])]
 
 
 def fallback_section(agents: list[dict[str, Any]], phases: list[dict[str, Any]]) -> list[str]:
@@ -803,9 +864,11 @@ def closing_section() -> list[str]:
 # ---- page ----------------------------------------------------------------------
 
 
-def load_all(results: Path, pattern: str) -> list[dict[str, Any]]:
+def load_all(results: Path, pattern: str, skip: frozenset[str] | set[str] = frozenset()) -> list[dict[str, Any]]:
     out = []
     for path in sorted(results.glob(pattern)):
+        if path.stem in skip:
+            continue
         report = read_json(path, results)
         if not isinstance(report, dict):
             raise InputError(f"{path.relative_to(results)} is not an object")
@@ -829,16 +892,23 @@ def build_page(results: Path) -> str:
     otel = read_json(otel_path, results) if otel_path.is_file() else None
     checks_path = results / "engine-checks" / "engine-checks.json"
     checks = read_json(checks_path, results) if checks_path.is_file() else None
-    scripted = load_all(results, "agent-tasks/*.json")
-    agents = load_all(results, "agent-llm/*.json")
+    all_phases = phases
+    info = read_run_info(results)
+    phases = [item for item in all_phases if item.get("outcome") != NOT_IN_PROFILE]
+    scripted = load_all(results, "agent-tasks/*.json", leftover_stems(all_phases, "agent-tasks"))
+    agents = load_all(results, "agent-llm/*.json", leftover_stems(all_phases, "agent-llm"))
+    leftovers = sorted(
+        f"{directory}/{stem}.json" for directory in ("agent-tasks", "agent-llm") for stem in leftover_stems(all_phases, directory)
+        if (results / directory / f"{stem}.json").is_file()
+    )
     version = machine.get("nessoVersionOutput") or machine.get("nessoVersion") or "unknown build"
     lines = [f"# Dev-split scorecard: {version}", "", *banner(machine)]
-    lines += metadata_section(machine, merged, agents)
-    lines += phases_section(phases)
+    lines += metadata_section(machine, merged, agents, info)
+    lines += phases_section(all_phases)
     lines += quality_section(merged, otel, phases)
     lines += speed_section(merged, retrieval_status, phases)
     lines += scripted_section(scripted, phases)
-    lines += agent_section(agents, phases)
+    lines += agent_section(agents, phases, leftovers)
     lines += fallback_section(agents, phases)
     lines += checks_section(checks, phases)
     lines += closing_section()
