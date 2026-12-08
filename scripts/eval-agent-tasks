@@ -474,8 +474,14 @@ def check_text(expected: str, committed: str, name: str) -> str | None:
 # Corpora
 
 
-def build_corpora(binary: str, data_dir: Path, wanted: dict[str, str], model_dir: str | None, timeout: float) -> None:
-    """`nesso index` of the dataset file each `search` step reads, into the path the step names (rebuilt every time)."""
+def build_corpora(
+    binary: str, data_dir: Path, wanted: dict[str, str], model_dir: str | None, timeout: float, clock=time.monotonic
+) -> dict[str, float]:
+    """`nesso index` of the dataset file each `search` step reads, into the path the step names (rebuilt every time).
+
+    Returns the wall seconds of each build, by dataset.
+    """
+    seconds: dict[str, float] = {}
     for index, dataset in sorted(wanted.items()):
         target = data_dir / index
         source = (data_dir / DATASETS[dataset][0]).resolve()
@@ -487,6 +493,7 @@ def build_corpora(binary: str, data_dir: Path, wanted: dict[str, str], model_dir
         argv += ["-o", str(target.resolve()), str(source)]
         target.parent.mkdir(parents=True, exist_ok=True)
         target.unlink(missing_ok=True)
+        begun = clock()
         try:
             completed = subprocess.run(argv, capture_output=True, check=False, timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -496,6 +503,8 @@ def build_corpora(binary: str, data_dir: Path, wanted: dict[str, str], model_dir
         if completed.returncode != 0:
             tail = completed.stderr.decode("utf-8", errors="replace").strip()[-ERROR_TEXT_KEEP:]
             raise UsageError(f"nesso index of {index} exited with status {completed.returncode}: {tail}")
+        seconds[dataset] = round(clock() - begun, 1)
+    return seconds
 
 
 # ---------------------------------------------------------------------------------------------
