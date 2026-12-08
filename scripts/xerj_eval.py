@@ -15,6 +15,7 @@ import signal
 import json
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.error
@@ -39,7 +40,7 @@ _SPAWNED: list[subprocess.Popen] = []
 
 
 def _signal_group(proc: subprocess.Popen, sig: int) -> None:
-    """Send sig to the process group of a node started with start_new_session, else to the node."""
+    """Send sig to the process group of a spawned node; if it leads no group, send sig to the node itself."""
     try:
         os.killpg(proc.pid, sig)
     except OSError:
@@ -85,6 +86,30 @@ def keep_startup_log(log_path: Path, attempt: int) -> Path | None:
         return target
     except OSError:
         return None
+
+
+# Runs a spawned node through a tiny launcher that asks the kernel to SIGKILL the node when the process that
+# spawned it dies (Linux PR_SET_PDEATHSIG). The shutdown paths and the atexit hook cover normal exits and errors;
+# this covers the spawner being killed, for example by the scorecard's timeout, which SIGKILLs the phase's process
+# group and runs no Python cleanup. The launcher execs the node, so the pid stays the node's.
+_DIE_WITH_PARENT_LAUNCHER = """
+import ctypes, os, signal, sys
+parent = int(sys.argv[1])
+try:
+    ctypes.CDLL(None, use_errno=True).prctl(1, signal.SIGKILL, 0, 0, 0)
+except Exception:
+    pass
+if os.getppid() != parent:
+    os._exit(1)
+os.execvp(sys.argv[2], sys.argv[2:])
+"""
+
+
+def die_with_parent_argv(cmd: list[str]) -> list[str]:
+    """Prefix cmd with the die-with-parent launcher on Linux; elsewhere return cmd unchanged."""
+    if not sys.platform.startswith("linux"):
+        return list(cmd)
+    return [sys.executable, "-c", _DIE_WITH_PARENT_LAUNCHER, str(os.getpid()), *cmd]
 
 
 def lexical_mappings() -> dict:
@@ -249,12 +274,13 @@ class XerjNode:
             self._log = log_path.open("w", encoding="utf-8")
             try:
                 self._proc = subprocess.Popen(
-                    [self.binary, "--insecure", "--data-dir", str(root / "data"), "--port", str(port)],
+                    die_with_parent_argv(
+                        [self.binary, "--insecure", "--data-dir", str(root / "data"), "--port", str(port)]
+                    ),
                     stdin=subprocess.DEVNULL,
                     stdout=self._log,
                     stderr=subprocess.STDOUT,
                     text=True,
-                    start_new_session=True,
                 )
             except OSError as exc:
                 self.stop()
