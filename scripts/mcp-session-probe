@@ -1,0 +1,905 @@
+#!/usr/bin/env python3
+"""Time repeated tool calls in one `nesso mcp` session, against the same calls in fresh processes. No model.
+
+    scripts/mcp-session-probe --binary PATH --model-dir DIR [--sizes 100k,1m] [--out DIR]
+                              [--repeats N] [--no-search] [--call-timeout S] [--index-timeout S]
+
+`nesso mcp` is one long-lived stdio process per agent session. This probe plays one scripted sequence of
+tool calls on a labelled BGL window and measures the wall time of every call twice:
+
+  resident   one `nesso mcp` process runs the whole sequence (initialize, then every call);
+  fresh      the same calls, each in its own new `nesso mcp` process (spawn, initialize, one call, close).
+
+A later change to nesso can then be compared before and after on the same binary path: run the probe twice
+and diff the two report.json files. The sequence is a model of the repeat pattern in the committed hard-set
+agent reports (results/agent-llm-hard-dev*): grep calls repeated with the same question, another top_k or
+another mode, and search calls on a prebuilt corpus. See docs/eval.md, "MCP session probe".
+
+Only dev-split queries are used (the rule of scripts/eval-retrieval: a query with no "split" is dev). The
+probe exits 1 if a query it is about to use is not dev. It calls no model and uses no network. The report is
+development-only and report-only: a slow call never fails the run.
+
+Exit status: 0 when at least one call was measured; 1 on a usage error, a missing input, a query that is not
+dev, or no usable measurement at all.
+
+Output: report.json and report.md in --out (default build/eval/mcp-session-probe). The files hold no
+timestamps, absolute paths, or host names, so the same measurements always render to the same bytes.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import os
+import platform
+import queue
+import shutil
+import signal
+import statistics
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SCHEMA_VERSION = 1
+PROTOCOL_VERSION = "2025-11-25"
+CLIENT_NAME = "mcp-session-probe"
+DEFAULT_OUT = ROOT / "build" / "eval" / "mcp-session-probe"
+DEFAULT_DATA_DIR = ROOT / "build" / "bench"
+DEFAULT_NEEDLES = ROOT / "test" / "eval" / "needles" / "bgl.jsonl"
+DEFAULT_HARD = ROOT / "test" / "eval" / "hard" / "queries" / "hard.jsonl"
+# The first question (a needle symptom query) and the second (a hard-set BGL query), by id. Both must be dev.
+DEFAULT_Q1 = "appchild_sym"
+DEFAULT_Q2 = "hard_para_06"
+SIZES = {
+    "100k": {"file": "BGL_loghub2_4100001_100000.log", "window": ("bgl-loghub2", 4_100_001, 100_000), "arg": "4100001:100000"},
+    "1m": {"file": "BGL_loghub2_3200001_1000000.log", "window": ("bgl-loghub2", 3_200_001, 1_000_000), "arg": "3200001:1000000"},
+}
+SIZE_ORDER = ("100k", "1m")
+STDERR_KEEP = 2048
+SHUTDOWN_TIMEOUT = 10.0
+KIND_DIMENSIONS = ("tool", "query", "top_k", "mode")
+SEQUENCE_NOTE = "grep steps read one window file; search steps read a corpus built from the same file"
+
+
+class UsageError(Exception):
+    pass
+
+
+class McpError(Exception):
+    pass
+
+
+# ---------------------------------------------------------------------------------------------
+# Child processes: always in their own process group, always cleaned up
+
+ACTIVE: list[McpSession] = []
+
+
+def kill_group(proc: subprocess.Popen) -> None:
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(proc.pid, sig)
+        except (ProcessLookupError, PermissionError):
+            break
+        try:
+            proc.wait(timeout=2)
+            break
+        except subprocess.TimeoutExpired:
+            continue
+
+
+class McpSession:
+    """One `nesso mcp` subprocess in its own process group. Each request has a deadline."""
+
+    def __init__(self, argv: list[str], timeout: float) -> None:
+        self.timeout = timeout
+        self.next_id = 1
+        self.lines: queue.Queue[bytes | None] = queue.Queue()
+        self.stderr = bytearray()
+        self.exit_code: int | None = None
+        self.started = time.monotonic()
+        try:
+            self.proc = subprocess.Popen(
+                argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0, start_new_session=True
+            )
+        except OSError as exc:
+            raise McpError(f"cannot start the server: {exc.strerror or exc}") from exc
+        ACTIVE.append(self)
+        self.threads = [threading.Thread(target=self._read_stdout, daemon=True), threading.Thread(target=self._read_stderr, daemon=True)]
+        for thread in self.threads:
+            thread.start()
+
+    def _read_stdout(self) -> None:
+        stream = self.proc.stdout
+        assert stream is not None
+        with stream:
+            for line in iter(stream.readline, b""):
+                self.lines.put(line)
+        self.lines.put(None)
+
+    def _read_stderr(self) -> None:
+        stream = self.proc.stderr
+        assert stream is not None
+        with stream:
+            for chunk in iter(lambda: stream.read(4096), b""):
+                self.stderr += chunk
+                del self.stderr[:-STDERR_KEEP]
+
+    def _send(self, message: dict) -> None:
+        data = json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n"
+        try:
+            assert self.proc.stdin is not None
+            self.proc.stdin.write(data)
+            self.proc.stdin.flush()
+        except (BrokenPipeError, OSError, ValueError) as exc:
+            raise McpError("the server closed its input") from exc
+
+    def notify(self, method: str) -> None:
+        self._send({"jsonrpc": "2.0", "method": method})
+
+    def request(self, method: str, params: dict) -> dict:
+        request_id = self.next_id
+        self.next_id += 1
+        self._send({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
+        deadline = time.monotonic() + self.timeout
+        while True:
+            try:
+                raw = self.lines.get(timeout=max(0.0, deadline - time.monotonic()))
+            except queue.Empty:
+                raise McpError(f"timeout after {self.timeout:g} seconds") from None
+            if raw is None:
+                raise McpError("the server exited before it answered")
+            text = raw.strip()
+            if not text:
+                continue
+            try:
+                message = json.loads(text.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                raise McpError("the response is not valid JSON") from None
+            if not isinstance(message, dict) or message.get("id") != request_id:
+                raise McpError("the response does not match the request")
+            if "error" in message:
+                error = message["error"]
+                detail = error.get("message") if isinstance(error, dict) else None
+                raise McpError(f"JSON-RPC error: {str(detail)[:200]}")
+            result = message.get("result")
+            if not isinstance(result, dict):
+                raise McpError("the response has no result object")
+            return result
+
+    def initialize(self) -> dict:
+        result = self.request(
+            "initialize", {"protocolVersion": PROTOCOL_VERSION, "capabilities": {}, "clientInfo": {"name": CLIENT_NAME, "version": "1"}}
+        )
+        self.notify("notifications/initialized")
+        info = result.get("serverInfo")
+        if isinstance(info, dict):
+            return {key: info[key] for key in ("name", "version") if isinstance(info.get(key), str)}
+        return {}
+
+    def call_tool(self, name: str, arguments: dict) -> tuple[list[str], bool]:
+        result = self.request("tools/call", {"name": name, "arguments": arguments})
+        content = result.get("content")
+        if not isinstance(content, list):
+            raise McpError("the result has no content list")
+        texts: list[str] = []
+        for block in content:
+            if not isinstance(block, dict) or block.get("type") != "text" or not isinstance(block.get("text"), str):
+                raise McpError("a content block is not a text block")
+            texts.append(block["text"])
+        is_error = result.get("isError", False)
+        return texts, is_error is True
+
+    def memory(self) -> dict:
+        return read_proc_memory(self.proc.pid)
+
+    def close(self) -> None:
+        """Close stdin and wait for the process to exit; terminate its group if it does not."""
+        if self.proc.stdin is not None:
+            try:
+                self.proc.stdin.close()
+            except OSError:
+                pass
+        try:
+            self.exit_code = self.proc.wait(timeout=SHUTDOWN_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            kill_group(self.proc)
+        self.finish()
+
+    def abort(self) -> None:
+        """Kill the group now (after a timeout or a failure)."""
+        kill_group(self.proc)
+        self.finish()
+
+    def finish(self) -> None:
+        for thread in self.threads:
+            thread.join(timeout=2)
+        if self in ACTIVE:
+            ACTIVE.remove(self)
+
+    def stderr_text(self) -> str:
+        return bytes(self.stderr).decode("utf-8", errors="replace")
+
+
+def cleanup_active() -> None:
+    for session in list(ACTIVE):
+        session.abort()
+
+
+# ---------------------------------------------------------------------------------------------
+# Peak memory of the server, from /proc
+
+
+def parse_proc_status(text: str) -> dict:
+    """VmHWM and VmRSS, in kB, from the text of /proc/<pid>/status; a missing field is None."""
+    found: dict[str, int | None] = {"vm_hwm_kb": None, "vm_rss_kb": None}
+    for line in text.splitlines():
+        key, _, rest = line.partition(":")
+        field = {"VmHWM": "vm_hwm_kb", "VmRSS": "vm_rss_kb"}.get(key)
+        parts = rest.split()
+        if field and parts and parts[0].isdigit():
+            found[field] = int(parts[0])
+    return found
+
+
+def read_proc_memory(pid: int) -> dict:
+    try:
+        text = Path(f"/proc/{pid}/status").read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        return {"vm_hwm_kb": None, "vm_rss_kb": None, "reason": f"/proc/<pid>/status is not readable ({exc.strerror or 'error'})"}
+    found = parse_proc_status(text)
+    found["reason"] = None if found["vm_hwm_kb"] is not None else "VmHWM is not in /proc/<pid>/status"
+    return found
+
+
+# ---------------------------------------------------------------------------------------------
+# Queries: dev split only
+
+
+def read_query_rows(path: Path) -> list[dict]:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise UsageError(f"cannot read queries {path.name}: {exc}") from exc
+    rows: list[dict] = []
+    for number, raw in enumerate(text.splitlines(), start=1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise UsageError(f"{path.name}:{number}: invalid JSON: {exc.msg}") from exc
+        if not isinstance(row, dict) or not isinstance(row.get("id"), str) or not isinstance(row.get("query"), str):
+            raise UsageError(f"{path.name}:{number}: expected an object with a string id and query")
+        rows.append(row)
+    return rows
+
+
+def split_of(row: dict) -> str:
+    """The split of a query row: its "split", dev when it has none (the rule of scripts/eval-retrieval)."""
+    split = row.get("split", "dev")
+    return split if isinstance(split, str) else "?"
+
+
+def pick_query(rows: list[dict], query_id: str, source: Path) -> dict:
+    matches = [row for row in rows if row["id"] == query_id]
+    if len(matches) != 1:
+        raise UsageError(f"query id {query_id} is not in {source.name} exactly once")
+    return matches[0]
+
+
+def identifier_candidate(rows: list[dict], source: Path) -> dict | None:
+    """The first dev query of the file that is one token with a digit or an underscore."""
+    for row in rows:
+        token = row["query"]
+        if split_of(row) == "dev" and token.split() == [token] and any(ch.isdigit() or ch == "_" for ch in token):
+            return {"id": row["id"], "query": token, "source": source.name, "split": "dev"}
+    return None
+
+
+def load_queries(args: argparse.Namespace) -> dict:
+    """The queries the probe uses: q1, q2 and an optional identifier-like one, each with its source file name.
+
+    Each is checked to be dev here and again by assert_dev just before a server starts.
+    """
+    needles = read_query_rows(args.needles)
+    hard = read_query_rows(args.hard_queries)
+    queries: dict = {}
+    for key, rows, source, query_id in (("q1", needles, args.needles, args.q1), ("q2", hard, args.hard_queries, args.q2)):
+        row = pick_query(rows, query_id, source)
+        queries[key] = {"id": row["id"], "query": row["query"], "source": source.name, "split": split_of(row)}
+    found = identifier_candidate(needles, args.needles) or identifier_candidate(hard, args.hard_queries)
+    if found is not None:
+        queries["ident"] = found
+    assert_dev(queries)
+    return queries
+
+
+def assert_dev(queries: dict) -> None:
+    for key in sorted(queries):
+        if queries[key]["split"] != "dev":
+            raise UsageError(
+                f"query {queries[key]['id']} ({queries[key]['source']}) is in the {queries[key]['split']} split; "
+                "this probe uses dev-split queries only"
+            )
+
+
+# ---------------------------------------------------------------------------------------------
+# The scripted sequence
+
+# id, tool, query key, top_k, mode (None is the tool's default)
+SEQUENCE = (
+    ("a", "grep", "q1", 10, None),
+    ("b", "grep", "q1", 10, None),
+    ("c", "grep", "q2", 10, None),
+    ("d", "grep", "q1", 20, None),
+    ("e", "grep", "q1", 10, "lexical"),
+    ("f", "grep", "q1", 10, "dense"),
+    ("g", "grep", "ident", 10, None),
+    ("h", "grep", "q2", 10, None),
+    ("i", "search", "q1", 10, None),
+    ("j", "search", "q1", 10, None),
+    ("k", "search", "q2", 10, None),
+)
+IDENT_SKIP_REASON = "no dev query in the two query files is one token with a digit or an underscore"
+
+
+def classify(steps: list[dict]) -> None:
+    """Add "kind" and "changed" to every step from the arguments of the steps before it.
+
+    first: no earlier call. exact_repeat: an earlier call has the same tool, query, top_k and mode.
+    near_repeat: otherwise; "changed" lists the dimensions (tool, query, top_k, mode) that differ from the
+    closest earlier call (fewest differences, the latest on a tie).
+    """
+    earlier: list[dict] = []
+    for step in steps:
+        if step.get("skipped"):
+            continue
+        if not earlier:
+            step["kind"], step["changed"] = "first", []
+        else:
+            best: list[str] | None = None
+            for previous in reversed(earlier):
+                diff = [dim for dim in KIND_DIMENSIONS if previous["arguments"][dim] != step["arguments"][dim]]
+                if best is None or len(diff) < len(best):
+                    best = diff
+            assert best is not None
+            step["kind"] = "exact_repeat" if not best else "near_repeat"
+            step["changed"] = best
+        earlier.append(step)
+
+
+def build_sequence(queries: dict, with_search: bool) -> list[dict]:
+    steps: list[dict] = []
+    for step_id, tool, key, top_k, mode in SEQUENCE:
+        if tool == "search" and not with_search:
+            continue
+        if key == "ident" and "ident" not in queries:
+            steps.append({"id": step_id, "tool": tool, "skipped": IDENT_SKIP_REASON})
+            continue
+        steps.append(
+            {
+                "id": step_id,
+                "tool": tool,
+                "query_key": key,
+                "arguments": {"tool": tool, "query": queries[key]["id"], "top_k": top_k, "mode": mode},
+            }
+        )
+    classify(steps)
+    return steps
+
+
+def call_arguments(step: dict, queries: dict, data_file: Path, index_file: Path | None) -> dict:
+    arguments: dict = {"query": queries[step["query_key"]]["query"]}
+    if step["tool"] == "grep":
+        arguments["files"] = [str(data_file)]
+    else:
+        assert index_file is not None
+        arguments["index"] = str(index_file)
+    arguments["top_k"] = step["arguments"]["top_k"]
+    if step["arguments"]["mode"] is not None:
+        arguments["mode"] = step["arguments"]["mode"]
+    return arguments
+
+
+# ---------------------------------------------------------------------------------------------
+# Measuring
+
+
+def summarize_result(texts: list[str], is_error: bool) -> dict:
+    rows = 0
+    mode = None
+    for text in texts:
+        try:
+            row = json.loads(text)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(row, dict) and (isinstance(row.get("source"), str) or isinstance(row.get("line"), int)):
+            rows += 1
+            if mode is None and isinstance(row.get("mode"), str):
+                mode = row["mode"]
+    digest = hashlib.sha256()
+    for text in texts:
+        data = text.encode("utf-8")
+        digest.update(len(data).to_bytes(8, "big"))
+        digest.update(data)
+    return {
+        "is_error": is_error,
+        "result_bytes": sum(len(text.encode("utf-8")) for text in texts),
+        "result_sha256": digest.hexdigest(),
+        "rows": 0 if is_error else rows,
+        "effective_mode": mode,
+    }
+
+
+def server_argv(binary: str, model_dir: str | None) -> list[str]:
+    argv = [binary, "mcp"]
+    if model_dir:
+        argv += ["--model-dir", model_dir]
+    return argv
+
+
+def timed_call(session: McpSession, step: dict, arguments: dict) -> dict:
+    begun = time.monotonic()
+    texts, is_error = session.call_tool(step["tool"], arguments)
+    wall = time.monotonic() - begun
+    record = {"step": step["id"], "tool": step["tool"], "call_seconds": wall}
+    record.update(summarize_result(texts, is_error))
+    memory = session.memory()
+    record["vm_hwm_kb"], record["vm_rss_kb"], record["memory_reason"] = memory["vm_hwm_kb"], memory["vm_rss_kb"], memory["reason"]
+    return record
+
+
+def run_resident(binary: str, model_dir: str | None, steps: list[dict], queries: dict, data_file: Path, index_file: Path | None, timeout: float) -> dict:
+    """One process for every call. A transport failure ends the session; the calls made so far are kept."""
+    result: dict = {"status": "ok", "failure": None, "calls": [], "server": {}}
+    session: McpSession | None = None
+    began = time.monotonic()
+    try:
+        session = McpSession(server_argv(binary, model_dir), timeout)
+        result["server"] = session.initialize()
+        result["startup_seconds"] = time.monotonic() - began
+        for step in steps:
+            if step.get("skipped"):
+                continue
+            result["calls"].append(timed_call(session, step, call_arguments(step, queries, data_file, index_file)))
+    except McpError as exc:
+        result["status"], result["failure"] = "failed", str(exc)
+        if session is not None:
+            session.abort()
+            session = None
+    if session is not None:
+        session.close()
+        result["exit_code"] = session.exit_code
+    result["session_seconds"] = time.monotonic() - began
+    result.setdefault("startup_seconds", None)
+    return result
+
+
+def run_fresh(binary: str, model_dir: str | None, steps: list[dict], queries: dict, data_file: Path, index_file: Path | None, timeout: float) -> dict:
+    """Each call in its own process. A transport failure ends this mode for the size."""
+    result: dict = {"status": "ok", "failure": None, "calls": [], "server": {}}
+    for step in steps:
+        if step.get("skipped"):
+            continue
+        began = time.monotonic()
+        session: McpSession | None = None
+        try:
+            session = McpSession(server_argv(binary, model_dir), timeout)
+            result["server"] = session.initialize()
+            record = timed_call(session, step, call_arguments(step, queries, data_file, index_file))
+            session.close()
+            session = None
+            record["process_seconds"] = time.monotonic() - began
+            result["calls"].append(record)
+        except McpError as exc:
+            result["status"], result["failure"] = "failed", f"step {step['id']}: {exc}"
+            if session is not None:
+                session.abort()
+            break
+    return result
+
+
+def build_index(binary: str, model_dir: str | None, source: Path, target: Path, timeout: float) -> tuple[float | None, str | None]:
+    argv = [binary, "index", "--quiet"]
+    if model_dir:
+        argv += ["--model-dir", model_dir]
+    argv += ["-o", str(target), str(source)]
+    begun = time.monotonic()
+    try:
+        completed = subprocess.run(argv, capture_output=True, check=False, timeout=timeout, start_new_session=True)
+    except subprocess.TimeoutExpired:
+        return None, f"nesso index timed out after {timeout:g} seconds"
+    except OSError as exc:
+        return None, f"cannot run nesso index: {exc.strerror or exc}"
+    if completed.returncode != 0:
+        tail = completed.stderr.decode("utf-8", errors="replace").strip()[-200:]
+        return None, f"nesso index exited with status {completed.returncode}: {tail}"
+    return time.monotonic() - begun, None
+
+
+def stats(values: list[float]) -> dict | None:
+    if not values:
+        return None
+    return {"median": statistics.median(values), "min": min(values), "max": max(values), "n": len(values)}
+
+
+def mb(kb: int | None) -> float | None:
+    return None if kb is None else round(kb / 1024, 1)
+
+
+def r6(value: float | None) -> float | None:
+    return None if value is None else round(value, 6)
+
+
+def by_step(mode_result: dict) -> dict:
+    return {call["step"]: call for call in mode_result["calls"]}
+
+
+def aggregate(steps: list[dict], passes: list[dict]) -> dict:
+    """Per-step and total figures over the passes of one size (median, min, max)."""
+    rows: list[dict] = []
+    identical_all: list[bool] = []
+    for step in steps:
+        if step.get("skipped"):
+            continue
+        resident, fresh, process, rss_res, rss_fresh, ident = [], [], [], [], [], []
+        for one in passes:
+            res_call = by_step(one["resident"]).get(step["id"])
+            fresh_call = by_step(one["fresh"]).get(step["id"])
+            if res_call:
+                resident.append(res_call["call_seconds"])
+                if res_call["vm_hwm_kb"] is not None:
+                    rss_res.append(res_call["vm_hwm_kb"])
+            if fresh_call:
+                fresh.append(fresh_call["call_seconds"])
+                process.append(fresh_call["process_seconds"])
+                if fresh_call["vm_hwm_kb"] is not None:
+                    rss_fresh.append(fresh_call["vm_hwm_kb"])
+            if res_call and fresh_call:
+                ident.append(res_call["result_sha256"] == fresh_call["result_sha256"])
+        res_stats, fresh_stats = stats(resident), stats(fresh)
+        row = {
+            "step": step["id"],
+            "tool": step["tool"],
+            "kind": step["kind"],
+            "changed": step["changed"],
+            "resident_seconds": res_stats,
+            "fresh_seconds": fresh_stats,
+            "fresh_process_seconds": stats(process),
+            "resident_peak_rss_mb": mb(max(rss_res)) if rss_res else None,
+            "fresh_peak_rss_mb": mb(max(rss_fresh)) if rss_fresh else None,
+            "identical": all(ident) if ident else None,
+        }
+        if res_stats and fresh_stats:
+            row["ratio"] = None if fresh_stats["median"] == 0 else round(res_stats["median"] / fresh_stats["median"], 4)
+            row["difference_seconds"] = round(res_stats["median"] - fresh_stats["median"], 6)
+        else:
+            row["ratio"], row["difference_seconds"] = None, None
+        if ident:
+            identical_all.append(all(ident))
+        rows.append(row)
+    totals: dict = {
+        "resident_call_seconds": stats([sum(c["call_seconds"] for c in one["resident"]["calls"]) for one in passes if one["resident"]["calls"]]),
+        "fresh_call_seconds": stats([sum(c["call_seconds"] for c in one["fresh"]["calls"]) for one in passes if one["fresh"]["calls"]]),
+        "resident_session_seconds": stats([one["resident"]["session_seconds"] for one in passes if one["resident"]["calls"]]),
+        "fresh_process_seconds": stats([sum(c["process_seconds"] for c in one["fresh"]["calls"]) for one in passes if one["fresh"]["calls"]]),
+        "resident_startup_seconds": stats([one["resident"]["startup_seconds"] for one in passes if one["resident"]["startup_seconds"] is not None]),
+    }
+    rss_resident = [c["vm_hwm_kb"] for one in passes for c in one["resident"]["calls"] if c["vm_hwm_kb"] is not None]
+    rss_fresh_all = [c["vm_hwm_kb"] for one in passes for c in one["fresh"]["calls"] if c["vm_hwm_kb"] is not None]
+    totals["resident_max_peak_rss_mb"] = mb(max(rss_resident)) if rss_resident else None
+    totals["fresh_max_peak_rss_mb"] = mb(max(rss_fresh_all)) if rss_fresh_all else None
+    totals["identical"] = all(identical_all) if identical_all else None
+    return {"steps": rows, "totals": totals}
+
+
+def round_tree(node: object) -> object:
+    if isinstance(node, float):
+        return round(node, 6)
+    if isinstance(node, dict):
+        return {key: round_tree(value) for key, value in node.items()}
+    if isinstance(node, list):
+        return [round_tree(value) for value in node]
+    return node
+
+
+def measure_size(size: str, args: argparse.Namespace, binary: str, queries: dict, data_file: Path, temp: Path) -> dict:
+    steps = build_sequence(queries, not args.no_search)
+    entry: dict = {
+        "sequence": [
+            {key: step[key] for key in ("id", "tool", "kind", "changed", "arguments") if key in step} if not step.get("skipped") else {"id": step["id"], "tool": step["tool"], "skipped": step["skipped"]}
+            for step in steps
+        ],
+        "index_build_seconds": None,
+        "index_failure": None,
+    }
+    index_file: Path | None = None
+    if not args.no_search:
+        index_file = temp / f"{size}.nesso"
+        seconds, failure = build_index(binary, args.model_dir, data_file, index_file, args.index_timeout)
+        entry["index_build_seconds"], entry["index_failure"] = seconds, failure
+        if failure:
+            steps = [step for step in steps if step["tool"] != "search"]
+            index_file = None
+    passes: list[dict] = []
+    for _ in range(args.repeats):
+        resident = run_resident(binary, args.model_dir, steps, queries, data_file, index_file, args.call_timeout)
+        fresh = run_fresh(binary, args.model_dir, steps, queries, data_file, index_file, args.call_timeout)
+        passes.append({"resident": resident, "fresh": fresh})
+    entry.update(aggregate(steps, passes))
+    entry["passes"] = [
+        {
+            mode: {
+                key: value
+                for key, value in one[mode].items()
+                if key in ("status", "failure", "calls", "startup_seconds", "session_seconds", "exit_code")
+            }
+            for mode in ("resident", "fresh")
+        }
+        for one in passes
+    ]
+    entry["failures"] = sorted({f"{mode}: {one[mode]['failure']}" for one in passes for mode in ("resident", "fresh") if one[mode]["failure"]})
+    entry["server_version"] = next((one[mode]["server"].get("version") for one in passes for mode in ("resident", "fresh") if one[mode]["server"].get("version")), None)
+    entry["measured_calls"] = sum(len(one[mode]["calls"]) for one in passes for mode in ("resident", "fresh"))
+    return round_tree(entry)  # type: ignore[return-value]
+
+
+# ---------------------------------------------------------------------------------------------
+# Report: measurements dict -> bytes, with no clock, path, or host in them
+
+
+def render_json(report: dict) -> str:
+    return json.dumps(report, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+
+
+def fmt_seconds(value: object) -> str:
+    return "-" if value is None else f"{value:.3f}"
+
+
+def fmt_stat(stat: dict | None) -> str:
+    return "-" if not stat else fmt_seconds(stat["median"])
+
+
+def fmt_ratio(value: object) -> str:
+    return "-" if value is None else f"{value:.2f}"
+
+
+def fmt_mb(value: object) -> str:
+    return "-" if value is None else f"{value:.1f}"
+
+
+def render_markdown(report: dict) -> str:
+    lines = [
+        "# MCP session probe",
+        "",
+        "> **Development only, not a published result.** Report only: no pass bar, no model.",
+        "",
+        f"Server version: {report['binary']['server_version'] or 'unknown'}. Binary: {report['binary']['name']}. "
+        f"Queries (dev split): "
+        + ", ".join(f"{q['id']} ({q['source']})" for q in report["queries"])
+        + ".",
+        f"Machine: {report['machine']['os']}, {report['machine']['cpu_count']} CPUs, {report['machine']['cpu_model'] or 'CPU model unknown'}. "
+        f"Passes: {report['settings']['repeats']}. Run on a quiet machine; a shared machine's timings are noisy.",
+        "",
+    ]
+    for size in report["settings"]["sizes"]:
+        data = report["sizes"].get(size)
+        if data is None:
+            continue
+        lines += [f"## {size}: {report['windows'][size]['file']}", ""]
+        index = data["index_build_seconds"]
+        if report["settings"]["search"]:
+            lines.append(f"Index build (not part of the session time): {fmt_seconds(index)} s." + (f" Failed: {data['index_failure']}." if data["index_failure"] else ""))
+            lines.append("")
+        lines.append("| step | tool | kind | resident s | fresh s | ratio | identical | peak RSS resident MB | peak RSS fresh MB |")
+        lines.append("| --- | --- | --- | ---: | ---: | ---: | --- | ---: | ---: |")
+        rows = {row["step"]: row for row in data["steps"]}
+        for step in data["sequence"]:
+            if "skipped" in step:
+                lines.append(f"| {step['id']} | {step['tool']} | skipped | - | - | - | - | - | - |")
+                continue
+            row = rows.get(step["id"])
+            if row is None:
+                lines.append(f"| {step['id']} | {step['tool']} | not run | - | - | - | - | - | - |")
+                continue
+            kind = row["kind"] + (f" ({', '.join(row['changed'])})" if row["changed"] else "")
+            identical = "-" if row["identical"] is None else ("yes" if row["identical"] else "no")
+            lines.append(
+                f"| {row['step']} | {row['tool']} | {kind} | {fmt_stat(row['resident_seconds'])} | {fmt_stat(row['fresh_seconds'])} | "
+                f"{fmt_ratio(row['ratio'])} | {identical} | {fmt_mb(row['resident_peak_rss_mb'])} | {fmt_mb(row['fresh_peak_rss_mb'])} |"
+            )
+        totals = data["totals"]
+        identical_all = "-" if totals["identical"] is None else ("yes" if totals["identical"] else "no")
+        lines += [
+            "",
+            f"Totals: call seconds resident {fmt_stat(totals['resident_call_seconds'])} vs fresh {fmt_stat(totals['fresh_call_seconds'])}; "
+            f"session seconds resident {fmt_stat(totals['resident_session_seconds'])} vs the sum of fresh process seconds {fmt_stat(totals['fresh_process_seconds'])}; "
+            f"max peak RSS resident {fmt_mb(totals['resident_max_peak_rss_mb'])} MB, fresh {fmt_mb(totals['fresh_max_peak_rss_mb'])} MB; "
+            f"every result identical: {identical_all}.",
+        ]
+        for failure in data["failures"]:
+            lines.append(f"Failure, {failure}")
+        lines.append("")
+    lines += [
+        "## How to read",
+        "",
+        "Each row is one tool call of the scripted sequence. \"resident s\" is the wall time of the call inside one `nesso mcp` "
+        "process that ran the whole sequence; \"fresh s\" is the same call in a new process (the call only, not the process start). "
+        "\"ratio\" is resident divided by fresh. \"kind\" says how the call relates to the calls before it. Timings depend on the "
+        "machine and are one pass unless --repeats is set (the table then shows the median); \"identical\" compares the sha256 of "
+        "the result texts of the two modes.",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------------------------
+# Inputs and the run
+
+
+def resolve_binary(value: str | None) -> str:
+    chosen = value or os.environ.get("NESSO_BINARY")
+    if not chosen:
+        raise UsageError("no nesso binary: pass --binary or set NESSO_BINARY")
+    path = Path(chosen)
+    if not path.is_file() or not os.access(path, os.X_OK):
+        raise UsageError(f"nesso binary {path.name} is not an executable file")
+    return str(path.resolve())
+
+
+def load_fetch_loghub():
+    loader = importlib.machinery.SourceFileLoader("fetch_loghub", str(ROOT / "scripts" / "fetch-loghub"))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    if spec is None:
+        raise UsageError("cannot load scripts/fetch-loghub")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[loader.name] = module
+    loader.exec_module(module)
+    return module
+
+
+def check_windows(sizes: list[str], data_dir: Path, pin_check: bool) -> dict:
+    windows: dict = {}
+    fetch = load_fetch_loghub() if pin_check else None
+    for size in sizes:
+        spec = SIZES[size]
+        path = data_dir / spec["file"]
+        if not path.is_file():
+            raise UsageError(f"missing window {spec['file']}; fetch it with: python3 scripts/fetch-loghub --dataset bgl-loghub2 --window {spec['arg']}")
+        entry: dict = {"file": spec["file"], "sha256": None, "pinned": False}
+        if fetch is not None:
+            pin = fetch.WINDOW_PINS[spec["window"]][0]
+            actual = fetch.sha256_file(path)
+            if actual != pin:
+                raise UsageError(f"window {spec['file']} does not match its pin in scripts/fetch-loghub; fetch it again with: python3 scripts/fetch-loghub --dataset bgl-loghub2 --window {spec['arg']}")
+            entry["sha256"], entry["pinned"] = pin, True
+        windows[size] = entry
+    return windows
+
+
+def machine_info() -> dict:
+    model = None
+    try:
+        for line in Path("/proc/cpuinfo").read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.startswith("model name"):
+                model = line.partition(":")[2].strip()
+                break
+    except OSError:
+        pass
+    return {"os": platform.system(), "cpu_count": os.cpu_count(), "cpu_model": model}
+
+
+def parse_sizes(value: str) -> list[str]:
+    sizes = [part.strip() for part in value.split(",") if part.strip()]
+    if not sizes or any(size not in SIZES for size in sizes) or len(set(sizes)) != len(sizes):
+        raise UsageError(f"--sizes takes distinct values from {', '.join(SIZE_ORDER)}")
+    return sorted(sizes, key=SIZE_ORDER.index)
+
+
+def run(args: argparse.Namespace) -> dict:
+    sizes = parse_sizes(args.sizes)
+    if args.repeats < 1:
+        raise UsageError("--repeats must be at least 1")
+    if min(args.call_timeout, args.index_timeout) <= 0:
+        raise UsageError("timeouts must be positive")
+    binary = resolve_binary(args.binary)
+    args.model_dir = args.model_dir or os.environ.get("NESSO_MODEL_DIR")
+    queries = load_queries(args)
+    windows = check_windows(sizes, args.data_dir, not args.no_pin_check)
+    assert_dev(queries)
+    temp = Path(tempfile.mkdtemp(prefix="mcp-session-probe-"))
+    report_sizes: dict = {}
+    try:
+        for size in sizes:
+            report_sizes[size] = measure_size(size, args, binary, queries, args.data_dir / SIZES[size]["file"], temp)
+    finally:
+        cleanup_active()
+        if args.keep_temp:
+            print(f"kept {temp}", file=sys.stderr)
+        else:
+            shutil.rmtree(temp, ignore_errors=True)
+    versions = [entry["server_version"] for entry in report_sizes.values() if entry["server_version"]]
+    used = [queries[key] for key in ("q1", "q2", "ident") if key in queries]
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "development_only": True,
+        "report_only": True,
+        "split": "dev",
+        "binary": {"name": os.path.basename(binary), "server_version": versions[0] if versions else None},
+        "machine": machine_info(),
+        "windows": windows,
+        "queries": [{"id": q["id"], "source": q["source"], "split": q["split"]} for q in used],
+        "settings": {
+            "sizes": sizes,
+            "repeats": args.repeats,
+            "search": not args.no_search,
+            "call_timeout_seconds": args.call_timeout,
+            "index_timeout_seconds": args.index_timeout,
+            "model_dir_given": bool(args.model_dir),
+            "note": SEQUENCE_NOTE,
+        },
+        "sizes": report_sizes,
+    }
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message: str):  # usage errors exit 1, like every other refusal of this script
+        self.print_usage(sys.stderr)
+        print(f"error: {message}", file=sys.stderr)
+        raise SystemExit(1)
+
+
+def on_sigterm(signum: int, frame: object) -> None:
+    raise KeyboardInterrupt
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = Parser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--binary", help="nesso binary with `nesso mcp` and `nesso index` (default: $NESSO_BINARY)")
+    parser.add_argument("--model-dir", help="Model directory passed to nesso (default: $NESSO_MODEL_DIR)")
+    parser.add_argument("--data-dir", type=Path, default=DEFAULT_DATA_DIR, help="Where scripts/fetch-loghub wrote the windows (default: build/bench)")
+    parser.add_argument("--sizes", default=",".join(SIZE_ORDER), help="Comma separated: 100k, 1m (default: both)")
+    parser.add_argument("--out", type=Path, default=DEFAULT_OUT, help="Directory for report.json and report.md (default: build/eval/mcp-session-probe)")
+    parser.add_argument("--repeats", type=int, default=1, help="Passes of the whole resident and fresh run (default: 1)")
+    parser.add_argument("--no-search", action="store_true", help="Skip the index build and the search steps")
+    parser.add_argument("--call-timeout", type=float, default=600.0, help="Seconds allowed per request (default: 600)")
+    parser.add_argument("--index-timeout", type=float, default=3600.0, help="Seconds allowed for `nesso index` (default: 3600)")
+    parser.add_argument("--keep-temp", action="store_true", help="Keep the temporary directory that holds the index")
+    parser.add_argument("--no-pin-check", action="store_true", help="Do not check the windows against the pins of scripts/fetch-loghub (small fixtures)")
+    parser.add_argument("--needles", type=Path, default=DEFAULT_NEEDLES, help="BGL needle queries (default: the committed file)")
+    parser.add_argument("--hard-queries", type=Path, default=DEFAULT_HARD, help="Hard-set queries (default: the committed file)")
+    parser.add_argument("--q1", default=DEFAULT_Q1, help=f"Id of the first query, in --needles (default: {DEFAULT_Q1})")
+    parser.add_argument("--q2", default=DEFAULT_Q2, help=f"Id of the second query, in --hard-queries (default: {DEFAULT_Q2})")
+    args = parser.parse_args(argv)
+    signal.signal(signal.SIGTERM, on_sigterm)
+    try:
+        report = run(args)
+    except UsageError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        cleanup_active()
+        print("interrupted", file=sys.stderr)
+        return 130
+    args.out.mkdir(parents=True, exist_ok=True)
+    (args.out / "report.json").write_bytes(render_json(report).encode("utf-8"))
+    (args.out / "report.md").write_bytes(render_markdown(report).encode("utf-8"))
+    measured = sum(entry["measured_calls"] for entry in report["sizes"].values())
+    print(f"mcp-session-probe: {measured} calls measured in {len(report['sizes'])} size(s), report in {args.out.name}", file=sys.stderr)
+    if measured == 0:
+        print("error: no call could be measured", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

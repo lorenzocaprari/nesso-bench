@@ -528,6 +528,46 @@ python3 scripts/eval-agent-tasks --binary /path/to/nesso --build-corpora \
 
 `scripts/eval-agent-llm` takes the same arguments as for the hard set (`--tasks`, `--queries test/eval/long-log/queries/long_log.jsonl`, `--data-dir build/bench/long-log`, `--manifest`, `--faults`). `--build-corpora` runs `nesso index` over 1,000,000 lines with the embedding model, which takes much longer than for the other sets, so raise `--index-timeout` (default 3600 seconds); the xerj arm indexes the window into `nesso-eval-bgl1m`. No results are committed for this set and no pass bar is set.
 
+### MCP session probe
+
+`nesso mcp` is one long-lived stdio process per agent session, and an agent often calls a tool again in the same session. `scripts/mcp-session-probe` measures, with no model involved, how long each call of a scripted sequence takes inside one `nesso mcp` process (the first call, exact repeats and near repeats), and the same calls each in a fresh process. Run it twice on the same binary path, before and after a change to nesso, and diff the two `report.json` files.
+
+```bash
+python3 scripts/fetch-loghub --dataset bgl-loghub2 --window 4100001:100000 --window 3200001:1000000
+python3 scripts/mcp-session-probe --binary /path/to/nesso --model-dir /path/to/models \
+  --sizes 100k,1m --out build/eval/mcp-session-probe
+```
+
+`--binary` and `--model-dir` default to `NESSO_BINARY` and `NESSO_MODEL_DIR`; `--data-dir` (default `build/bench`) is where `scripts/fetch-loghub` wrote the windows, which the probe checks against the pins of that script and never writes to. `--sizes` picks `100k` (`BGL_loghub2_4100001_100000.log`), `1m` (`BGL_loghub2_3200001_1000000.log`), or both. A missing window stops the run with the fetch command. `--repeats N` runs the resident and the fresh pass N times in separate processes and reports the median, minimum and maximum of each step. `--no-search` skips the index build and the search steps. `--call-timeout` (default 600 seconds) bounds each request and `--index-timeout` (default 3600 seconds) the `nesso index` run. The output is `report.json` and `report.md` in `--out`.
+
+**Sequence.** For each size, on the one log file (grep) and a corpus that `nesso index` builds from it (search). Q1 is the needle symptom query `appchild_sym` (`test/eval/needles/bgl.jsonl`) and Q2 the hard-set query `hard_para_06` (`test/eval/hard/queries/hard.jsonl`); both are dev queries and can be changed with `--q1` and `--q2`. The index build is timed separately (`index_build_seconds`) and is not part of the session time.
+
+| step | tool | arguments | kind |
+| --- | --- | --- | --- |
+| a | grep | Q1, `top_k` 10, default mode | first (the first call of the process) |
+| b | grep | Q1, the same arguments | exact repeat |
+| c | grep | Q2, `top_k` 10 | near repeat (query) |
+| d | grep | Q1, `top_k` 20 | near repeat (`top_k`) |
+| e | grep | Q1, `mode` lexical | near repeat (mode) |
+| f | grep | Q1, `mode` dense | near repeat (mode) |
+| g | grep | a dev query that is one token with a digit or an underscore | near repeat (query), or skipped with the reason when no such dev query exists in the two query files |
+| h | grep | Q2, the same arguments as c | exact repeat |
+| i | search | Q1, `top_k` 10 | near repeat (tool) |
+| j | search | Q1, the same arguments | exact repeat |
+| k | search | Q2, `top_k` 10 | near repeat (query) |
+
+The `kind` of a step is derived from the arguments of the steps before it, not written by hand: `first` has no earlier call, `exact_repeat` has an earlier call with the same tool, query, `top_k` and mode, and `near_repeat` lists the dimensions that differ from the closest earlier call. The sequence models the repeat pattern of the committed hard-set agent reports (`results/agent-llm-hard-dev*/*/report.json`), where many nesso grep calls are a later grep call of the same session, often the same question rephrased, sometimes with another `top_k` or mode, and about half of the nesso calls are searches of a prebuilt corpus. It is not a replay: those reports keep counts, not the queries.
+
+**Modes.** `resident` runs the whole sequence in one `nesso mcp` process: it records the seconds from spawn to the end of `initialize`, every call wall, and the session wall from spawn to the exit of the process after stdin is closed. `fresh` runs each step in its own new process (spawn, `initialize`, one `tools/call`, close) and records the call wall, the whole process wall and the peak memory of that process. A call wall is measured with `time.monotonic` around the `tools/call` request and its response.
+
+**Columns.** `resident s` and `fresh s` are the call walls of a step (the median over passes); `ratio` is resident divided by fresh and `difference` (in `report.json`) is resident minus fresh, in seconds. `identical` compares the sha256 of the result texts of the two modes; a difference is reported, not an error. Peak RSS is `VmHWM` of `/proc/<pid>/status` of the server after the call (null, with a reason, where `/proc` is not available). The report also holds, per call, the result bytes, the number of rows, the mode named in the result rows when they carry one, and `is_error`. The totals compare the sum of call walls, the resident session wall with the sum of the fresh process walls, and the highest peak RSS of each mode.
+
+**Rules.** The probe uses dev-split queries only, by the rule of `scripts/eval-retrieval` (a query with no `split` is dev), and exits 1 before it starts a server if a query it is about to use is not dev. It lists the query ids and their source files in the report and prints `"split": "dev"`. It calls no model and no network. A call that returns `isError` is recorded and the sequence goes on. If the server dies or a request exceeds `--call-timeout`, the failure is recorded for that mode and size and the next size runs. The exit status is 1 only for a usage error, a missing input, a query that is not dev, or when no call at all could be measured. Servers run in their own process group, which is killed on a failure, a timeout or an interrupt, and the index lives in a temporary directory that is removed at the end (`--keep-temp` keeps it).
+
+The report is development-only and report-only: `"development_only": true`, no pass bar, and a slow call never fails the run. It holds no timestamps, host names or absolute paths (the binary appears as its file name), so the same measurements always render to the same bytes.
+
+**Limits.** One machine and, by default, one pass; run on a quiet machine, because a shared machine's timings are noisy. The probe measures the calls of a scripted sequence, not an agent, and the sequence models the repeat pattern of the committed reports without replaying it. It works with any nesso build that has `nesso mcp` and `nesso index`.
+
 ### Dev-split scorecard
 
 `scripts/dev-scorecard-render` turns the results folder of `scripts/dev-scorecard` into one Markdown page. The scorecard puts nesso next to xerj, ripgrep, and a grep-only agent on dev-split inputs only; [method.md](method.md#dev-split-scorecard) defines every column (A to D), the dev-only rule, the folder layout (under "Output"), and what is not claimed, and this section does not repeat them. The page is development-only and report-only: it makes no quality claim and sets no pass bar, and it is not a published result.
