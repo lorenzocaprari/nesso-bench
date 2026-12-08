@@ -200,6 +200,9 @@ MACHINE = {
     "startedAt": "2030-01-02T03:04:05Z",
     "tools": {"python": "3.12"},
 }
+NOT_IN_PROFILE = "not in profile"
+
+
 def phase(name: str, outcome: str = "ok", reason: str | None = None, **extra) -> dict:
     return {"group": name.split(".")[0], "name": name, "outcome": outcome, "reason": reason, "development_only": True, **extra}
 
@@ -495,6 +498,75 @@ class DevScorecardRenderTest(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertFalse((root / "page.md").exists())
             self.assertIn("2k.json", error)
+
+    def lean_folder(self, root: pathlib.Path) -> pathlib.Path:
+        """A folder that ran full, then lean: three agent reports belong to the lean plan, two are leftovers."""
+        folder = make_folder(root)
+        phases = [item for item in STATUS["phases"] if not item["name"].startswith("agent-llm")]
+        phases += [
+            phase("agent-llm.standard.sonnet.mcp"),
+            phase("agent-llm.long-log.sonnet.builtin", NOT_IN_PROFILE, "not in the lean profile plan of this run", usage_limit_sessions=3),
+            phase("agent-llm.hard.opus.mcp", NOT_IN_PROFILE, "not in the lean profile plan of this run", usage_limit_sessions=0),
+        ]
+        groups = {
+            "fallback": {"arms": ["nesso-builtin", "builtin"], "repeats": 1, "sets": ["standard"]},
+            "opus": {"arms": [], "repeats": 0, "sets": []},
+            "sonnet": {"arms": ["nesso", "grep", "xerj"], "repeats": 1, "sets": ["standard", "hard"]},
+        }
+        write(folder / "status.json", {**STATUS, "phases": phases, "profile": "lean", "model_phases": groups})
+        write(folder / "agent-llm" / "hard.opus.mcp.json", agent_report(["nesso", "grep"], 1, tasks_file="hard_tasks.jsonl"))
+        return folder
+
+    def test_profile_and_repeats_in_the_metadata(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            page = self.render(self.lean_folder(pathlib.Path(temp)))
+        self.assertIn("| Profile | lean |", page)
+        self.assertIn("| Sonnet repeats | 1 (sets: standard, hard; arms: nesso, grep, xerj) |", page)
+        self.assertIn("| Opus repeats | none (no sessions) |", page)
+        self.assertIn("| Fallback repeats | 1 (sets: standard; arms: nesso-builtin, builtin) |", page)
+        self.assertLess(page.index("| Profile | lean |"), page.index("## Phases"))
+
+    def test_a_folder_without_a_profile_says_not_recorded(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            page = self.render(make_folder(pathlib.Path(temp)))
+        for label in ("Profile", "Sonnet repeats", "Opus repeats", "Fallback repeats"):
+            self.assertIn(f"| {label} | not recorded |", page)
+        self.assertNotIn("| Profile | full |", page)
+
+    def test_profile_is_read_from_report_json_when_status_json_has_none(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            folder = make_folder(pathlib.Path(temp))
+            write(folder / "report.json", {"development_only": True, "phases": [], "profile": "full",
+                                           "model_phases": {"sonnet": {"arms": ["nesso"], "repeats": 3, "sets": ["hard"]}}})
+            page = self.render(folder)
+        self.assertIn("| Profile | full |", page)
+        self.assertIn("| Sonnet repeats | 3 (sets: hard; arms: nesso) |", page)
+        self.assertIn("| Opus repeats | not recorded |", page)
+
+    def test_leftover_reports_are_not_part_of_the_profile(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            page = self.render(self.lean_folder(pathlib.Path(temp)))
+        tables = page.split("## Agent sessions")[1].split("### From an earlier run with another profile")[0]
+        self.assertIn("| standard | nesso |", tables)
+        self.assertNotIn("long-log", tables)
+        self.assertNotIn("| hard | nesso |", tables)  # the opus report
+        fallback = page.split("## Fallback rate")[1].split("## Zero network")[0]
+        self.assertNotIn("long-log", fallback)
+        self.assertIn("Fallback rate:", fallback)
+        left = page.split("### From an earlier run with another profile")[1].split("## Fallback rate")[0]
+        self.assertIn("| agent-llm/hard.opus.mcp.json | agent-llm.hard.opus.mcp |", left)
+        self.assertIn("| agent-llm/long-log.sonnet.builtin.json | agent-llm.long-log.sonnet.builtin |", left)
+        self.assertIn("| agent-llm.hard.opus.mcp | not in profile |", page)  # the phases table keeps the marker
+        self.assertNotIn("| agent-llm.hard.opus.mcp | not run |", page)
+        self.assertIn("summed over the agent-llm phases: 0.", page)  # leftovers add no reruns
+        self.assertNotIn("Resolved model ids | claude-test-1, ", page)
+
+    def test_lean_page_is_deterministic(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            first = self.render(self.lean_folder(pathlib.Path(temp)))
+            second = self.render(pathlib.Path(temp) / "nesso-9.8.7")
+        self.assertEqual(first, second)
+        self.assertNotIn(temp, first)
 
     def test_no_verdict_words(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
