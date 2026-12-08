@@ -33,4 +33,3 @@ else:
 with open(pidfile, "w") as handle:
     handle.write(str(pid))
 time.sleep(120)
-
