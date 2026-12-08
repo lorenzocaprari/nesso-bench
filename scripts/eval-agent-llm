@@ -309,9 +309,12 @@ def stage_files(data_dir: Path, dataset: str, source: Path) -> list[Path]:
     stage = sandbox_stage(data_dir, dataset)
     files = [stage / f"{SANDBOX_STEM}{source.suffix}", stage / SANDBOX_CORPUS]
     for path in files:
+        if path.is_symlink():
+            raise UsageError(f"{path} is a symbolic link (--build-corpora writes a real file)")
         if not path.is_file():
             raise UsageError(f"missing {path} (--build-corpora writes it)")
-    if files[0].stat().st_size != source.stat().st_size:
+    # the size is a fast reject; the content hash catches an edit that keeps the size
+    if files[0].stat().st_size != source.stat().st_size or eat.sha256_of(files[0]) != eat.sha256_of(source):
         raise UsageError(f"{files[0]} is not a copy of {source} (--build-corpora writes it again)")
     return files
 
@@ -332,7 +335,7 @@ def make_sandbox(work: Path, files: list[Path]) -> list[Path]:
     return made
 
 
-PATH_KEYS = ("file_path", "path", "notebook_path", "file", "files", "paths")
+PATH_KEYS = ("file_path", "path", "notebook_path", "file", "files", "paths", "index")
 GLOB_KEYS = {"Glob": ("pattern",), "Grep": ("glob",)}
 
 

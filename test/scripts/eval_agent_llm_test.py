@@ -1010,6 +1010,34 @@ class BuiltinArms(Workspace):
         text = json.dumps(report)
         self.assertNotIn("/etc/hostname", text)  # the report holds no paths, only the count
 
+    def test_outside_paths_index(self) -> None:
+        box = pathlib.Path("/tmp/box")
+        self.assertEqual(eal.outside_paths("mcp__nesso__search", {"query": "x", "index": "/data/other.nesso"}, box), ["/data/other.nesso"])
+        self.assertEqual(eal.outside_paths("mcp__nesso__search", {"query": "x", "index": "app.nesso"}, box), [])
+
+    def test_stage_files_checks_content_and_links(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            source = root / "src.log"
+            source.write_bytes(b"aaaa\n")
+            stage = eal.sandbox_stage(root, "d")
+            stage.mkdir()
+            log = stage / f"{eal.SANDBOX_STEM}.log"
+            corpus = stage / eal.SANDBOX_CORPUS
+            log.write_bytes(b"aaaa\n")
+            corpus.write_bytes(b"x")
+            self.assertEqual(eal.stage_files(root, "d", source), [log, corpus])
+            source.write_bytes(b"bbbb\n")  # same size, different content
+            with self.assertRaises(eal.UsageError):
+                eal.stage_files(root, "d", source)
+            source.write_bytes(b"aaaa\n")
+            log.unlink()
+            elsewhere = root / "elsewhere.log"
+            elsewhere.write_bytes(b"aaaa\n")
+            log.symlink_to(elsewhere)
+            with self.assertRaises(eal.UsageError):
+                eal.stage_files(root, "d", source)
+
     def test_outside_paths(self) -> None:
         box = pathlib.Path("/tmp/box")
         self.assertEqual(eal.outside_paths("Read", {"file_path": "/tmp/box/app.log"}, box), [])
