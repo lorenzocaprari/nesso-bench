@@ -39,7 +39,12 @@ directory holding only a copy of the one dataset file and its prebuilt nesso cor
 copy with a relative path, so it works under the neutral name, and --build-corpora writes it (the builtin arm gets
 the same two files, so both directories are identical). Their prompt has no tool line and does not mention the
 corpus. --tools limits which tools exist, not which paths they read, so every path
-argument of every tool call is checked and a path outside the sandbox is recorded as "outside_sandbox".
+argument of every tool call is checked and a path outside the sandbox is recorded as "outside_sandbox"
+(path arguments are read literally; only the glob arguments of Glob and Grep count by their literal prefix). The
+audit reads every line captured from the stream, also lines left unread when the harness stops the session;
+"outside_sandbox_audit_complete" is false (null outside the built-in arms) when the stop is "timeout" or "turn_budget",
+stdout did not reach end-of-stream, the reader thread outlived the join, or the session did not start, and the
+summary counts such sessions in "outside_sandbox_audit_incomplete_runs".
 The CLI has no turn limit flag: the output is read as stream-json and the session is killed when the
 agent starts more than --max-turns assistant turns (stop "turn_budget") or after --session-timeout seconds
 (stop "timeout").
@@ -363,11 +368,13 @@ PATH_KEYS = ("file_path", "path", "notebook_path", "file", "files", "paths", "in
 GLOB_KEYS = {"Glob": ("pattern",), "Grep": ("glob",)}
 
 
-def _inside(value: str, sandbox: Path) -> bool:
+def _inside(value: str, sandbox: Path, glob: bool = False) -> bool:
+    """Whether a path (or, with glob, the literal prefix of a glob pattern) is the sandbox or under it."""
     if value.startswith("~"):
         return False
-    stop = next((index for index, char in enumerate(value) if char in "*?[{"), len(value))
-    prefix = value[:stop]
+    prefix = value
+    if glob:
+        prefix = value[: next((index for index, char in enumerate(value) if char in "*?[{"), len(value))]
     roots = {os.path.normpath(str(sandbox)), os.path.normpath(os.path.realpath(sandbox))}
     base = prefix if os.path.isabs(prefix) else os.path.join(str(sandbox), prefix)
     joined = os.path.normpath(base)
@@ -377,17 +384,20 @@ def _inside(value: str, sandbox: Path) -> bool:
 def outside_paths(name: str, arguments: object, sandbox: Path) -> list[str]:
     """The path arguments of one tool call that name something outside the sandbox directory.
 
-    A relative path counts from the sandbox (the session's working directory); a glob counts by its literal prefix.
+    A relative path counts from the sandbox (the session's working directory) and is read literally, so a glob
+    character in a path argument or in the sandbox's own name means nothing. Only the glob arguments of GLOB_KEYS
+    count by their literal prefix (cut at the first glob character, so a glob that spells out a sandbox whose name
+    has a glob character is conservatively reported as outside).
     """
     if not isinstance(arguments, dict):
         return []
-    keys = PATH_KEYS + GLOB_KEYS.get(name, ())
     found: list[str] = []
-    for key in keys:
-        value = arguments.get(key)
-        for item in value if isinstance(value, list) else [value]:
-            if isinstance(item, str) and item and not _inside(item, sandbox):
-                found.append(item)
+    for keys, glob in ((PATH_KEYS, False), (GLOB_KEYS.get(name, ()), True)):
+        for key in keys:
+            value = arguments.get(key)
+            for item in value if isinstance(value, list) else [value]:
+                if isinstance(item, str) and item and not _inside(item, sandbox, glob):
+                    found.append(item)
     return found
 
 
@@ -679,10 +689,15 @@ def run_record(
     data_name: str,
     exit_code: int | None,
     sandbox: Path | None = None,
+    audit: StreamState | None = None,
+    audit_complete: bool | None = None,
 ) -> dict:
     """The report entry of one session.
 
-    tool_calls counts every tool call, MCP and built-in alike; builtin_calls and mcp_calls split it.
+    tool_calls counts every tool call, MCP and built-in alike; builtin_calls and mcp_calls split it. The outside-sandbox
+    audit reads `audit` (every line captured from the stream, also those the loop never consumed) when given, else
+    `state`; it is incomplete (outside_sandbox_audit_complete false) when audit_complete is false or, if not given,
+    when the harness stopped the session (timeout or turn_budget).
     """
     text = state.result.get("result") if state.result and isinstance(state.result.get("result"), str) else None
     if text is None and stop == "turn_budget":
@@ -694,7 +709,10 @@ def run_record(
     builtin_names = [name for name in state.tool_uses.values() if is_builtin_call(name)]
     outside = 0
     if arm in BUILTIN_ARMS and sandbox is not None:
-        outside = outside_call_count(state, sandbox)
+        outside = outside_call_count(audit if audit is not None else state, sandbox)
+    if audit_complete is None:
+        audit_complete = stop not in ("timeout", "turn_budget")
+    audited = arm in BUILTIN_ARMS and sandbox is not None
     tokens, tokens_source = tokens_of(state)
     turns = result.get("num_turns")
     return {
@@ -713,8 +731,9 @@ def run_record(
         "mcp_calls": len(state.tool_uses) - len(builtin_names),
         "models": models_of(state),
         "num_turns": turns if type(turns) is int else None,
-        "outside_sandbox": outside > 0 if arm in BUILTIN_ARMS and sandbox is not None else None,
-        "outside_sandbox_calls": outside if arm in BUILTIN_ARMS and sandbox is not None else None,
+        "outside_sandbox": outside > 0 if audited else None,
+        "outside_sandbox_audit_complete": audit_complete if audited else None,
+        "outside_sandbox_calls": outside if audited else None,
         "returned_distinct_lines": len(returned),
         "returned_hit": bool(returned & relevant),
         "stop": stop,
@@ -746,8 +765,17 @@ def _kill(proc: subprocess.Popen) -> None:
         pass
 
 
-def run_session(argv: list[str], cwd: Path, timeout: float, max_turns: int) -> tuple[StreamState, str, float, int | None, bytes]:
-    """Start one session; return its state, stop reason, wall seconds, exit code, and the raw stdout."""
+def run_session(
+    argv: list[str], cwd: Path, timeout: float, max_turns: int
+) -> tuple[StreamState, str, float, int | None, bytes, StreamState, bool]:
+    """Start one session; return its state, stop reason, wall seconds, exit code, the raw stdout, the audit state, and
+    whether the audit is complete.
+
+    The raw stdout and the audit state hold every line the reader captured, also those queued after the loop stopped
+    (--max-turns, --session-timeout) or read before the kill took effect; the first state holds only what the loop consumed,
+    so the turn budget and the other metrics are unchanged. The audit is incomplete when the harness stopped the session,
+    when stdout did not reach end-of-stream, or when the reader thread outlived the join.
+    """
     started = CLOCK()
     try:
         proc = subprocess.Popen(
@@ -759,13 +787,17 @@ def run_session(argv: list[str], cwd: Path, timeout: float, max_turns: int) -> t
             start_new_session=True,
         )
     except OSError:
-        return StreamState(), "crash", CLOCK() - started, None, b""
+        return StreamState(), "crash", CLOCK() - started, None, b"", StreamState(), False
+    captured: list[bytes] = []  # every line the reader read, in order
+    eof = threading.Event()
     lines: queue.Queue[tuple[bytes, float] | None] = queue.Queue()
 
     def read_stdout() -> None:
         assert proc.stdout is not None
         for raw in proc.stdout:
+            captured.append(raw)
             lines.put((raw, CLOCK()))  # stamped when the line is read, not when the loop gets to it
+        eof.set()
         lines.put(None)
 
     def drain_stderr() -> None:
@@ -780,7 +812,6 @@ def run_session(argv: list[str], cwd: Path, timeout: float, max_turns: int) -> t
     for thread in threads:
         thread.start()
     state = StreamState()
-    raw_out = bytearray()
     stop: str | None = None
     deadline = started + timeout
     while stop is None:
@@ -795,7 +826,6 @@ def run_session(argv: list[str], cwd: Path, timeout: float, max_turns: int) -> t
         if item is None:
             break
         raw, read_at = item
-        raw_out += raw
         try:
             event = json.loads(raw)
         except json.JSONDecodeError:
@@ -813,6 +843,8 @@ def run_session(argv: list[str], cwd: Path, timeout: float, max_turns: int) -> t
     _kill(proc)
     for thread in threads:
         thread.join(timeout=1.0)
+    reader_alive = threads[0].is_alive()
+    captured_lines = list(captured)  # the reader appends before it queues, so this also holds what is still queued
     for pipe in (proc.stdout, proc.stderr):
         if pipe is not None:
             pipe.close()
@@ -823,7 +855,14 @@ def run_session(argv: list[str], cwd: Path, timeout: float, max_turns: int) -> t
             stop = "error" if state.result.get("is_error") else "end_turn"
         else:
             stop = "crash" if exit_code not in (0, None) else "no_result"
-    return state, stop, wall, (None if stop in ("timeout", "turn_budget") else exit_code), bytes(raw_out)
+    audit = StreamState()
+    for raw in captured_lines:
+        try:
+            audit.feed(json.loads(raw))
+        except json.JSONDecodeError:
+            continue
+    complete = stop not in ("timeout", "turn_budget") and eof.is_set() and not reader_alive
+    return state, stop, wall, (None if stop in ("timeout", "turn_budget") else exit_code), b"".join(captured_lines), audit, complete
 
 
 # ---------------------------------------------------------------------------------------------
@@ -948,6 +987,7 @@ def arm_summary(runs: list[dict]) -> dict:
         # Reports written before the tool counts existed have no "tool_counts" or "first_tool": they count as none.
         "builtin_calls": sum(run.get("builtin_calls", 0) for run in runs),
         "mcp_calls": sum(run.get("mcp_calls", run["tool_calls"]) for run in runs),
+        "outside_sandbox_audit_incomplete_runs": sum(1 for run in runs if run.get("outside_sandbox_audit_complete") is False),
         "outside_sandbox_runs": sum(1 for run in runs if run.get("outside_sandbox")),
         "overview_calls": sum(run.get("tool_counts", {}).get("overview", 0) for run in runs),
         "overview_first_runs": sum(1 for run in runs if run.get("first_tool") == "overview"),
@@ -1206,8 +1246,8 @@ def run_sessions(
                         config_path.write_text(json.dumps(config), encoding="utf-8")
                     deny = [args.data_dir.resolve(), ROOT] if arm in BUILTIN_ARMS else None
                     argv = claude_argv(claude, args.model, session_prompt, config_path, arm, deny)
-                    state, stop, wall, code, raw = run_session(argv, Path(work), args.session_timeout, args.max_turns)
-                record = run_record(arm, state, stop, wall, entry["relevant"], session_file.name, code, sandbox)
+                    state, stop, wall, code, raw, audit, complete = run_session(argv, Path(work), args.session_timeout, args.max_turns)
+                record = run_record(arm, state, stop, wall, entry["relevant"], session_file.name, code, sandbox, audit, complete)
                 record["repeat"] = repeat
                 runs.append(record)
                 any_error = any_error or stop not in STOPS_OK or bool(record["is_error"])

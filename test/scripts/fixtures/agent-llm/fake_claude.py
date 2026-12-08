@@ -11,6 +11,7 @@ one tools/call from the prompt (an overview call first when the prompt says to c
 
 FAKE_CLAUDE_MODE: ok (default), wrong (cites a line that is not relevant), nojson (no final object), error
 (an is_error result), hang (never answers), flood (assistant turns without end), crash (exit 3, no result),
+late_outside (five thinking turns, then a Read of /etc/hostname in a sixth, all written at once, then hangs),
 extra_tool (init lists a built-in tool), long (cites 12 lines), miss (every tool result is "No matches.").
 FAKE_CLAUDE_DELAY is a number of seconds slept before each tool result. FAKE_CLAUDE_CITE is a JSON list that overrides
 the cited lines of mode ok. FAKE_CLAUDE_BUILTIN is a comma list of extra built-in tool calls the session makes
@@ -123,6 +124,15 @@ def main():
     emit({"type": "system", "subtype": "init", "model": "fake-model-1", "tools": tools})
     if MODE == "hang":
         time.sleep(60)
+    if MODE == "late_outside":
+        # Several turns, then a built-in Read outside the sandbox in the last one, all written at once; the process then
+        # stays alive, so the harness stops it (turn budget or timeout) with these lines already in the pipe.
+        for number in range(1, 6):
+            emit({"type": "assistant", "message": {"id": f"m{number}", "content": [{"type": "text", "text": "thinking"}]}})
+        call = {"type": "tool_use", "id": "t-late", "name": "Read", "input": {"file_path": "/etc/hostname"}}
+        emit({"type": "assistant", "message": {"id": "m6", "content": [call]}})
+        time.sleep(60)
+        return 0
     if MODE == "flood":
         for number in range(1, 40):
             emit({"type": "assistant", "message": {"id": f"m{number}", "content": [{"type": "text", "text": "thinking"}]}})
