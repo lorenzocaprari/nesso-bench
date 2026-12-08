@@ -1,6 +1,8 @@
+import contextlib
 import hashlib
 import importlib.machinery
 import importlib.util
+import io
 import json
 import pathlib
 import shlex
@@ -432,7 +434,7 @@ class ScorecardNessoBinaryTest(unittest.TestCase):
             self.assertEqual(script, "install-nesso")
             env.update({"NESSO_BINARY": str(release_binary), "NESSO_MODEL_DIR": str(release_models)})
 
-        def execute(run, out, python, env, memory_max, timeout_hours):
+        def execute(run, out, python, env, memory_max, timeout_hours, split="all"):
             envs.append(dict(env))
             return {"suite": run.suite.name, "group": run.group.name, "outcome": "ok", "report": None, "merged": run.merged}
 
@@ -495,6 +497,200 @@ class ScorecardNessoBinaryTest(unittest.TestCase):
         self.assertEqual(machine["nessoSource"], "binary")
         self.assertFalse(machine["developmentOnly"])
         self.assertEqual(machine["developmentReasons"], [])
+
+
+def query_row(row_id: str, split: str | None = None) -> dict:
+    row = {"class": "exact_id", "id": row_id, "metrics": {"mrr": 1.0}, "ranked_lines": [1]}
+    if split is not None:
+        row["split"] = split
+    return row
+
+
+def engine_report(dataset: str, count: int, rows: list[dict]) -> dict:
+    return {
+        "datasets": [{"dataset": dataset, "engines": [{"engine": "bm25", "status": "ok", "queries": rows}], "query_count": count}],
+        "k": 10,
+    }
+
+
+class ScorecardDevSplitTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.mod = load_scorecard()
+        cls.eval_retrieval = cls.mod.load_eval_retrieval()
+        cls.dev_counts = cls.mod.dev_query_counts(cls.eval_retrieval)
+
+    def dry_run(self, *args: str) -> list[dict]:
+        done = subprocess.run(
+            [sys.executable, str(SCRIPT), "--nesso-version", "0.3.1", "--dry-run", *args],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return [json.loads(line) for line in done.stdout.splitlines()]
+
+    def test_dry_run_passes_split_dev_to_every_suite_and_nothing_by_default(self) -> None:
+        names = [suite.name for suite in self.mod.SUITES]
+        self.assertEqual(len(names), 8)
+        default = self.dry_run()
+        self.assertTrue(default)
+        for row in default:
+            self.assertNotIn("--split", row["argv"])
+        dev = self.dry_run("--split", "dev", "--nesso-threads-1", "--nesso-fp32")
+        self.assertEqual({row["suite"] for row in dev}, set(names))
+        for row in dev:
+            self.assertEqual(row["argv"].count("--split"), 1, row)
+            self.assertEqual(row["argv"][row["argv"].index("--split") + 1], "dev")
+        # Only the split differs.
+        plain = self.dry_run("--split", "all")
+        self.assertEqual(plain, default)
+
+    def test_invalid_split_is_rejected(self) -> None:
+        for value in ("test", "heldout", "bogus"):
+            done = subprocess.run(
+                [sys.executable, str(SCRIPT), "--nesso-version", "0.3.1", "--dry-run", "--split", value],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(done.returncode, 2, value)
+            self.assertIn("invalid choice", done.stderr)
+
+    def test_every_suite_dataset_has_dev_queries(self) -> None:
+        # eval-retrieval --split dev refuses a query file without dev queries.
+        for name in (
+            *self.eval_retrieval.DATASETS_2K,
+            *self.eval_retrieval.DATASETS_FORMATS,
+            *self.eval_retrieval.DATASETS_NEEDLE,
+            "hdfs-2k-json",
+            "support-bundle",
+        ):
+            self.assertGreater(self.dev_counts[name], 0, name)
+        # hdfs-2k-json shares the hdfs-2k query file.
+        self.assertEqual(self.dev_counts["hdfs-2k-json"], self.dev_counts["hdfs-2k"])
+        # Held-out queries are never dev.
+        self.assertEqual(self.dev_counts["spark-2k"], 0)
+
+    def test_guard_passes_clean_dev_reports(self) -> None:
+        count = self.dev_counts["hdfs-2k"]
+        report = engine_report("hdfs-2k", count, [query_row(f"q{i}") for i in range(count)])
+        self.assertEqual(self.mod.dev_split_findings(report, self.dev_counts), [])
+        # A speed and memory report has no scored queries, and an agent dev report is dev.
+        speed = {"datasets": [], "k": 10, "measure": {"datasets": [{"dataset": "hdfs-v1"}]}}
+        self.assertEqual(self.mod.dev_split_findings(speed, self.dev_counts), [])
+        agent = {"split": "dev", "tasks": [{"id": "a", "split": "dev"}]}
+        self.assertEqual(self.mod.dev_split_findings(agent, self.dev_counts), [])
+        with_zero = {"datasets": [{"dataset": "hdfs-v1", "query_count": 0}]}
+        self.assertEqual(self.mod.dev_split_findings(with_zero, self.dev_counts), [])
+
+    def test_guard_detects_a_test_row(self) -> None:
+        count = self.dev_counts["hdfs-2k"]
+        report = engine_report("hdfs-2k", count, [query_row("a"), query_row("b", "test")])
+        findings = self.mod.dev_split_findings(report, self.dev_counts)
+        self.assertEqual(len(findings), 1)
+        self.assertIn("'test'", findings[0])
+        self.assertIn("queries[1]", findings[0])
+
+    def test_guard_detects_an_agent_report_with_a_test_split(self) -> None:
+        top = {"split": "test", "tasks": [{"id": "a", "split": "test"}]}
+        findings = self.mod.dev_split_findings(top, self.dev_counts)
+        self.assertEqual(len(findings), 2)
+        task_only = {"split": "dev", "tasks": [{"id": "a", "split": "dev"}, {"id": "b", "split": "test"}]}
+        self.assertEqual(len(self.mod.dev_split_findings(task_only, self.dev_counts)), 1)
+
+    def test_guard_detects_more_scored_queries_than_dev_queries(self) -> None:
+        # No row carries a split, so only the count shows it.
+        count = self.dev_counts["bgl-needle-100k"]
+        report = {"datasets": [{"dataset": "bgl-needle-100k", "engines": [], "query_count": count + 1}]}
+        findings = self.mod.dev_split_findings(report, self.dev_counts)
+        self.assertEqual(len(findings), 1)
+        self.assertIn("bgl-needle-100k", findings[0])
+        bigger = engine_report("hdfs-2k", self.dev_counts["hdfs-2k"] + 5, [])
+        self.assertEqual(len(self.mod.dev_split_findings(bigger, self.dev_counts)), 1)
+        # An unknown dataset has nothing to compare against.
+        self.assertEqual(self.mod.dev_split_findings(engine_report("other", 99, []), self.dev_counts), [])
+
+    def write_reports(self, directory: pathlib.Path, raw_report: dict, merged_report: dict | None = None) -> None:
+        (directory / "raw" / "2k").mkdir(parents=True)
+        (directory / "raw" / "2k" / "bm25.json").write_text(json.dumps(raw_report), encoding="utf-8")
+        if merged_report is not None:
+            (directory / "merged").mkdir()
+            (directory / "merged" / "2k.json").write_text(json.dumps(merged_report), encoding="utf-8")
+
+    def test_check_dev_split_reads_raw_and_merged_and_the_flag_sets_the_exit_code(self) -> None:
+        count = self.dev_counts["hdfs-2k"]
+        clean = engine_report("hdfs-2k", count, [query_row("a")])
+        dirty = engine_report("hdfs-2k", count, [query_row("a", "test")])
+        with tempfile.TemporaryDirectory() as temp:
+            ok_dir = pathlib.Path(temp) / "ok"
+            bad_dir = pathlib.Path(temp) / "bad"
+            ok_dir.mkdir()
+            bad_dir.mkdir()
+            self.write_reports(ok_dir, clean, clean)
+            self.write_reports(bad_dir, clean, dirty)
+            self.assertEqual(self.mod.check_dev_split(ok_dir, self.eval_retrieval), {})
+            findings = self.mod.check_dev_split(bad_dir, self.eval_retrieval)
+            self.assertEqual(list(findings), ["merged/2k.json"])
+            def run(directory: pathlib.Path) -> subprocess.CompletedProcess:
+                return subprocess.run(
+                    [sys.executable, str(SCRIPT), "--check-dev-split", str(directory)], capture_output=True, text=True, check=False
+                )
+            self.assertEqual(run(ok_dir).returncode, 0)
+            refused = run(bad_dir)
+            self.assertEqual(refused.returncode, 1)
+            self.assertIn("merged/2k.json", refused.stderr)
+
+    def run_fake_scorecard(self, split: str, report: dict) -> tuple[int, dict, str]:
+        """main() with the machine, installers, and runs faked; the fake run writes REPORT. Returns exit code, status.json, stderr."""
+        mod = self.mod
+        saved = {name: getattr(mod, name) for name in ("machine_info", "execute", "merge_suite", "FETCHES")}
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        base = pathlib.Path(temp.name)
+        binary, models = fake_nesso(base / "build", "0.3.1")
+        splits: list[str] = []
+
+        def execute(run, out, python, env, memory_max, timeout_hours, split="all"):
+            splits.append(split)
+            run.report(out).parent.mkdir(parents=True, exist_ok=True)
+            run.report(out).write_text(json.dumps(report), encoding="utf-8")
+            return {"suite": run.suite.name, "group": run.group.name, "outcome": "ok", "report": str(run.report(out).relative_to(out)), "merged": run.merged}
+
+        mod.machine_info = lambda out, dev: {"developmentOnly": dev, "wsl": False, "loadAverage1m": 0.0, "nessoBenchDirty": False}
+        mod.execute = execute
+        mod.merge_suite = lambda suite, entries, out: {"suite": suite.name, "merged": None}
+        mod.FETCHES = {name: [] for name in mod.FETCHES}
+        stderr = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(stderr):
+                code = mod.main([
+                    "--nesso-binary", str(binary), "--nesso-model-dir", str(models), "--out", str(base / "out"),
+                    "--suites", "2k", "--groups", "bm25", "--memory-max", "none", "--split", split,
+                ])
+        finally:
+            for name, value in saved.items():
+                setattr(mod, name, value)
+        self.assertEqual(splits, [split])
+        status = json.loads((base / "out" / "status.json").read_text(encoding="utf-8"))
+        return code, status, stderr.getvalue()
+
+    def test_a_dev_run_that_leaves_a_test_row_fails(self) -> None:
+        count = self.dev_counts["hdfs-2k"]
+        code, status, stderr = self.run_fake_scorecard("dev", engine_report("hdfs-2k", count, [query_row("a", "test")]))
+        self.assertEqual(code, 1)
+        self.assertFalse(status["devSplitGuard"]["ok"])
+        self.assertEqual(list(status["devSplitGuard"]["findings"]), ["raw/2k/bm25.json"])
+        self.assertIn("raw/2k/bm25.json", stderr)
+
+    def test_a_clean_dev_run_passes_and_the_default_run_is_not_checked(self) -> None:
+        count = self.dev_counts["hdfs-2k"]
+        code, status, _stderr = self.run_fake_scorecard("dev", engine_report("hdfs-2k", count, [query_row("a")]))
+        self.assertEqual(code, 0)
+        self.assertEqual(status["devSplitGuard"], {"findings": {}, "ok": True})
+        code, status, _stderr = self.run_fake_scorecard("all", engine_report("hdfs-2k", count, [query_row("a", "test")]))
+        self.assertEqual(code, 0)
+        self.assertNotIn("devSplitGuard", status)
 
 
 if __name__ == "__main__":
