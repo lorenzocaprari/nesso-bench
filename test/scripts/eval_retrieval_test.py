@@ -9,12 +9,14 @@ import math
 import os
 import pathlib
 import shutil
+import signal
 import stat
 import subprocess
 import sys
 import tempfile
 import textwrap
 import threading
+import time
 import unittest
 import unittest.mock
 
@@ -2793,6 +2795,39 @@ class EvalRetrievalXerjStartRetryTest(unittest.TestCase):
 
         ctx.shutdown()
         self.assertIsNotNone(proc.poll())
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "PR_SET_PDEATHSIG is Linux-only")
+class EvalRetrievalXerjDiesWithParentTest(unittest.TestCase):
+    """A spawned xerj node is SIGKILLed by the kernel when the process that spawned it is killed."""
+
+    FAKE = ROOT / "test" / "scripts" / "fixtures" / "fake_xerj.py"
+    SPAWNER = ROOT / "test" / "scripts" / "fixtures" / "spawn_xerj_and_wait.py"
+
+    def test_node_dies_when_its_spawner_is_sigkilled(self) -> None:
+        tmp = pathlib.Path(tempfile.mkdtemp(prefix="xerj-pdeath-test-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        pidfile = tmp / "node.pid"
+        env = dict(os.environ, FAKE_XERJ_STATE=str(tmp / "state"))
+        spawner = subprocess.Popen(
+            [sys.executable, str(self.SPAWNER), str(ROOT / "scripts"), "retrieval", str(self.FAKE), str(pidfile)],
+            env=env,
+            start_new_session=True,
+        )
+        self.addCleanup(lambda: spawner.poll() is None and spawner.kill())
+        deadline = time.monotonic() + 30
+        while not (pidfile.exists() and pidfile.read_text()) and time.monotonic() < deadline:
+            if spawner.poll() is not None:
+                break
+            time.sleep(0.1)
+        self.assertTrue(pidfile.exists() and pidfile.read_text(), "the spawner did not start a node")
+        node = int(pidfile.read_text())
+        self.addCleanup(lambda: os.path.exists(f"/proc/{node}") and os.kill(node, 9))
+        os.kill(spawner.pid, signal.SIGKILL)
+        spawner.wait(timeout=10)
+        deadline = time.monotonic() + 10
+        while os.path.exists(f"/proc/{node}") and time.monotonic() < deadline:
+            time.sleep(0.1)
+        self.assertFalse(os.path.exists(f"/proc/{node}"), "the xerj node outlived the process that spawned it")
 
 if __name__ == "__main__":
     unittest.main()
