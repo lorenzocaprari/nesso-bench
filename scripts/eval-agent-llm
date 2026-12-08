@@ -367,6 +367,13 @@ def outside_paths(name: str, arguments: object, sandbox: Path) -> list[str]:
     return found
 
 
+def outside_call_count(state: "StreamState", sandbox: Path) -> int:
+    """How many tool calls named at least one path outside the sandbox; a call with two such paths counts once."""
+    return sum(
+        1 for i in state.tool_use_order if outside_paths(state.tool_uses.get(i, ""), state.tool_inputs.get(i), sandbox)
+    )
+
+
 # ---------------------------------------------------------------------------------------------
 # Reading the stream
 
@@ -620,7 +627,7 @@ def run_record(
     builtin_names = [name for name in state.tool_uses.values() if is_builtin_call(name)]
     outside = 0
     if arm in BUILTIN_ARMS and sandbox is not None:
-        outside = sum(len(outside_paths(state.tool_uses.get(i, ""), state.tool_inputs.get(i), sandbox)) for i in state.tool_use_order)
+        outside = outside_call_count(state, sandbox)
     tokens, tokens_source = tokens_of(state)
     turns = result.get("num_turns")
     return {

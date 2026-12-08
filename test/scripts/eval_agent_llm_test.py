@@ -1010,6 +1010,17 @@ class BuiltinArms(Workspace):
         text = json.dumps(report)
         self.assertNotIn("/etc/hostname", text)  # the report holds no paths, only the count
 
+    def test_outside_calls_are_counted_once_per_call(self) -> None:
+        state = eal.StreamState()
+        state.tool_use_order = ["a", "b", "c"]
+        state.tool_uses = {"a": "mcp__nesso__grep", "b": "Read", "c": "Read"}
+        state.tool_inputs = {
+            "a": {"pattern": "x", "files": ["/data/a.log", "/data/b.log"]},
+            "b": {"file_path": "/etc/hostname"},
+            "c": {"file_path": "app.log"},
+        }
+        self.assertEqual(eal.outside_call_count(state, pathlib.Path("/tmp/box")), 2)
+
     def test_outside_paths_index(self) -> None:
         box = pathlib.Path("/tmp/box")
         self.assertEqual(eal.outside_paths("mcp__nesso__search", {"query": "x", "index": "/data/other.nesso"}, box), ["/data/other.nesso"])
