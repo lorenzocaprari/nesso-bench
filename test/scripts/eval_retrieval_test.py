@@ -16,6 +16,7 @@ import tempfile
 import textwrap
 import threading
 import unittest
+import unittest.mock
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -2702,6 +2703,35 @@ class EvalRetrievalOtelDemoTest(unittest.TestCase):
             )
             self.assertIn("not captured", self.run_script(directory, paths, "--split", "dev").stderr)
 
+
+class EvalRetrievalXerjStartupTest(unittest.TestCase):
+    """A xerj node that is still booting can reset the connection; the readiness wait must retry, not crash."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.mod = load_eval()
+
+    def test_es_request_turns_a_connection_reset_into_system_exit(self) -> None:
+        def reset(*args, **kwargs):
+            raise ConnectionResetError(104, "Connection reset by peer")
+
+        with unittest.mock.patch.object(self.mod.urllib.request, "urlopen", reset):
+            with self.assertRaises(SystemExit) as caught:
+                self.mod.es_request("GET", "http://127.0.0.1:1/_cluster/health", timeout=0.1)
+        self.assertIn("Connection reset by peer", str(caught.exception))
+
+    def test_wait_xerj_ready_retries_after_a_connection_reset(self) -> None:
+        calls = []
+
+        def reset_then_ok(*args, **kwargs):
+            calls.append(1)
+            if len(calls) < 3:
+                raise ConnectionResetError(104, "Connection reset by peer")
+            return contextlib.closing(io.BytesIO(b"{}"))
+
+        with unittest.mock.patch.object(self.mod.urllib.request, "urlopen", reset_then_ok):
+            self.mod.wait_xerj_ready("http://127.0.0.1:1", timeout=5.0)
+        self.assertEqual(len(calls), 3)
 
 if __name__ == "__main__":
     unittest.main()

@@ -138,6 +138,13 @@ def main():
                     },
                 }
             )
+        elif method == "tools/list" and initialized and os.environ.get("FAKE_MCP_LIST") != "none":
+            # FAKE_MCP_LIST=format: grep and search declare a "format" argument, as nesso main does.
+            properties = {"format": {"type": "string", "enum": ["text", "json"]}} if os.environ.get("FAKE_MCP_LIST") == "format" else {}
+            send({"jsonrpc": "2.0", "id": reply_id, "result": {"tools": [
+                {"name": name, "inputSchema": {"type": "object", "properties": properties if name != "overview" else {}}}
+                for name in ("overview", "grep", "search")
+            ]}})
         elif method == "tools/call" and initialized:
             params = message["params"]
             calls += 1

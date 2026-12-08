@@ -130,6 +130,8 @@ LONG_LOG_INDEX_TIMEOUT = 10800.0
 CORPUS_MARKER = ".dev-scorecard-corpora"
 PROFILES = ("full", "lean")
 NOT_IN_PROFILE = "not in profile"
+GNU_TIME_ENV = "NESSO_BENCH_TIME"  # scripts/eval-retrieval reads it for the GNU time binary
+DEFAULT_GNU_TIME = "/usr/bin/time"
 # --profile lean fixes the model phases; these options shape them for full and are refused with lean.
 LEAN_REFUSED = ("--sets", "--repeats", "--opus-repeats", "--opus-sets", "--fallback-sets", "--mcp-arms", "--opus-arms", "--fallback-arms")
 LEAN_MODEL_SETS = ("standard", "hard")
@@ -161,7 +163,7 @@ SETS = {
         "manifest": "test/eval/hard/manifest.json",
         "faults": "test/eval/hard/faults.json",
         "data": "build/bench/hard",
-        "datasets": ("otlp", "containers", "bgl"),
+        "datasets": ("otlp", "bgl"),
         "prepare": f"{BGL_100K} && {OTEL_PREP} && python3 scripts/derive-hard-labels",
     },
     "long-log": {
@@ -473,6 +475,13 @@ def missing_inputs(phase: Phase, claude: str | None, env: dict[str, str]) -> lis
             problems.append(f"missing {path}; prepare it with: {command}")
     if phase.needs_claude and not (claude and (Path(claude).is_file() or shutil.which(claude, path=env.get("PATH")))):
         problems.append("Claude Code not found; install it or pass --claude PATH")
+    if phase.name == "retrieval":
+        time_binary = env.get(GNU_TIME_ENV) or DEFAULT_GNU_TIME
+        if not (Path(time_binary).is_file() and os.access(time_binary, os.X_OK)):
+            problems.append(
+                f"GNU time not found at {time_binary}; install it (Debian/Ubuntu: apt-get install time) "
+                f"or set {GNU_TIME_ENV} to its path"
+            )
     for tool in phase.tools:
         binary = "rg" if tool == "ripgrep" else tool
         if shutil.which(binary, path=env.get("PATH")) is None:
@@ -607,7 +616,7 @@ def print_findings(findings: dict[str, list[str]]) -> None:
 
 
 def child_env(cfg: Config) -> dict[str, str]:
-    env = {key: value for key, value in os.environ.items() if not key.startswith("NESSO_")}
+    env = {key: value for key, value in os.environ.items() if not key.startswith("NESSO_") or key == GNU_TIME_ENV}
     env["PYTHONHASHSEED"] = "0"
     scorecard().nesso_env(env, Path(cfg.binary), Path(cfg.model_dir), None)
     if cfg.xerj_bin:
@@ -681,6 +690,14 @@ def run_phase(phase: Phase, cfg: Config, env: dict[str, str], previous: dict | N
         entry["reason"] = f"{phase.primary} was not written"
     else:
         entry["outcome"] = "ok"
+    if entry["outcome"] == "ok" and phase.name == "retrieval":
+        failures = failed_retrieval_runs(out / "retrieval" / "status.json")
+        if failures is not None:
+            failed, total = failures
+            if failed:
+                entry["reason"] = f"{failed} of {total} scorecard runs failed"
+            if total and failed == total:
+                entry["outcome"] = "failed"
     if phase.llm:
         stopped = usage_limit_sessions(transcripts_dir(out) / phase.name)
         entry["usage_limit_sessions"] = carried + stopped
@@ -693,6 +710,18 @@ def run_phase(phase: Phase, cfg: Config, env: dict[str, str], previous: dict | N
             (data / CORPUS_MARKER).write_text(stamp + "\n", encoding="utf-8")
     print(f"dev-scorecard: {phase.name}: {entry['outcome']} in {entry['wall_seconds']} s", file=sys.stderr, flush=True)
     return entry
+
+
+def failed_retrieval_runs(status_path: Path) -> tuple[int, int] | None:
+    """(runs whose outcome is not ok, runs) in scripts/scorecard's status.json; None when it cannot be read."""
+    try:
+        runs = json.loads(status_path.read_text(encoding="utf-8")).get("runs")
+    except (OSError, ValueError, AttributeError):
+        return None
+    if not isinstance(runs, list):
+        return None
+    failed = sum(1 for run in runs if not (isinstance(run, dict) and run.get("outcome") == "ok"))
+    return failed, len(runs)
 
 
 def model_phases_of(cfg: Config) -> dict:
@@ -955,6 +984,8 @@ def main(argv: list[str] | None = None) -> int:
     info = {key: value for key, value in machine.items() if key != "nessoBinary"}
     info.update({key: value for key, value in ident.items() if key != "nessoBinary"})
     info.update({"development_only": True, "developmentOnly": True, "developmentReasons": reasons})
+    # The page reads nessoSource: a --nesso-binary build is not a pinned release.
+    info["nessoSource"] = "release" if args.nesso_version is not None else "binary"
     machine_path.write_text(dump(info), encoding="utf-8")
 
     env = child_env(cfg)

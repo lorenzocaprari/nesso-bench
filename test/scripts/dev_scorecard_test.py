@@ -3,6 +3,7 @@ import importlib.machinery
 import importlib.util
 import io
 import json
+import os
 import pathlib
 import re
 import shutil
@@ -26,6 +27,7 @@ def load_script():
 
 
 ds = load_script()
+REAL_MISSING_INPUTS = ds.missing_inputs
 
 
 def value_after(argv, flag):
@@ -545,6 +547,102 @@ class DocsTest(unittest.TestCase):
         text = SCRIPT.read_text(encoding="utf-8").lower()
         self.assertNotIn("winner", text)
 
+
+class LoudFailureTest(RunnerTest):
+    def test_the_hard_set_requires_only_the_datasets_its_tasks_use(self) -> None:
+        self.assertEqual(ds.SETS["hard"]["datasets"], ("otlp", "bgl"))
+        self.assertEqual(ds.SETS["standard"]["datasets"], ("otlp", "containers"))
+
+
+    """GNU time preflight, the retrieval outcome when scorecard runs fail, and nessoSource."""
+
+    def phase(self, name: str):
+        cfg = ds.Config(
+            out=self.out, binary=str(self.binary), model_dir=str(self.models), sets=["standard"],
+            suites=list(ds.RETRIEVAL_SUITES), dev=False, gate=False, claude=None, xerj_bin=None,
+            container_image=None, memory_max=None, retrieval_repeat=None, sonnet_model="sonnet", opus_model="opus",
+            repeats=3, opus_repeats=1, opus_sets=[], fallback_sets=[], mcp_arms=[], opus_arms=[], fallback_arms=[],
+            max_turns=12, session_timeout=300.0, index_timeout=None, timeout_hours=None,
+        )
+        return next(p for p in ds.build_plan(cfg) if p.name == name), cfg
+
+    def test_gnu_time_preflight_names_the_missing_binary(self) -> None:
+        phase, _ = self.phase("retrieval")
+        missing = str(self.tmp / "no-such-time")
+        problems = REAL_MISSING_INPUTS(phase, None, {ds.GNU_TIME_ENV: missing})
+        self.assertTrue(any("GNU time not found" in p and missing in p for p in problems), problems)
+        present = self.tmp / "time"
+        present.write_text("#!/bin/sh\n", encoding="utf-8")
+        present.chmod(0o755)
+        self.assertFalse(any("GNU time" in p for p in REAL_MISSING_INPUTS(phase, None, {ds.GNU_TIME_ENV: str(present)})))
+
+    def test_gnu_time_preflight_only_for_retrieval(self) -> None:
+        phase, _ = self.phase("engine-checks")
+        self.assertFalse(any("GNU time" in p for p in REAL_MISSING_INPUTS(phase, None, {ds.GNU_TIME_ENV: "/nonexistent/time"})))
+
+    def test_nesso_bench_time_reaches_the_children(self) -> None:
+        _, cfg = self.phase("retrieval")
+        old = os.environ.get(ds.GNU_TIME_ENV)
+        os.environ[ds.GNU_TIME_ENV] = "/opt/time"
+        os.environ["NESSO_OTHER"] = "x"
+        try:
+            env = ds.child_env(cfg)
+        finally:
+            if old is None:
+                os.environ.pop(ds.GNU_TIME_ENV, None)
+            else:
+                os.environ[ds.GNU_TIME_ENV] = old
+            os.environ.pop("NESSO_OTHER", None)
+        self.assertEqual(env[ds.GNU_TIME_ENV], "/opt/time")
+        self.assertNotIn("NESSO_OTHER", env)
+
+    def write_runs(self, outcomes: list[str]) -> None:
+        directory = self.out / "retrieval"
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "status.json").write_text(json.dumps({"runs": [{"outcome": o} for o in outcomes]}), encoding="utf-8")
+
+    def test_failed_retrieval_runs_counts(self) -> None:
+        self.write_runs(["ok", "failed (exit 1)", "timeout"])
+        self.assertEqual(ds.failed_retrieval_runs(self.out / "retrieval" / "status.json"), (2, 3))
+        self.assertIsNone(ds.failed_retrieval_runs(self.out / "retrieval" / "absent.json"))
+
+    def test_retrieval_phase_fails_when_every_scorecard_run_fails(self) -> None:
+        original = self.fakes.run_child
+
+        def failing(argv, env, cwd, log_path, timeout_seconds):
+            result = original(argv, env, cwd, log_path, timeout_seconds)
+            if pathlib.Path(argv[1]).name == "scorecard":
+                self.write_runs(["failed (exit 1)", "failed (exit 1)"])
+            return result
+
+        ds.run_child = failing
+        self.addCleanup(setattr, ds, "run_child", original)
+        code, _ = self.run_main("--no-model", "--phases", "retrieval")
+        entry = self.status()["retrieval"]
+        self.assertEqual(entry["outcome"], "failed")
+        self.assertEqual(entry["reason"], "2 of 2 scorecard runs failed")
+        self.assertEqual(code, 1)
+
+    def test_retrieval_phase_stays_ok_when_some_scorecard_runs_fail_but_says_so(self) -> None:
+        original = self.fakes.run_child
+
+        def partial(argv, env, cwd, log_path, timeout_seconds):
+            result = original(argv, env, cwd, log_path, timeout_seconds)
+            if pathlib.Path(argv[1]).name == "scorecard":
+                self.write_runs(["ok", "failed (exit 1)"])
+            return result
+
+        ds.run_child = partial
+        self.addCleanup(setattr, ds, "run_child", original)
+        self.run_main("--no-model", "--phases", "retrieval")
+        entry = self.status()["retrieval"]
+        self.assertEqual(entry["outcome"], "ok")
+        self.assertEqual(entry["reason"], "1 of 2 scorecard runs failed")
+
+    def test_nesso_source_is_binary_for_a_nesso_binary(self) -> None:
+        self.run_main("--no-model", "--phases", "engine-checks")
+        machine = json.loads((self.out / "machine.json").read_text(encoding="utf-8"))
+        self.assertEqual(machine["nessoSource"], "binary")
 
 if __name__ == "__main__":
     unittest.main()
