@@ -37,7 +37,9 @@ committed file is not what --write-tasks would write. --build-corpora runs `ness
 
 The hard set (docs/eval.md, "Hard agent tasks") adds the dataset "bgl", a labelled 100,000-line BGL window whose relevant
 lines are an alert category's tagged lines, and an optional "datasets" key on a query to narrow its tasks; it is run
-with --tasks, --queries, --data-dir, --manifest and --faults of test/eval/hard/ and build/bench/hard/.
+with --tasks, --queries, --data-dir, --manifest and --faults of test/eval/hard/ and build/bench/hard/. The long-log set
+(docs/eval.md, "Long-log agent tasks") adds the dataset "bgl1m", a labelled 1,000,000-line BGL window, and the query
+class "symptom"; it is run the same way with the files of test/eval/long-log/ and build/bench/long-log/.
 
 The scorer refuses while manifest.json says "placeholder": nothing has been captured. Passing --manifest,
 --faults, --data-dir and --tasks of a test fixture is the only way to run before a capture exists.
@@ -71,14 +73,14 @@ SPLITS = ("dev", "test")
 DEFAULT_SPLIT = "dev"
 DEFAULT_QUERIES = OTEL / "queries" / "otel_demo.jsonl"
 DEFAULT_TASKS_OUT = OTEL / "tasks" / "agent_tasks.jsonl"
-QUERY_CLASSES = ("exact_id", "paraphrase", "cause")
+QUERY_CLASSES = ("exact_id", "paraphrase", "cause", "symptom")
 QUERY_ID_RE = re.compile(r"^[a-z0-9]+(_[a-z0-9]+)*$")
 SEARCH_TOP_K = 10
 # The grep arm of a generated task stops after as many matching lines as the search step returns rows.
 GREP_MAX_LINES = SEARCH_TOP_K
 GREP_TOKEN_MIN = 3
 # One corpus per dataset, written next to the data by --build-corpora and read by the generated `search` steps.
-CORPUS_NAMES = {"otlp": "otel_demo_otlp.nesso", "containers": "otel_demo_containers.nesso", "bgl": "bgl_loghub2_100k.nesso"}
+CORPUS_NAMES = {"otlp": "otel_demo_otlp.nesso", "containers": "otel_demo_containers.nesso", "bgl": "bgl_loghub2_100k.nesso", "bgl1m": "bgl_loghub2_1m.nesso"}
 # The characters of a token, as in scripts/eval-retrieval (TOKEN_CHARS): a whole-token match is not inside a longer one.
 TOKEN_BYTES = frozenset(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_")
 PROTOCOL_VERSION = "2025-11-25"
@@ -90,12 +92,15 @@ DATASETS = {
     "containers": ("otel_demo_containers.log", "container_lines"),
     # The labelled 100,000-line BGL window of Loghub 2.0 (scripts/derive-hard-labels writes its lines into labels.json).
     "bgl": ("BGL_loghub2_4100001_100000.log", "bgl_lines"),
+    # The labelled 1,000,000-line BGL window of the long-log tasks (scripts/derive-hard-labels --set long-log).
+    "bgl1m": ("BGL_loghub2_3200001_1000000.log", "bgl1m_lines"),
 }
 # What the header of a generated task file calls each dataset.
 DATASET_SOURCES = {
     "otlp": "the OpenTelemetry demo fault logs",
     "containers": "the OpenTelemetry demo fault logs",
     "bgl": "a labelled 100,000-line window of the BGL log",
+    "bgl1m": "a labelled 1,000,000-line window of the BGL log",
 }
 # The datasets a query makes tasks on unless its "datasets" key narrows them.
 DEFAULT_QUERY_DATASETS = ("otlp", "containers")

@@ -17,7 +17,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-INDEX_NAMES = {"otlp": "nesso-eval-otlp", "bgl": "nesso-eval-bgl", "containers": "nesso-eval-containers"}
+INDEX_NAMES = {"otlp": "nesso-eval-otlp", "bgl": "nesso-eval-bgl", "bgl1m": "nesso-eval-bgl1m", "containers": "nesso-eval-containers"}
 BULK_BATCH = 2000
 READY_TIMEOUT = 120.0
 STOP_TIMEOUT = 15.0

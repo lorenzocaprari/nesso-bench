@@ -185,7 +185,7 @@ class IndexHelpersTest(unittest.TestCase):
         paths = [path for _, path in ((m, p) for m, p, _ in self.es.requests)]
         self.assertEqual(paths[-1], "/nesso-eval-bgl/_refresh")  # refreshed after the last bulk
         self.assertEqual(xerj_eval.match_query("q", 5), {"size": 5, "query": {"match": {"text": "q"}}})
-        self.assertEqual(xerj_eval.INDEX_NAMES, {"otlp": "nesso-eval-otlp", "bgl": "nesso-eval-bgl", "containers": "nesso-eval-containers"})
+        self.assertEqual(xerj_eval.INDEX_NAMES, {"otlp": "nesso-eval-otlp", "bgl": "nesso-eval-bgl", "bgl1m": "nesso-eval-bgl1m", "containers": "nesso-eval-containers"})
 
     def test_reindexing_replaces_the_index(self) -> None:
         xerj_eval.index_lines(self.es.url, "i", ["a", "b"])

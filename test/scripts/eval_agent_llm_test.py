@@ -808,6 +808,25 @@ class HardTasks(unittest.TestCase):
         self.assertTrue(bgl["id"].endswith("-bgl"))
 
 
+class LongLogTasks(unittest.TestCase):
+    """The long-log task set (test/eval/long-log) runs through the same script as the hard set."""
+
+    def test_every_long_log_task_has_a_query_a_corpus_and_a_prompt(self) -> None:
+        long_log = ROOT / "test" / "eval" / "long-log"
+        faults = json.loads((long_log / "faults.json").read_text(encoding="utf-8"))["faults"]
+        tasks, _ = eal.eat.collect_tasks([long_log / "tasks" / "long_log_tasks.jsonl"], {item["id"] for item in faults})
+        queries = {query["id"]: query for query in eal.eat.read_queries(long_log / "queries" / "long_log.jsonl")}
+        self.assertEqual({task["split"] for task in tasks}, {"dev"})
+        for task in tasks:
+            self.assertEqual(task["dataset"], "bgl1m")
+            self.assertEqual(eal.query_for_task(task, queries), queries[task["id"].rsplit("-", 1)[0].replace("-", "_")]["query"])
+            self.assertEqual(task["steps"][0]["index"], eal.eat.CORPUS_NAMES["bgl1m"])
+        prompt = eal.prompt_for("nesso", "q", pathlib.Path("/x/BGL.log"), "bgl1m", pathlib.Path("/x/" + eal.eat.CORPUS_NAMES["bgl1m"]))
+        self.assertIn("Each line is a log line.", prompt)
+        self.assertNotIn("json_field", prompt)
+        self.assertEqual(eal.xe.INDEX_NAMES["bgl1m"], "nesso-eval-bgl1m")
+
+
 class NotInCi(unittest.TestCase):
     def test_never_wired_into_the_test_runner_or_a_workflow(self) -> None:
         runner = (ROOT / "scripts" / "test").read_text(encoding="utf-8")

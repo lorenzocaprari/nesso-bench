@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Assemble the data directory of the hard agent tasks.
+"""Assemble the data directory of the hard agent tasks, or of the long-log agent tasks.
 
-    scripts/derive-hard-labels [--bench-dir build/bench] [--out-dir build/bench/hard]
+    scripts/derive-hard-labels [--set hard|long-log] [--bench-dir build/bench] [--out-dir build/bench/<set>]
+    scripts/derive-hard-labels --write-long-log-inputs | --check-long-log-inputs
 
 The hard tasks (docs/eval.md, "Hard agent tasks") read two sources that are already fetched:
 
@@ -19,6 +20,15 @@ It checks the BGL window against the sha256 pins of scripts/fetch-loghub and wri
 A BGL "fault" is an alert category: its relevant lines are every line the administrators tagged with it
 (`bgl_lines`). The OpenTelemetry faults are carried over unchanged from the derived labels. Line n of a file
 is id n. The output is the same bytes on every run.
+
+--set long-log assembles the data directory of the long-log tasks (docs/eval.md, "Long-log agent tasks") instead. It
+reads only the labelled BGL window of 1,000,000 lines (scripts/fetch-loghub --dataset bgl-loghub2 --window
+3200001:1000000), checks it against its pins, refuses a window that is not WINDOW_LINES long, and
+writes into --out-dir the log (copied) and labels.json with, per alert category, `bgl1m_lines`.
+
+The queries and the fault list of the long-log tasks are derived from the symptom queries of test/eval/needles/bgl.jsonl
+(the keyword queries are not used): --write-long-log-inputs writes test/eval/long-log/queries/long_log.jsonl and
+test/eval/long-log/faults.json, and --check-long-log-inputs fails when either differs from what it would write.
 """
 
 from __future__ import annotations
@@ -36,6 +46,16 @@ ROOT = Path(__file__).resolve().parent.parent
 BGL_WINDOW = ("bgl-loghub2", 4_100_001, 100_000)
 BGL_LOG = "BGL_loghub2_4100001_100000.log"
 BGL_LABELS = "BGL_loghub2_4100001_100000.labels"
+LONG_WINDOW = ("bgl-loghub2", 3_200_001, 1_000_000)
+LONG_LOG = "BGL_loghub2_3200001_1000000.log"
+LONG_LABELS = "BGL_loghub2_3200001_1000000.labels"
+LONG_KEY = "bgl1m_lines"
+# The long-log window is exactly this long; a different count means the files are not the pinned window.
+WINDOW_LINES = 1_000_000
+NEEDLES = ROOT / "test" / "eval" / "needles" / "bgl.jsonl"
+LONG_QUERIES = ROOT / "test" / "eval" / "long-log" / "queries" / "long_log.jsonl"
+LONG_FAULTS = ROOT / "test" / "eval" / "long-log" / "faults.json"
+LONG_DATASET = "bgl1m"
 OTLP_FILE = "otel_demo_otlp.jsonl"
 NO_ALERT = "-"
 SCHEMA = 1
@@ -45,17 +65,17 @@ class DeriveError(Exception):
     pass
 
 
-def window_pins() -> tuple[str, str]:
-    """(sha256 of the stripped .log, sha256 of the .labels) from scripts/fetch-loghub."""
+def window_pins(window: tuple[str, int, int] = BGL_WINDOW) -> tuple[str, str]:
+    """(sha256 of the stripped .log, sha256 of the .labels) of a window from scripts/fetch-loghub."""
     loader = importlib.machinery.SourceFileLoader("fetch_loghub_pins", str(ROOT / "scripts" / "fetch-loghub"))
     spec = importlib.util.spec_from_loader(loader.name, loader)
     assert spec is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[loader.name] = module
     loader.exec_module(module)
-    pins = module.WINDOW_PINS.get(BGL_WINDOW)
+    pins = module.WINDOW_PINS.get(window)
     if pins is None:
-        raise DeriveError("scripts/fetch-loghub has no pin for the BGL window 4100001:100000")
+        raise DeriveError(f"scripts/fetch-loghub has no pin for the BGL window {window[1]}:{window[2]}")
     return pins
 
 
@@ -67,7 +87,7 @@ def sha256_of(path: Path) -> str:
     return digest.hexdigest()
 
 
-def bgl_faults(labels_path: Path, line_count: int) -> dict[str, dict]:
+def bgl_faults(labels_path: Path, line_count: int, key: str = "bgl_lines") -> dict[str, dict]:
     """alert category -> its entry for labels.json, from the window's .labels file (one tag per line)."""
     tags = labels_path.read_text(encoding="ascii").split("\n")
     if tags and tags[-1] == "":
@@ -79,7 +99,7 @@ def bgl_faults(labels_path: Path, line_count: int) -> dict[str, dict]:
         if tag != NO_ALERT:
             lines.setdefault(tag, []).append(number)
     return {
-        tag: {"status": "captured", "alert": tag, "bgl_lines": ids}
+        tag: {"status": "captured", "alert": tag, key: ids}
         for tag, ids in sorted(lines.items())
     }
 
@@ -121,19 +141,121 @@ def derive(bench_dir: Path, out_dir: Path) -> dict:
     return labels
 
 
+def derive_long_log(bench_dir: Path, out_dir: Path, needles: Path = NEEDLES) -> dict:
+    """The data directory of the long-log tasks: the pinned 1,000,000-line window and its alert lines."""
+    log_pin, labels_pin = window_pins(LONG_WINDOW)
+    log_path, labels_path = bench_dir / LONG_LOG, bench_dir / LONG_LABELS
+    for path in (log_path, labels_path):
+        if not path.is_file():
+            raise DeriveError(f"missing {path}; fetch the window first (see the header of this script)")
+    for path, pin in ((log_path, log_pin), (labels_path, labels_pin)):
+        if sha256_of(path) != pin:
+            raise DeriveError(f"{path.name} does not match the sha256 pin in scripts/fetch-loghub")
+    line_count = count_lines(log_path)
+    if line_count != WINDOW_LINES:
+        raise DeriveError(f"window mismatch: {log_path.name} has {line_count} lines, the window has {WINDOW_LINES}")
+    faults = bgl_faults(labels_path, line_count, LONG_KEY)
+    # A symptom query whose category the window does not hold has an empty relevant set, so it makes no task.
+    for row in needle_symptoms(needles):
+        faults.setdefault(row["alert"], {"status": "captured", "alert": row["alert"], LONG_KEY: []})
+    out_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(log_path, out_dir / LONG_LOG)
+    source = f"bgl-labels:{labels_pin}\n"
+    labels = {
+        "schema": SCHEMA,
+        "source_sha256": hashlib.sha256(source.encode("utf-8")).hexdigest(),
+        "faults": dict(sorted(faults.items())),
+    }
+    (out_dir / "labels.json").write_text(json.dumps(labels, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    return labels
+
+
+def needle_symptoms(path: Path = NEEDLES) -> list[dict]:
+    """The symptom-class rows of the needle file, in file order. Keyword rows are not used."""
+    rows = []
+    for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise DeriveError(f"{path.name}:{number}: invalid JSON: {exc.msg}") from exc
+        if not isinstance(row, dict) or not all(isinstance(row.get(key), str) for key in ("id", "class", "alert", "meaning", "query")):
+            raise DeriveError(f"{path.name}:{number}: expected id, class, alert, meaning and query strings")
+        if row["class"] == "symptom":
+            rows.append(row)
+    if len({row["alert"] for row in rows}) != len(rows):
+        raise DeriveError(f"{path.name}: more than one symptom query for a category")
+    return rows
+
+
+def long_log_inputs(needles: Path = NEEDLES) -> tuple[str, str]:
+    """(queries.jsonl text, faults.json text) of the long-log tasks, from the symptom queries. All are dev."""
+    rows = needle_symptoms(needles)
+    queries = [
+        {"id": row["id"], "class": "symptom", "query": row["query"], "fault": row["alert"], "split": "dev", "datasets": [LONG_DATASET]}
+        for row in rows
+    ]
+    query_text = (
+        "# Queries of the long-log agent tasks: the symptom queries of test/eval/needles/bgl.jsonl, all dev.\n"
+        "# Written by `scripts/derive-hard-labels --write-long-log-inputs`; do not edit by hand.\n"
+        + "".join(json.dumps(query, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n" for query in queries)
+    )
+    faults = {
+        "schema": 1,
+        "note": (
+            "The faults of the long-log agent tasks: the alert categories of the symptom queries of test/eval/needles/bgl.jsonl. "
+            "A fault's relevant lines are every line of the window the system administrators tagged with the category "
+            "(Oliner and Stearley, DSN 2007); nobody here writes them. Written by scripts/derive-hard-labels --write-long-log-inputs."
+        ),
+        "faults": [{"id": row["alert"], "source": "bgl-loghub2", "meaning": row["meaning"]} for row in rows],
+    }
+    return query_text, json.dumps(faults, indent=2, ensure_ascii=False) + "\n"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--set", choices=("hard", "long-log"), default="hard", help="Which task set's data directory to assemble (default: hard)")
     parser.add_argument("--bench-dir", type=Path, default=ROOT / "build" / "bench", help="Where the sources were fetched")
-    parser.add_argument("--out-dir", type=Path, default=ROOT / "build" / "bench" / "hard", help="Where to write the data directory")
+    parser.add_argument("--out-dir", type=Path, help="Where to write the data directory (default: build/bench/<set>)")
+    parser.add_argument("--write-long-log-inputs", action="store_true", help="Write the long-log queries and faults from the needle file, then exit")
+    parser.add_argument("--check-long-log-inputs", action="store_true", help="Exit 1 unless the committed long-log queries and faults are what --write-long-log-inputs writes")
     args = parser.parse_args(argv)
     try:
-        labels = derive(args.bench_dir, args.out_dir)
+        if args.write_long_log_inputs or args.check_long_log_inputs:
+            if args.write_long_log_inputs and args.check_long_log_inputs:
+                raise DeriveError("--write-long-log-inputs and --check-long-log-inputs exclude each other")
+            return long_log_inputs_command(write=args.write_long_log_inputs)
+        out_dir = args.out_dir or ROOT / "build" / "bench" / args.set
+        if args.set == "long-log":
+            labels = derive_long_log(args.bench_dir, out_dir)
+            print(f"derive-hard-labels: {len(labels['faults'])} BGL alert categories in {out_dir}", file=sys.stderr)
+            return 0
+        labels = derive(args.bench_dir, out_dir)
     except (DeriveError, OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     bgl = [name for name, entry in labels["faults"].items() if entry.get("bgl_lines")]
-    print(f"derive-hard-labels: {len(bgl)} BGL alert categories, {len(labels['faults']) - len(bgl)} OpenTelemetry faults in {args.out_dir}", file=sys.stderr)
+    print(f"derive-hard-labels: {len(bgl)} BGL alert categories, {len(labels['faults']) - len(bgl)} OpenTelemetry faults in {out_dir}", file=sys.stderr)
     return 0
+
+
+def long_log_inputs_command(*, write: bool, needles: Path = NEEDLES, queries: Path = LONG_QUERIES, faults: Path = LONG_FAULTS) -> int:
+    query_text, fault_text = long_log_inputs(needles)
+    pairs = ((queries, query_text), (faults, fault_text))
+    if write:
+        for path, text in pairs:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        print(f"derive-hard-labels: wrote {queries.name} and {faults.name}", file=sys.stderr)
+        return 0
+    status = 0
+    for path, text in pairs:
+        if not path.is_file() or path.read_text(encoding="utf-8") != text:
+            print(f"error: {path.name} is not what --write-long-log-inputs writes", file=sys.stderr)
+            status = 1
+    return status
 
 
 if __name__ == "__main__":

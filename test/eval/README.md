@@ -211,3 +211,7 @@ is in [docs/eval.md](../../docs/eval.md#agent-tasks).
 ## Hard agent tasks
 
 `hard/` holds queries, faults, source pins and generated task files for the hard agent tasks: paraphrased and "unknown token" questions on the full OpenTelemetry demo capture and a labelled 100,000-line BGL window, where no query word occurs in the lines it is about. The test queries, faults and pins are frozen by `scripts/check-hard-split` in `hard-split.sha256`. See [docs/eval.md](../../docs/eval.md#hard-agent-tasks).
+
+## Long-log agent tasks
+
+`long-log/` holds the queries, faults, source pins and generated task file for the long-log agent tasks: the 27 symptom queries of `needles/bgl.jsonl` asked of a labelled 1,000,000-line BGL window (the `bgl-needle-1m` window), where a query's relevant lines are every line the administrators tagged with its alert category. `queries/long_log.jsonl` and `faults.json` are written from the needle file by `scripts/derive-hard-labels --write-long-log-inputs` and all tasks are `dev`. The symptom queries are not checked for shared words, so grep may find them easier than the hard set. See [docs/eval.md](../../docs/eval.md#long-log-agent-tasks).
