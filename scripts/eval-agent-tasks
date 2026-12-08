@@ -657,7 +657,9 @@ class McpSession:
         return bytes(self.stderr).decode("utf-8", errors="replace")
 
 
-def step_arguments(step: dict, data_file: Path, data_dir: Path, dataset: str) -> dict:
+def step_arguments(
+    step: dict, data_file: Path, data_dir: Path, dataset: str, json_format_tools: frozenset[str] = frozenset({"grep", "search"})
+) -> dict:
     arguments: dict = {}
     if step["tool"] == "search":
         arguments["query"] = step["query"]
@@ -670,6 +672,10 @@ def step_arguments(step: dict, data_file: Path, data_dir: Path, dataset: str) ->
     if step["tool"] != "search" and dataset in DATASET_JSON_FIELD:
         arguments["json_field"] = DATASET_JSON_FIELD[dataset]
     arguments["top_k"] = step["top_k"]
+    if step["tool"] in ("grep", "search") and step["tool"] in json_format_tools:
+        # The scoring reads JSON rows; nesso main answers grep and search in compact text unless asked for JSON.
+        # A server whose tools/list does not declare "format" (an older nesso) is not sent it.
+        arguments["format"] = "json"
     for key in ("mode", "privacy"):
         if key in step:
             arguments[key] = step[key]
@@ -699,8 +705,34 @@ def clip_text(texts: list[str]) -> str:
     return text if len(text) <= ERROR_TEXT_KEEP else text[:ERROR_TEXT_KEEP] + "…"
 
 
+def json_format_tools(session: "McpSession") -> frozenset[str]:
+    """The grep and search tools whose input schema declares "format", from the server's tools/list.
+
+    nesso main answers grep and search in compact text by default and returns JSON rows only when the call
+    asks for "format": "json"; the scoring reads JSON rows. A server that does not declare the argument is
+    not sent it. A server that does not answer tools/list is treated as not declaring it.
+    """
+    try:
+        listed = session.request("tools/list", {}).get("tools")
+    except McpError:
+        return frozenset()
+    found = set()
+    for tool in listed if isinstance(listed, list) else []:
+        if not isinstance(tool, dict) or tool.get("name") not in ("grep", "search"):
+            continue
+        schema = tool.get("inputSchema")
+        properties = schema.get("properties") if isinstance(schema, dict) else None
+        if isinstance(properties, dict) and "format" in properties:
+            found.add(tool["name"])
+    return frozenset(found)
+
+
 def run_nesso_task(
-    session: McpSession, task: dict, data_file: Path, data_dir: Path
+    session: McpSession,
+    task: dict,
+    data_file: Path,
+    data_dir: Path,
+    json_tools: frozenset[str] = frozenset({"grep", "search"}),
 ) -> tuple[list[tuple[str, int]], int, str | None, bool]:
     """Rows, bytes, an error text (None when every call returned a result), and whether the session is lost.
 
@@ -712,7 +744,7 @@ def run_nesso_task(
     total = 0
     for index, step in enumerate(task["steps"], start=1):
         try:
-            texts, is_error = session.call_tool(step["tool"], step_arguments(step, data_file, data_dir, task["dataset"]))
+            texts, is_error = session.call_tool(step["tool"], step_arguments(step, data_file, data_dir, task["dataset"], json_tools))
         except McpError as exc:
             return rows, total, f"step {index}: {exc}", True
         total += text_bytes(texts)
@@ -939,6 +971,7 @@ def run(args: argparse.Namespace) -> tuple[dict, bool]:
         server_info = session.initialize()
     except McpError as exc:
         unavailable = f"initialize: {exc}"
+    json_tools = json_format_tools(session) if unavailable is None and session is not None else frozenset()
 
     results: list[dict] = []
     any_error = False
@@ -947,7 +980,7 @@ def run(args: argparse.Namespace) -> tuple[dict, bool]:
         labelled = relevant[task["id"]]
         if unavailable is None:
             assert session is not None
-            rows, size, error, lost = run_nesso_task(session, task, data_file, args.data_dir.resolve())
+            rows, size, error, lost = run_nesso_task(session, task, data_file, args.data_dir.resolve(), json_tools)
             if lost:
                 unavailable = "server unavailable after an earlier failure"
         else:

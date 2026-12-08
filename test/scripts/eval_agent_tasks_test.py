@@ -161,12 +161,12 @@ class ProtocolTest(unittest.TestCase):
             self.assertEqual(completed.returncode, 0, completed.stderr)
             messages = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
         methods = [message["method"] for message in messages]
-        self.assertEqual(methods, ["initialize", "notifications/initialized"] + ["tools/call"] * 7)
+        self.assertEqual(methods, ["initialize", "notifications/initialized", "tools/list"] + ["tools/call"] * 7)
         self.assertEqual(messages[0]["params"]["protocolVersion"], "2025-11-25")
         self.assertEqual(messages[0]["params"]["clientInfo"]["name"], "eval-agent-tasks")
         self.assertNotIn("id", messages[1])  # a notification has no id
-        calls = messages[2:]
-        self.assertEqual([message["id"] for message in messages if "id" in message], list(range(1, 9)))
+        calls = [m for m in messages[2:] if m["method"] == "tools/call"]
+        self.assertEqual([message["id"] for message in messages if "id" in message], list(range(1, 10)))
         self.assertTrue(all(message["jsonrpc"] == "2.0" for message in messages))
         self.assertEqual([call["params"]["name"] for call in calls], ["overview", "grep", "grep", "grep", "grep", "grep", "search"])
         containers = str((FIXTURE / "data" / "otel_demo_containers.log").resolve())
@@ -272,7 +272,7 @@ class FailureTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             log = pathlib.Path(temp) / "messages.log"
             completed = run_script("--timeout", "5", "--shutdown-timeout", "1", mode="error_result", env={"FAKE_MCP_LOG": str(log)})
-            calls = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()][2:]
+            calls = [m for m in [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()][2:] if m["method"] == "tools/call"]
         self.assertEqual(completed.returncode, 1, completed.stderr)  # an arm errored
         report = report_of(completed)
         first = report["tasks"][0]["nesso"]
@@ -1242,6 +1242,36 @@ class DocsAndModeTest(unittest.TestCase):
             self.assertIn(name, section, name)
         self.assertIn("a language model takes no part", METHOD_DOC.read_text(encoding="utf-8"))
 
+
+class JsonFormatTest(unittest.TestCase):
+    """grep and search ask for "format": "json" only when the server's tools/list declares that argument."""
+
+    def formats_sent(self, list_mode: str) -> list:
+        with tempfile.TemporaryDirectory() as temp:
+            log = pathlib.Path(temp) / "messages.log"
+            completed = run_script(env={"FAKE_MCP_LOG": str(log), "FAKE_MCP_LIST": list_mode})
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            messages = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+        return [
+            (m["params"]["name"], m["params"]["arguments"].get("format"))
+            for m in messages
+            if m.get("method") == "tools/call"
+        ]
+
+    def test_a_server_that_declares_format_is_asked_for_json(self) -> None:
+        sent = self.formats_sent("format")
+        self.assertTrue(sent)
+        for name, fmt in sent:
+            self.assertEqual(fmt, "json" if name in ("grep", "search") else None, name)
+        self.assertIn("search", [name for name, _ in sent])
+
+    def test_a_server_without_tools_list_is_not_sent_format(self) -> None:
+        for _, fmt in self.formats_sent("none"):
+            self.assertIsNone(fmt)
+
+    def test_a_server_whose_tools_do_not_declare_format_is_not_sent_format(self) -> None:
+        for _, fmt in self.formats_sent("plain"):
+            self.assertIsNone(fmt)
 
 if __name__ == "__main__":
     unittest.main()

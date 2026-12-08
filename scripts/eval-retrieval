@@ -53,6 +53,7 @@ import argparse
 import concurrent.futures
 import csv
 import hashlib
+import http.client
 import importlib.util
 import json
 import math
@@ -1482,7 +1483,8 @@ def es_request(
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")
         raise SystemExit(f"error: ES {method} {url} -> HTTP {exc.code}: {detail}") from exc
-    except urllib.error.URLError as exc:
+    except (urllib.error.URLError, OSError, http.client.HTTPException) as exc:
+        # A node that is still booting can reset the connection; wait_xerj_ready retries on SystemExit.
         raise SystemExit(f"error: ES {method} {url} failed: {exc}") from exc
     if not raw:
         return {}
