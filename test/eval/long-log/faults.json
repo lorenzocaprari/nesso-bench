@@ -1,0 +1,141 @@
+{
+  "schema": 1,
+  "note": "The faults of the long-log agent tasks: the alert categories of the symptom queries of test/eval/needles/bgl.jsonl. A fault's relevant lines are every line of the window the system administrators tagged with the category (Oliner and Stearley, DSN 2007); nobody here writes them. Written by scripts/derive-hard-labels --write-long-log-inputs.",
+  "faults": [
+    {
+      "id": "APPCHILD",
+      "source": "bgl-loghub2",
+      "meaning": "I/O daemon cannot build the node map: no child processes"
+    },
+    {
+      "id": "APPRES",
+      "source": "bgl-loghub2",
+      "meaning": "I/O daemon stream closed by the remote side"
+    },
+    {
+      "id": "APPSEV",
+      "source": "bgl-loghub2",
+      "meaning": "I/O daemon stream lost after a load message"
+    },
+    {
+      "id": "APPTO",
+      "source": "bgl-loghub2",
+      "meaning": "I/O daemon stream timed out"
+    },
+    {
+      "id": "APPTORUS",
+      "source": "bgl-loghub2",
+      "meaning": "uncorrectable error on the torus interconnect"
+    },
+    {
+      "id": "KERNDTLB",
+      "source": "bgl-loghub2",
+      "meaning": "data TLB error interrupt"
+    },
+    {
+      "id": "KERNEXT",
+      "source": "bgl-loghub2",
+      "meaning": "tree network header arrived with no receiver waiting"
+    },
+    {
+      "id": "KERNMC",
+      "source": "bgl-loghub2",
+      "meaning": "machine check interrupt"
+    },
+    {
+      "id": "KERNMICRO",
+      "source": "bgl-loghub2",
+      "meaning": "microloader assertion"
+    },
+    {
+      "id": "KERNMNT",
+      "source": "bgl-loghub2",
+      "meaning": "kernel unable to mount a filesystem"
+    },
+    {
+      "id": "KERNMNTF",
+      "source": "bgl-loghub2",
+      "meaning": "Lustre mount failed"
+    },
+    {
+      "id": "KERNNOETH",
+      "source": "bgl-loghub2",
+      "meaning": "no ethernet link"
+    },
+    {
+      "id": "KERNPAN",
+      "source": "bgl-loghub2",
+      "meaning": "kernel panic"
+    },
+    {
+      "id": "KERNPOW",
+      "source": "bgl-loghub2",
+      "meaning": "power deactivated on a node card"
+    },
+    {
+      "id": "KERNPROG",
+      "source": "bgl-loghub2",
+      "meaning": "program interrupt"
+    },
+    {
+      "id": "KERNREC",
+      "source": "bgl-loghub2",
+      "meaning": "error receiving a tree network packet of the wrong type"
+    },
+    {
+      "id": "KERNRTSP",
+      "source": "bgl-loghub2",
+      "meaning": "runtime system panic, execution stopped"
+    },
+    {
+      "id": "KERNSERV",
+      "source": "bgl-loghub2",
+      "meaning": "power good signal dropped, service action needed"
+    },
+    {
+      "id": "KERNSOCK",
+      "source": "bgl-loghub2",
+      "meaning": "mailbox monitor socket closed"
+    },
+    {
+      "id": "KERNSTOR",
+      "source": "bgl-loghub2",
+      "meaning": "data storage interrupt"
+    },
+    {
+      "id": "KERNTERM",
+      "source": "bgl-loghub2",
+      "meaning": "runtime terminated the kernel with a reason code"
+    },
+    {
+      "id": "LINKBLL",
+      "source": "bgl-loghub2",
+      "meaning": "link card port clear failed"
+    },
+    {
+      "id": "LINKIAP",
+      "source": "bgl-loghub2",
+      "meaning": "link card training (iap) failed"
+    },
+    {
+      "id": "LINKPAP",
+      "source": "bgl-loghub2",
+      "meaning": "link card parity alignment (pap) failed"
+    },
+    {
+      "id": "MASABNORM",
+      "source": "bgl-loghub2",
+      "meaning": "control database daemon exited abnormally"
+    },
+    {
+      "id": "MMCS",
+      "source": "bgl-loghub2",
+      "meaning": "management system reports an L3 major internal error"
+    },
+    {
+      "id": "MONPOW",
+      "source": "bgl-loghub2",
+      "meaning": "power module fault or missing power module"
+    }
+  ]
+}
