@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SERVER = ROOT / "scripts" / "xerj_mcp_server.py"
@@ -224,6 +225,53 @@ class IndexHelpersTest(unittest.TestCase):
             xerj_eval.XerjNode(binary=str(script)).start()
         self.assertIn("exited with code 4", str(caught.exception))
 
+
+class XerjEvalStartRetryTest(unittest.TestCase):
+    """The agent-side node (scripts/xerj_eval.py) retries a start that exits and keeps the node's log."""
+
+    FAKE = pathlib.Path(__file__).resolve().parent / "fixtures" / "fake_xerj.py"
+
+    def setUp(self) -> None:
+        self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="xerj-eval-start-test-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.state = self.tmp / "state"
+        self.logs = self.tmp / "logs"
+
+    def node(self, fail_first: int):
+        env = {"FAKE_XERJ_STATE": str(self.state), "FAKE_XERJ_FAIL_FIRST": str(fail_first), "XERJ_STARTUP_LOG_DIR": str(self.logs)}
+        patcher = unittest.mock.patch.dict(os.environ, env)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        node = xerj_eval.XerjNode(binary=str(self.FAKE))
+        self.addCleanup(node.stop)
+        return node
+
+    def starts(self) -> int:
+        return int(self.state.read_text() or 0)
+
+    def test_a_node_that_exits_once_is_retried_and_its_log_is_kept(self) -> None:
+        node = self.node(1)
+        url = node.start()
+        self.assertTrue(url.startswith("http://127.0.0.1:"))
+        self.assertEqual(self.starts(), 2)
+        kept = list(self.logs.glob("xerj-startup-*.log"))
+        self.assertEqual(len(kept), 1)
+        self.assertIn("Address in use", kept[0].read_text())
+
+    def test_three_failed_starts_raise_with_the_log_tail(self) -> None:
+        node = self.node(99)
+        with self.assertRaises(xerj_eval.XerjError) as caught:
+            node.start()
+        self.assertEqual(self.starts(), 3)
+        self.assertIn("attempt 3", str(caught.exception))
+        self.assertIn("Address in use", str(caught.exception))
+
+    def test_stop_leaves_no_node_running(self) -> None:
+        node = self.node(0)
+        node.start()
+        proc = node._proc
+        node.stop()
+        self.assertIsNotNone(proc.poll())
 
 if __name__ == "__main__":
     unittest.main()
