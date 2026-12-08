@@ -40,11 +40,11 @@ fields, the tool versions, and digests of the models used.
 
 | Path | What |
 | --- | --- |
-| `scripts/` | The harness (`eval-retrieval`, `eval-retrieval-compare`, `eval-retrieval-merge`, `eval-results-render`, `ci-progress-render`, `fetch-loghub`, `build-bundle`, `derive-json`, `scorecard-status`, `scorecard-ratios`, `scorecard-trend`, `check-memory-cap`), the pinned installers (`install-nesso` for a released nesso, `install-competitors`), the one-command `scorecard` run for the benchmark machine, and lint wrappers |
+| `scripts/` | The harness (`eval-retrieval`, `eval-retrieval-compare`, `eval-retrieval-merge`, `eval-results-render`, `dev-scorecard-render`, `ci-progress-render`, `fetch-loghub`, `build-bundle`, `derive-json`, `scorecard-status`, `scorecard-ratios`, `scorecard-trend`, `check-memory-cap`), the pinned installers (`install-nesso` for a released nesso, `install-competitors`), the one-command `scorecard` run for the benchmark machine, and lint wrappers |
 | `test/eval/` | 2k seed query sets, needle queries, and `reference/`: committed competitor reports that nesso's CI compares against |
 | `test/scripts/` | Harness unit tests |
 | `bench/competitors/` | Optional competitor stacks, hash-pinned |
-| `docs/` | How each benchmark works ([eval.md](docs/eval.md)), the rules and limits of the results ([method.md](docs/method.md)), published results, and development-only CI progress pages per release ([progress/](docs/progress/README.md)) |
+| `docs/` | How each benchmark works ([eval.md](docs/eval.md)), the rules and limits of the results ([method.md](docs/method.md)), the development-only dev-split scorecard ([eval.md](docs/eval.md#dev-split-scorecard)), published results, and development-only CI progress pages per release ([progress/](docs/progress/README.md)) |
 
 ## Development
 

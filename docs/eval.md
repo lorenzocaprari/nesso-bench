@@ -527,3 +527,19 @@ python3 scripts/eval-agent-tasks --binary /path/to/nesso --build-corpora \
 ```
 
 `scripts/eval-agent-llm` takes the same arguments as for the hard set (`--tasks`, `--queries test/eval/long-log/queries/long_log.jsonl`, `--data-dir build/bench/long-log`, `--manifest`, `--faults`). `--build-corpora` runs `nesso index` over 1,000,000 lines with the embedding model, which takes much longer than for the other sets, so raise `--index-timeout` (default 3600 seconds); the xerj arm indexes the window into `nesso-eval-bgl1m`. No results are committed for this set and no pass bar is set.
+
+### Dev-split scorecard
+
+`scripts/dev-scorecard-render` turns the results folder of `scripts/dev-scorecard` into one Markdown page. The scorecard puts nesso next to xerj, ripgrep, and a grep-only agent on dev-split inputs only; [method.md](method.md#dev-split-scorecard) defines every column (A to D), the dev-only rule, the folder layout (under "Output"), and what is not claimed, and this section does not repeat them. The page is development-only and report-only: it makes no quality claim and sets no pass bar, and it is not a published result.
+
+```bash
+scripts/dev-scorecard-render results/dev-scorecard/<build> --out docs/dev-scorecard/<build>.md
+```
+
+Without `--out` the page goes to stdout. The page has, in order: a development-only banner (with `developmentReasons`), run metadata, the phases and their outcomes, retrieval quality (nesso `auto`, xerj, ripgrep; losses first, with the margins and win, tie, or loss of `eval-results-render`; the OpenTelemetry demo is quality only), speed and memory at 100,000 and 1,000,000 lines, the scripted agent tasks (no model: nesso against capped grep, bytes as the token proxy), agent sessions per arm, set, and model, the fallback rate, zero network, determinism, and install friction, and what is not claimed. It reads no clock and no absolute path, and its inputs are read in sorted order, so two renders of one folder are byte-identical.
+
+**What it reads.** `machine.json` (required; the page's metadata), `status.json` (else `report.json`) for the outcome of each phase and `usage_limit_sessions`, `retrieval/merged/<suite>.json` and `retrieval/status.json`, `retrieval-otel-demo/report.json`, `engine-checks/engine-checks.json`, `agent-tasks/<set>.json`, and `agent-llm/<set>.<model>.<group>.json`. Every number comes from a sub-report; `report.json` is an index and `logs/` is not read. The set, model, and arms of an agent report are read from the report, with the file name as the fallback.
+
+**Not run, not measured.** `not run` means the phase has no usable output, and the recorded outcome and reason (`skipped`, `failed`, `timeout`, `usage_limit`) are printed with it. `not measured` means the phase ran but a value or input is missing (or `scripts/engine-checks` recorded it, with its reason). `not yet measured` means a report lacks an optional field. `none` is not a missing value: an engine without an index (ripgrep) has no index time, RSS, or size, and the cell says `none`, not `0`. A column from one repeat is labelled "indicative, 1 repeat". The agent section prints the number of sessions rerun after a usage limit, summed over the agent phases.
+
+**Dev split only.** Before anything is rendered, every report (`retrieval/merged`, `retrieval/raw`, the OpenTelemetry demo report, the engine checks, and the agent reports) goes through the guard of `scripts/scorecard` (`dev_split_findings`). A row or report that names a split other than `dev`, a dataset that scored more queries than its committed query file has dev queries, or an agent report without the top-level split `dev`, is printed to stderr, the exit status is 1, and no output file is written. A missing `machine.json` is refused the same way.

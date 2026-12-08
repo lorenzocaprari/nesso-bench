@@ -1,0 +1,878 @@
+#!/usr/bin/env python3
+"""Render a dev-split scorecard results folder as one Markdown page.
+
+    scripts/dev-scorecard-render results/dev-scorecard/<build> --out docs/dev-scorecard/<build>.md
+
+Without --out the page goes to stdout. The page is development-only and
+report-only: no verdict on the engines, no pass bar, no winner language. The
+definitions of every column and the folder layout are in docs/method.md,
+"Dev-split scorecard" (columns A to D, "Dev split only", and "Output").
+
+The folder is the one scripts/dev-scorecard writes. The renderer reads:
+
+- machine.json (required): the page's metadata (nesso -V, binary sha256,
+  nesso-bench commit, CPU, tool versions, developmentOnly, developmentReasons).
+- status.json, else report.json: each phase's outcome, reason, and
+  usage_limit_sessions. A phase that is not ok and left no report is shown as
+  "not run" with its outcome. report.json holds no numbers and is read for
+  outcomes only; every number comes from a sub-report.
+- retrieval/merged/<suite>.json: quality and speed and memory. retrieval/status.json
+  lists runs that did not finish. retrieval/raw/ is guarded but not rendered.
+- retrieval-otel-demo/report.json: quality on the OpenTelemetry demo (no speed
+  data exists for it).
+- engine-checks/engine-checks.json: network, determinism, install.
+- agent-tasks/<set>.json: the scripted (no model) runner, nesso against capped grep.
+- agent-llm/<set>.<model>.<group>.json: language-model sessions. Set, model, and
+  arms are read from the report; the file name pattern is the fallback.
+- logs/ is not read.
+
+Files are read in sorted order. "not run": the phase has no usable output.
+"not measured": the phase ran but a value or input is missing. "not yet
+measured": a report lacks an optional field.
+
+Dev split only: before anything is rendered, every report goes through the
+dev-split guard functions of scripts/scorecard (retrieval/merged, retrieval/raw,
+retrieval-otel-demo, engine-checks, agent-tasks, agent-llm). An agent report
+must carry the top-level split "dev". If any input names another split, or
+scores more queries than the dataset has dev queries, the findings go to stderr,
+the exit status is 1, and nothing is written. The page is built in memory and
+written only after the guard and the render succeed. The page is deterministic:
+sorted inputs, no clock, no absolute paths.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.machinery
+import importlib.util
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parent.parent
+NOT_MEASURED = "not measured"
+NOT_YET = "not yet measured"
+ENGINES = ("nesso", "xerj", "ripgrep")
+RANKERS = ("auto", "xerj", "ripgrep")  # nesso's headline mode, then the two others
+NO_INDEX = ("ripgrep", "grep")
+MEASURE_LINES = (100_000, 1_000_000)
+ENGINE_ORDER = ("nesso", "ripgrep", "xerj")
+BUILTIN_ARMS = ("nesso-builtin", "builtin")
+INDEX_KEY = {"nesso": "nesso", "nesso-overview": "nesso", "nesso-builtin": "nesso-builtin", "xerj": "xerj"}
+SET_BY_TASK_FILE = {"agent_tasks.jsonl": "standard", "hard_tasks.jsonl": "hard", "long_log_tasks.jsonl": "long-log"}
+SET_ORDER = ("standard", "hard", "long-log")
+ARM_ORDER = ("nesso", "nesso-overview", "grep", "xerj", "nesso-builtin", "builtin")
+
+
+def load_sibling(name: str) -> Any:
+    loader = importlib.machinery.SourceFileLoader(name.replace("-", "_"), str(ROOT / "scripts" / name))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[loader.name] = module
+    loader.exec_module(module)
+    return module
+
+
+scorecard = load_sibling("scorecard")
+render = load_sibling("eval-results-render")
+compare = render.compare
+
+
+class InputError(Exception):
+    """An input is missing or unreadable; the message is printed and the exit status is 1."""
+
+
+def read_json(path: Path, root: Path) -> Any:
+    name = path.relative_to(root)
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise InputError(f"cannot read {name}: {exc}") from exc
+    except ValueError as exc:
+        raise InputError(f"malformed JSON in {name}: {exc}") from exc
+
+
+# ---- guard -----------------------------------------------------------------
+
+
+def folder_files(results: Path, pattern: str) -> list[Path]:
+    return sorted(results.glob(pattern))
+
+
+AGENT_PATTERNS = ("agent-tasks/*.json", "agent-llm/*.json")
+
+
+def input_files(results: Path) -> list[Path]:
+    """Every report the guard covers, in sorted order."""
+    patterns = ("retrieval/merged/*.json", "retrieval/raw/*/*.json", "retrieval-otel-demo/report.json",
+                "engine-checks/engine-checks.json", *AGENT_PATTERNS)
+    return sorted({path for pattern in patterns for path in results.glob(pattern)})
+
+
+def guard(results: Path, dev_counts: dict[str, int] | None = None) -> dict[str, list[str]]:
+    """File (relative to the folder) -> reasons, for every input that holds non-dev data."""
+    findings: dict[str, list[str]] = {}
+    counts = dev_counts
+    agent = {path for pattern in AGENT_PATTERNS for path in results.glob(pattern)}
+    for path in input_files(results):
+        name = str(path.relative_to(results))
+        try:
+            report = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            findings[name] = [f"cannot read the report: {exc}"]
+            continue
+        if counts is None:
+            counts = scorecard.dev_query_counts(scorecard.load_eval_retrieval())
+        reasons = scorecard.dev_split_findings(report, counts)
+        if path in agent and not (isinstance(report, dict) and report.get("split") == "dev"):
+            reasons.append("an agent report needs the top-level split 'dev'")
+        if reasons:
+            findings[name] = reasons
+    return findings
+
+
+# ---- small formatting helpers ------------------------------------------------
+
+
+def cell(value: Any) -> str:
+    return str(value).replace("|", "\\|").replace("\n", " ")
+
+
+def count(value: Any) -> str:
+    if value is None:
+        return NOT_YET
+    if isinstance(value, float) and value != int(value):
+        return f"{value:,.1f}"
+    return f"{int(value):,}"
+
+
+def seconds(value: Any, digits: int = 1) -> str:
+    return NOT_YET if value is None else f"{value:.{digits}f}"
+
+
+def yes_no(value: Any) -> str:
+    if value is True:
+        return "yes"
+    if value is False:
+        return "no"
+    return NOT_MEASURED
+
+
+def with_reason(text: str, block: Any) -> str:
+    reason = block.get("reason") if isinstance(block, dict) else None
+    return f"{text} ({reason})" if reason and text == NOT_MEASURED else text
+
+
+# ---- phases ----------------------------------------------------------------------
+
+
+def read_phases(results: Path) -> list[dict[str, Any]]:
+    """The phase entries of status.json, else of report.json (outcomes only; no numbers are read)."""
+    for name in ("status.json", "report.json"):
+        path = results / name
+        if path.is_file():
+            data = read_json(path, results)
+            phases = data.get("phases") if isinstance(data, dict) else None
+            if isinstance(phases, list):
+                return [item for item in phases if isinstance(item, dict) and isinstance(item.get("name"), str)]
+    return []
+
+
+def phase_note(phases: list[dict[str, Any]], match: Any) -> str:
+    """Why a section has no data: 'not run' with the recorded outcome, or 'not measured' for a phase that ran."""
+    found = [item for item in phases if match(item["name"])]
+    if not found:
+        return "not run (no phase recorded)"
+    stopped = [item for item in found if item.get("outcome") != "ok"]
+    if not stopped:
+        return NOT_MEASURED
+    return "not run (" + "; ".join(
+        f"{item['name']}: {item.get('outcome')}" + (f", {item['reason']}" if item.get("reason") else "") for item in stopped
+    ) + ")"
+
+
+def group_match(group: str) -> Any:
+    return lambda name: name == group or name.startswith(group + ".")
+
+
+def usage_total(phases: list[dict[str, Any]]) -> int:
+    return sum(item["usage_limit_sessions"] for item in phases if isinstance(item.get("usage_limit_sessions"), int))
+
+
+def phases_section(phases: list[dict[str, Any]]) -> list[str]:
+    lines = [
+        "## Phases",
+        "",
+        "The outcome of each phase of the run. `not run` below means the phase has no usable output; a phase "
+        "that ran and lacks a value reads `not measured`. `usage_limit` means a session stopped on a usage limit "
+        "and was rerun, not counted as not found.",
+        "",
+    ]
+    if not phases:
+        return [*lines, "No phase is recorded in status.json or report.json.", ""]
+    body = [
+        [cell(item["name"]), cell(item.get("outcome")), cell(item.get("reason") or "—"),
+         count(item["usage_limit_sessions"]) if isinstance(item.get("usage_limit_sessions"), int) else "—"]
+        for item in phases
+    ]
+    return [*lines, *render.table(["phase", "outcome", "reason", "sessions rerun after a usage limit"], body), ""]
+
+
+def unreported(phases: list[dict[str, Any]], group: str, present: set[str]) -> list[str]:
+    """A table of the phases of a group that left no report."""
+    body = []
+    for item in phases:
+        name = item["name"]
+        if group_match(group)(name) and name != group and name.split(".", 1)[1] not in present:
+            body.append([cell(name), "not run", cell(item.get("outcome")), cell(item.get("reason") or "—")])
+    if not body:
+        return []
+    return [*render.table(["phase", "report", "outcome", "reason"], body), ""]
+
+
+# ---- 1 and 2: title, banner, metadata ------------------------------------------
+
+
+def banner(machine: dict[str, Any]) -> list[str]:
+    lines = [
+        "> **Development only.** This page is development-only and report-only. It scores the dev split only, "
+        "is not a published result, makes no quality claim, and sets no pass bar. The published comparison is "
+        "the fixed-machine release scorecard. nesso's ranking was tuned while looking at the dev queries, so a "
+        "dev-only comparison can favour nesso against tools that were not tuned on them. "
+        "The definitions are in [method.md](../method.md#dev-split-scorecard).",
+    ]
+    reasons = machine.get("developmentReasons") or []
+    if reasons:
+        lines += [">", "> Recorded reasons: " + "; ".join(map(str, reasons)) + "."]
+    return [*lines, ""]
+
+
+def agent_metadata(reports: list[dict[str, Any]]) -> list[list[str]]:
+    aliases: set[str] = set()
+    resolved: set[str] = set()
+    clis: set[str] = set()
+    xerj_versions: set[str] = set()
+    for report in reports:
+        agent = report.get("agent") if isinstance(report.get("agent"), dict) else {}
+        if model_alias(report):
+            aliases.add(str(model_alias(report)))
+        if isinstance(agent.get("version"), str):
+            clis.add(f"{agent.get('client', 'agent')} {agent['version']}")
+        if isinstance(agent.get("xerj_version"), str):
+            xerj_versions.add(agent["xerj_version"])
+        for _arm, _task, run in session_runs(report):
+            resolved.update(name for name in run.get("models") or [] if isinstance(name, str))
+    rows = [
+        ["Agent CLI", ", ".join(sorted(clis)) or NOT_MEASURED],
+        ["Model alias", ", ".join(sorted(aliases)) or NOT_MEASURED],
+        ["Resolved model ids", ", ".join(sorted(resolved)) or NOT_MEASURED],
+    ]
+    if xerj_versions:
+        rows.append(["xerj in agent runs", ", ".join(sorted(xerj_versions))])
+    return rows
+
+
+def versions(merged: list[tuple[str, dict[str, Any]]]) -> dict[str, str]:
+    found: dict[str, str] = {}
+    for _suite, report in merged:
+        measure = report.get("measure")
+        tool = measure.get("tool") if isinstance(measure, dict) else None
+        for name, value in sorted((tool or {}).items()):
+            found.setdefault(name, str(value))
+    return found
+
+
+def metadata_section(machine: dict[str, Any], merged: list[tuple[str, dict[str, Any]]], agents: list[dict[str, Any]]) -> list[str]:
+    tools = machine.get("tools") if isinstance(machine.get("tools"), dict) else {}
+    rows = [
+        ["CPU", f"{machine.get('cpuModel')} ({machine.get('nproc')} logical CPUs)"],
+        ["RAM", f"{(machine.get('memTotalBytes') or 0) / 2**30:.1f} GiB"],
+        ["Kernel", f"{machine.get('kernel')} ({machine.get('platform')})"],
+        *render.nesso_rows(machine),
+        ["nesso-bench commit", f"{machine.get('nessoBenchCommit')}{' (dirty)' if machine.get('nessoBenchDirty') else ''}"],
+        ["Run started", str(machine.get("startedAt"))],
+        *[[f"Tool: {name}", str(tools[name])] for name in sorted(tools)],
+        *[[f"Tool: {name}", value] for name, value in sorted(versions(merged).items())],
+        *agent_metadata(agents),
+    ]
+    return ["## Run metadata", "", *render.table(["field", "value"], [[cell(a), cell(b)] for a, b in rows]), ""]
+
+
+# ---- 3: retrieval quality ------------------------------------------------------
+
+
+def found_values(report: dict[str, Any]) -> dict[tuple[str, str], float]:
+    """(system, ranker) -> found@depth of the overall bucket; needle reports only."""
+    values: dict[tuple[str, str], float] = {}
+    for system, ranker, class_name, bucket in compare.iter_buckets(report):
+        value = bucket.get("found_at_depth")
+        if class_name == "overall" and isinstance(value, (int, float)) and not isinstance(value, bool):
+            values[(system, ranker)] = float(value)
+    return values
+
+
+def suite_rows(suite: str, report: dict[str, Any]) -> list[dict[str, Any]]:
+    """Rows of the three engines per system, overall class, with the margin rows of eval-results-render."""
+    flat = compare.flatten(report)
+    found = found_values(report)
+    out: list[dict[str, Any]] = []
+    for system in render.systems(report):
+        rows = {(row["ranker"], row["class"]): row for row in render.quality_rows(suite, report, system)}
+        for ranker in RANKERS:
+            row = rows.get((ranker, "overall"))
+            if row is None:
+                out.append({"suite": suite, "system": system, "ranker": ranker, "missing": True})
+                continue
+            out.append(
+                {
+                    **row,
+                    "recall": flat.get((system, ranker, "overall", "recall_at_10")),
+                    "precision": flat.get((system, ranker, "overall", "precision_at_10")),
+                    "found": found.get((system, ranker)),
+                }
+            )
+    return out
+
+
+def engine_name(ranker: str) -> str:
+    return "nesso/auto" if ranker == "auto" else ranker
+
+
+def loss_rows(merged: list[tuple[str, dict[str, Any]]]) -> list[list[str]]:
+    body = []
+    for suite, report in merged:
+        for system in render.systems(report):
+            for row in render.quality_rows(suite, report, system):
+                if row["verdict"] == "loss" and row["ranker"] in RANKERS:
+                    low, high = row["interval"]
+                    body.append(
+                        [suite, system, row["class"], engine_name(row["ranker"]), render.number(row["mrr"]),
+                         f"{row['margin']:+.3f}", f"[{low:+.3f}, {high:+.3f}]"]
+                    )
+    return body
+
+
+QUALITY_HEADERS = ["system", "engine", "n", "MRR", "nDCG@10", "recall@10", "p@10", "found", "nesso − engine (95% CI)", "win/tie/loss"]
+
+
+def quality_cells(row: dict[str, Any]) -> list[str]:
+    if row.get("missing"):
+        return [row["system"], engine_name(row["ranker"]), NOT_MEASURED, *["—"] * 7]
+    if row["ranker"] == "auto":
+        margin = "headline"
+    elif row["interval"] is None:
+        margin = "—"
+    else:
+        low, high = row["interval"]
+        margin = f"{row['margin']:+.3f} [{low:+.3f}, {high:+.3f}]"
+    return [
+        row["system"],
+        engine_name(row["ranker"]) + (" †" if row.get("unstable") else ""),
+        "—" if row["n"] is None else str(row["n"]),
+        render.number(row["mrr"]),
+        render.number(row["ndcg"]),
+        render.number(row["recall"]),
+        render.number(row["precision"]),
+        render.number(row["found"]),
+        margin,
+        row["verdict"],
+    ]
+
+
+def quality_section(merged: list[tuple[str, dict[str, Any]]], otel: dict[str, Any] | None, phases: list[dict[str, Any]]) -> list[str]:
+    lines = [
+        "## Retrieval quality",
+        "",
+        "nesso (mode `auto`), xerj, and ripgrep on the same dev queries, per system and pooled (`overall`). "
+        "xerj is the lexical engine at its defaults: BM25, with no semantic or neural mode. ripgrep ranks "
+        "exactly like grep. p@10 and found are filled on the needle suites only. The margin is nesso minus "
+        "the engine in MRR, with a 95% paired bootstrap interval; the last column is `win` or `loss` when the "
+        "interval excludes 0 (from nesso's side) and `tie` when it contains 0.",
+        "",
+    ]
+    suites = [*merged, *([("otel-demo", otel)] if otel is not None else [])]
+    if not suites:
+        return [*lines, f"Retrieval quality: {phase_note(phases, group_match('retrieval'))}", ""]
+    losses = loss_rows(suites)
+    lines += ["### Where nesso loses", ""]
+    if losses:
+        lines += [
+            "Rows where an engine scores above nesso's `auto` mode on the same queries, with the whole 95% interval below 0.",
+            "",
+            *render.table(["suite", "system", "class", "engine", "engine MRR", "nesso − engine", "95% CI"], losses),
+            "",
+        ]
+    else:
+        lines += ["No engine is ahead of nesso's `auto` mode with a 95% interval entirely below 0.", ""]
+    unstable = False
+    if not merged:
+        lines += ["### Retrieval suites", "", f"Retrieval suites: {phase_note(phases, group_match('retrieval'))}", ""]
+    for suite, report in suites:
+        rows = suite_rows(suite, report)
+        unstable = unstable or any(row.get("unstable") for row in rows)
+        lines += [f"### {suite}", ""]
+        if suite == "otel-demo":
+            lines += ["OpenTelemetry demo fault logs, from `retrieval-otel-demo/report.json`. Quality only: there is no speed and memory data for these datasets.", ""]
+        lines += [*render.table(QUALITY_HEADERS, [quality_cells(row) for row in rows]), ""]
+    if otel is None:
+        lines += ["### otel-demo", "", f"OpenTelemetry demo quality: {phase_note(phases, group_match('retrieval-otel-demo'))}", ""]
+    if unstable:
+        lines += [render.UNSTABLE_NOTE, ""]
+    return lines
+
+
+# ---- 4: speed and memory -------------------------------------------------------
+
+
+SPEED_HEADERS = [
+    "engine",
+    "index s",
+    "index peak RSS MiB",
+    "index MiB (× log)",
+    "query p50 ms",
+    "query p95 ms",
+    "query peak RSS MiB",
+    "cold first result s",
+]
+
+
+def speed_rows(dataset: dict[str, Any]) -> list[list[str]]:
+    by_label = {row[0]: row for row in render.measure_rows(dataset)}
+    rows = []
+    for engine in ENGINE_ORDER:
+        label = "nesso/auto" if engine == "nesso" else engine
+        row = by_label.get(label)
+        if row is None or len(row) < 9:
+            rows.append([label, row[1] if row else NOT_MEASURED, *["—"] * 6])
+            continue
+        values = [NOT_MEASURED if value == "—" else value for value in row[2:]]  # drop the lines/s column
+        if engine in NO_INDEX:
+            values[:3] = ["none"] * 3
+        rows.append([label, *values])
+    return rows
+
+
+def speed_section(merged: list[tuple[str, dict[str, Any]]], status: Any, phases: list[dict[str, Any]]) -> list[str]:
+    lines = [
+        "## Speed and memory",
+        "",
+        "From `--measure` at 100,000 and 1,000,000 lines, on the machine above; medians across repeats, with "
+        "(min–max) where repeats differ. ripgrep has no index, so its index cells say `none`. The xerj peak RSS "
+        "includes its server, because xerj is spawned inside the timed process tree. Only ratios between engines "
+        "measured on this machine are comparable.",
+        "",
+    ]
+    shown = False
+    for suite, report in merged:
+        measure = report.get("measure")
+        for dataset in measure.get("datasets", []) if isinstance(measure, dict) else []:
+            if dataset.get("logLines") not in MEASURE_LINES:
+                continue
+            shown = True
+            title = f"{suite}: {dataset.get('name')} ({dataset.get('logLines', 0):,} lines, {render.mib(dataset.get('logBytes', 0))} MiB)"
+            lines += [f"### {title}", "", *render.table(SPEED_HEADERS, speed_rows(dataset)), ""]
+    if not shown:
+        note = NOT_MEASURED if merged else phase_note(phases, group_match("retrieval"))
+        lines += [f"Speed and memory at 100,000 and 1,000,000 lines: {note}.", ""]
+    runs = status.get("runs") if isinstance(status, dict) else None
+    unfinished = [run for run in runs or [] if isinstance(run, dict) and run.get("outcome") != "ok"]
+    if unfinished:
+        body = [
+            [cell(run.get("suite")), cell(run.get("group")), cell(run.get("outcome")), f"{(run.get('wallSeconds') or 0) / 3600:.2f} h"]
+            for run in unfinished
+        ]
+        lines += [
+            "### Runs that did not finish",
+            "",
+            "An engine that ran out of memory or time under the per-run limits could not do that task on this machine.",
+            "",
+            *render.table(["suite", "engine group", "outcome", "after"], body),
+            "",
+        ]
+    return lines
+
+
+# ---- 5 and 6: agent sessions ---------------------------------------------------
+
+
+def session_runs(report: dict[str, Any]) -> list[tuple[str, str, dict[str, Any]]]:
+    out = []
+    for task in report.get("tasks") or []:
+        if not isinstance(task, dict):
+            continue
+        for arm, entry in sorted((task.get("arms") or {}).items()):
+            for run in (entry or {}).get("runs") or []:
+                if isinstance(run, dict):
+                    out.append((arm, str(task.get("id")), run))
+    return out
+
+
+def set_name(report: dict[str, Any]) -> str:
+    """The set a report ran: its own field, else its task files, else the file-name pattern."""
+    if isinstance(report.get("set"), str) and report["set"]:
+        return report["set"]
+    inputs = report.get("inputs") if isinstance(report.get("inputs"), dict) else {}
+    names = sorted(str(item.get("name")) for item in inputs.get("tasks") or [] if isinstance(item, dict))
+    mapped = {SET_BY_TASK_FILE[name] for name in names if name in SET_BY_TASK_FILE}
+    if len(mapped) == 1 and len(names) == 1:
+        return mapped.pop()
+    stem = str(report.get("_stem", "")).split(".")[0]
+    if stem in SET_ORDER:
+        return stem
+    return ", ".join(names) or NOT_YET
+
+
+def model_alias(report: dict[str, Any]) -> str | None:
+    agent = report.get("agent") if isinstance(report.get("agent"), dict) else {}
+    if isinstance(agent.get("model_requested"), str):
+        return agent["model_requested"]
+    parts = str(report.get("_stem", "")).split(".")
+    return parts[1] if len(parts) >= 3 else None
+
+
+def arm_order(arm: str) -> tuple[int, str]:
+    return (ARM_ORDER.index(arm) if arm in ARM_ORDER else len(ARM_ORDER), arm)
+
+
+def agent_rows(report: dict[str, Any]) -> list[dict[str, Any]]:
+    """One record per arm of one report, with the report's set and the models its sessions resolved to."""
+    summary = report.get("summary") if isinstance(report.get("summary"), dict) else {}
+    arms = [arm for arm in report.get("arms") or [] if isinstance(arm, str)] or sorted(summary, key=arm_order)
+    index = report.get("index_build_seconds") if isinstance(report.get("index_build_seconds"), dict) else {}
+    runs = session_runs(report)
+    rows = []
+    for arm in arms:
+        stats = summary.get(arm) if isinstance(summary.get(arm), dict) else {}
+        models = sorted({name for run_arm, _task, run in runs if run_arm == arm for name in run.get("models") or [] if isinstance(name, str)})
+        built = index.get(INDEX_KEY.get(arm, ""))
+        if arm in INDEX_KEY and isinstance(built, dict) and built:
+            index_text = f"{sum(v for v in built.values() if isinstance(v, (int, float))):.1f}"
+        elif arm in INDEX_KEY:
+            index_text = NOT_YET
+        else:
+            index_text = "none"
+        repeats = stats.get("repeats") if isinstance(stats.get("repeats"), list) else []
+        rows.append(
+            {
+                "set": set_name(report),
+                "arm": arm,
+                "model": ", ".join(models) or str(model_alias(report) or NOT_YET),
+                "phase": f"agent-llm.{report.get('_stem')}",
+                "stats": stats,
+                "repeats": repeats,
+                "index": index_text,
+            }
+        )
+    return rows
+
+
+def mean_range(stats: dict[str, Any], name: str) -> str:
+    mean = stats.get(f"mean_{name}")
+    if mean is None:
+        return NOT_YET
+    low, high = stats.get(f"min_{name}"), stats.get(f"max_{name}")
+    text = count(mean)
+    if low is not None and high is not None and low != high:
+        text += f" ({count(low)}–{count(high)})"
+    return text
+
+
+def phase_cells(row: dict[str, Any], phases: list[dict[str, Any]]) -> list[str]:
+    item = next((entry for entry in phases if entry["name"] == row["phase"]), None)
+    if item is None:
+        return [NOT_YET, NOT_YET]
+    usage = item.get("usage_limit_sessions")
+    return [cell(item.get("outcome") or NOT_YET), count(usage) if isinstance(usage, int) else NOT_YET]
+
+
+def agent_cells(row: dict[str, Any], phases: list[dict[str, Any]]) -> list[str]:
+    stats, repeats = row["stats"], row["repeats"]
+    number = len(repeats)
+    indicative = " (indicative, 1 repeat)" if number == 1 else ""
+    per_repeat = ", ".join(str(item.get("found")) for item in repeats if isinstance(item, dict))
+    tasks = stats["runs"] / number if number and isinstance(stats.get("runs"), int) else None
+    of_tasks = f" of {tasks:g} tasks" if tasks else ""
+    found = NOT_YET if stats.get("mean_found") is None else f"{mean_range(stats, 'found')}{of_tasks}; per repeat: {per_repeat or NOT_YET}"
+    if stats.get("mean_found") is not None:
+        found += indicative
+    returned = NOT_YET
+    if number and isinstance(stats.get("returned_hit_runs"), int):
+        returned = f"{stats['returned_hit_runs'] / number:.1f}{of_tasks}"
+    tokens_in = mean_range(stats, "input_total_tokens")
+    calls = mean_range(stats, "calls")
+    output = mean_range(stats, "output_tokens")
+    if indicative:
+        calls, tokens_in, output = calls + indicative, tokens_in + indicative, output + indicative
+    first = stats.get("median_first_hit_seconds")
+    first_text = NOT_YET if "median_first_hit_seconds" not in stats else ("none" if first is None else seconds(first, 2))
+    return [
+        cell(row["set"]),
+        row["arm"],
+        cell(row["model"]),
+        str(number) + indicative if number else NOT_YET,
+        cell(found),
+        cell(calls),
+        cell(tokens_in),
+        cell(output),
+        seconds(stats.get("median_wall_seconds")),
+        first_text,
+        row["index"],
+        returned,
+        *phase_cells(row, phases),
+    ]
+
+
+AGENT_HEADERS = [
+    "set", "arm", "model", "repeats", "found (mean, min–max)", "tool calls", "input tokens (input_total)", "output tokens",
+    "median wall s", "first hit s", "index build s", "returned_hit", "phase outcome", "sessions rerun after a usage limit",
+]
+
+
+def scripted_section(scripted: list[dict[str, Any]], phases: list[dict[str, Any]]) -> list[str]:
+    lines = [
+        "## Scripted agent tasks (no model)",
+        "",
+        "`scripts/eval-agent-tasks` runs the same dev tasks with no language model: nesso against capped grep. "
+        "Found is the number of tasks whose returned rows hold a labelled line. Bytes returned are the proxy for "
+        "tokens. There is no scripted xerj arm. The last column counts tasks where nesso is ahead of, level with, "
+        "or behind grep on a hit first and then fewer bytes (win, tie, loss).",
+        "",
+    ]
+    body = []
+    for report in scripted:
+        summary = report.get("summary") if isinstance(report.get("summary"), dict) else {}
+        paired = summary.get("paired_nesso_vs_grep") if isinstance(summary.get("paired_nesso_vs_grep"), dict) else {}
+        row = [set_name(report), count(summary.get("tasks"))]
+        for arm in ("nesso", "grep"):
+            stats = summary.get(arm) if isinstance(summary.get(arm), dict) else {}
+            row += [count(stats.get("tasks_with_fault_line")), count(stats.get("total_bytes")), count(stats.get("median_bytes")),
+                    count(stats.get("errors"))]
+        row.append("/".join(str(paired.get(name, "?")) for name in ("win", "tie", "loss")) if paired else NOT_YET)
+        body.append([cell(item) for item in row])
+    if not body:
+        return [*lines, f"Scripted agent tasks: {phase_note(phases, group_match('agent-tasks'))}", ""]
+    headers = ["set", "tasks", "nesso found", "nesso bytes", "nesso median bytes", "nesso errors",
+               "grep found", "grep bytes", "grep median bytes", "grep errors", "win/tie/loss"]
+    return [*lines, *render.table(headers, body), "", *unreported(phases, "agent-tasks", {str(r["_stem"]) for r in scripted})]
+
+
+def agent_section(agents: list[dict[str, Any]], phases: list[dict[str, Any]]) -> list[str]:
+    lines = [
+        "## Agent sessions",
+        "",
+        "One row per arm, set, and model, read from the agent reports. Found is the mean over repeats of the tasks "
+        "whose cited line is relevant (`cited_hit`), with min and max and the count of each repeat. Tool calls, "
+        "input tokens (cache included), and output tokens are the mean over repeats of the per-repeat sums over "
+        "tasks. Median wall seconds and first hit seconds are medians over sessions; first hit is the time to the "
+        "first tool result that holds a labelled line, not a cited answer. Index build seconds are the sum over "
+        "datasets of the index built outside the session (`none` for arms that read the file inside the call). "
+        "`returned_hit` is the mean over repeats of the tasks where a relevant line was in a tool result.",
+        "",
+    ]
+    rows = [agent_cells(row, phases) for report in agents for row in agent_rows(report)]
+    total = usage_total([item for item in phases if group_match("agent-llm")(item["name"])])
+    if not rows:
+        return [*lines, f"Agent sessions: {phase_note(phases, group_match('agent-llm'))}", ""]
+    lines += [*render.table(AGENT_HEADERS, rows), ""]
+    lines += [f"Sessions rerun after a usage limit, summed over the agent-llm phases: {total}. A session that stops on a usage limit is rerun, not counted as not found.", ""]
+    lines += unreported(phases, "agent-llm", {str(report["_stem"]) for report in agents})
+    return lines
+
+
+def fallback_section(agents: list[dict[str, Any]], phases: list[dict[str, Any]]) -> list[str]:
+    lines = [
+        "## Fallback rate",
+        "",
+        "The share of sessions of the built-ins-plus-nesso arm (`nesso-builtin`) that used a built-in file tool "
+        "(Read, Grep, Glob) instead of, or besides, the nesso tools. The built-ins-only arm (`builtin`) is the "
+        "reference. The two arms allow a different tool set from the other arms, so they are not a re-measure "
+        "of earlier fallback figures.",
+        "",
+    ]
+    records = [row for report in agents for row in agent_rows(report) if row["arm"] in BUILTIN_ARMS]
+    if not records:
+        note = phase_note(phases, lambda name: name.startswith("agent-llm.") and name.endswith(".builtin"))
+        return [*lines, f"Fallback rate: {note}", ""]
+    share = []
+    for row in records:
+        stats = row["stats"]
+        if row["arm"] == "nesso-builtin":
+            sessions, fell = stats.get("sessions"), stats.get("fell_back_sessions")
+            if isinstance(sessions, int) and isinstance(fell, int) and sessions:
+                text = f"{fell} of {sessions} ({fell / sessions:.1%})"
+            else:
+                text = NOT_YET
+            per_repeat = ", ".join(str(item.get("fallback_share")) for item in row["repeats"] if "fallback_share" in item) or NOT_YET
+        else:
+            text, per_repeat = "—", "—"
+        outside = stats.get("outside_sandbox_runs")
+        share.append(
+            [cell(row["set"]), row["arm"], cell(row["model"]), text, per_repeat, count(stats.get("builtin_calls")),
+             count(stats.get("mcp_calls")), NOT_YET if outside is None else count(outside)]
+        )
+    lines += [
+        *render.table(
+            ["set", "arm", "model", "sessions that used a built-in tool", "share by repeat", "built-in calls", "MCP calls",
+             "sessions outside the sandbox"],
+            share,
+        ),
+        "",
+        "A session flagged as outside the sandbox named a path outside its working directory in a tool call.",
+        "",
+        "Found, tool calls, and tokens, built-ins alone against built-ins plus nesso:",
+        "",
+    ]
+    columns = [0, 1, 2, 3, 4, 5, 6, 7, 11]
+    detail = [[agent_cells(row, phases)[i] for i in columns] for row in records]
+    lines += [
+        *render.table([AGENT_HEADERS[i] for i in columns], detail),
+        "",
+    ]
+    return lines
+
+
+# ---- 7: engine checks ----------------------------------------------------------
+
+
+def checks_section(checks: Any, phases: list[dict[str, Any]]) -> list[str]:
+    lines = [
+        "## Zero network, determinism, install",
+        "",
+        "One-off checks from `scripts/engine-checks` on the dev split. Zero network has two sub-checks: whether "
+        "the engine opens a listening socket on loopback (a local server is not an external connection), and "
+        "whether it connects to a non-loopback address at runtime. Determinism runs the same dev queries twice "
+        "and compares the ranked lines. Install friction counts the steps and downloaded bytes from a clean "
+        "container to a first answer.",
+        "",
+    ]
+    engines = checks.get("engines") if isinstance(checks, dict) and isinstance(checks.get("engines"), dict) else None
+    if engines is None:
+        return [*lines, f"Engine checks: {phase_note(phases, group_match('engine-checks'))}", ""]
+    body = []
+    for name in ENGINE_ORDER:
+        entry = engines.get(name) if isinstance(engines.get(name), dict) else {}
+        network = entry.get("network") if isinstance(entry.get("network"), dict) else {}
+        determinism = entry.get("determinism") if isinstance(entry.get("determinism"), dict) else {}
+        install = entry.get("install") if isinstance(entry.get("install"), dict) else {}
+        rankings = with_reason(yes_no(determinism.get("identical_rankings")), determinism)
+        bytes_text = yes_no(determinism["identical_bytes"]) if "identical_bytes" in determinism else "—"
+        steps = install.get("steps")
+        steps_text = with_reason(NOT_MEASURED if not isinstance(steps, int) else str(steps), install)
+        downloaded = install.get("download_bytes")
+        download_text = NOT_MEASURED if not isinstance(downloaded, int) else f"{downloaded:,}"
+        body.append(
+            [
+                name,
+                with_reason(yes_no(network.get("loopback_listener")), network),
+                with_reason(yes_no(network.get("outbound_connection")), network),
+                cell(rankings),
+                bytes_text,
+                cell(steps_text),
+                download_text,
+            ]
+        )
+    return [
+        *lines,
+        *render.table(
+            ["engine", "opens a loopback listener", "connects outside loopback", "same ranked lines on two runs",
+             "same output bytes (nesso)", "install steps", "downloaded bytes"],
+            body,
+        ),
+        "",
+    ]
+
+
+# ---- 8: closing --------------------------------------------------------------
+
+
+def closing_section() -> list[str]:
+    return [
+        "## What is not claimed",
+        "",
+        "This page sets no pass bar and ranks no engine. Each agent result is a set of repeats on one model "
+        "family and one CLI version, not a number to quote; a column from one repeat is indicative only. The "
+        "comparison is dev-only: nesso's ranking was tuned while looking at the dev queries, so these numbers "
+        "can favour nesso against tools that were not tuned on them. A cell that says `not measured` or `not "
+        "yet measured` was not measured, and nothing was guessed in its place.",
+        "",
+    ]
+
+
+# ---- page ----------------------------------------------------------------------
+
+
+def load_all(results: Path, pattern: str) -> list[dict[str, Any]]:
+    out = []
+    for path in sorted(results.glob(pattern)):
+        report = read_json(path, results)
+        if not isinstance(report, dict):
+            raise InputError(f"{path.relative_to(results)} is not an object")
+        out.append({**report, "_stem": path.stem})
+    return out
+
+
+def build_page(results: Path) -> str:
+    machine_path = results / "machine.json"
+    if not machine_path.is_file():
+        raise InputError("machine.json is missing; this is not a scorecard results folder")
+    machine = read_json(machine_path, results)
+    if not isinstance(machine, dict):
+        raise InputError("machine.json is not an object")
+    phases = read_phases(results)
+    retrieval = results / "retrieval"
+    status_path = retrieval / "status.json"
+    retrieval_status = read_json(status_path, results) if status_path.is_file() else {}
+    merged = [(path.stem, read_json(path, results)) for path in sorted(retrieval.glob("merged/*.json"))]
+    otel_path = results / "retrieval-otel-demo" / "report.json"
+    otel = read_json(otel_path, results) if otel_path.is_file() else None
+    checks_path = results / "engine-checks" / "engine-checks.json"
+    checks = read_json(checks_path, results) if checks_path.is_file() else None
+    scripted = load_all(results, "agent-tasks/*.json")
+    agents = load_all(results, "agent-llm/*.json")
+    version = machine.get("nessoVersionOutput") or machine.get("nessoVersion") or "unknown build"
+    lines = [f"# Dev-split scorecard: {version}", "", *banner(machine)]
+    lines += metadata_section(machine, merged, agents)
+    lines += phases_section(phases)
+    lines += quality_section(merged, otel, phases)
+    lines += speed_section(merged, retrieval_status, phases)
+    lines += scripted_section(scripted, phases)
+    lines += agent_section(agents, phases)
+    lines += fallback_section(agents, phases)
+    lines += checks_section(checks, phases)
+    lines += closing_section()
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def main(argv: list[str] | None = None, dev_counts: dict[str, int] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("results", type=Path, help="dev-split scorecard results folder")
+    parser.add_argument("--out", type=Path, default=None, help="Markdown path (default: stdout)")
+    args = parser.parse_args(argv)
+    if not args.results.is_dir():
+        print(f"dev-scorecard-render: {args.results} is not a directory", file=sys.stderr)
+        return 1
+    if not (args.results / "machine.json").is_file():
+        print("dev-scorecard-render: machine.json is missing; this is not a scorecard results folder", file=sys.stderr)
+        return 1
+    findings = guard(args.results, dev_counts)
+    if findings:
+        scorecard.report_dev_split(findings)
+        print("dev-scorecard-render: refusing to render: an input holds data of another split", file=sys.stderr)
+        return 1
+    try:
+        page = build_page(args.results)
+    except InputError as exc:
+        print(f"dev-scorecard-render: {exc}", file=sys.stderr)
+        return 1
+    if args.out is None:
+        sys.stdout.write(page)
+    else:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(page, encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
