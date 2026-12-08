@@ -2,7 +2,7 @@
 """Report-only agent benchmark: Claude Code headless (`claude -p`) is the agent under test.
 
     scripts/eval-agent-llm --i-know-this-calls-a-model --claude PATH --binary PATH [--model-dir DIR]
-                           [--model sonnet] [--split dev|test] [--repeat N | --repeats N] [--arm nesso|grep|xerj ...]
+                           [--model sonnet] [--split dev|test] [--repeat N | --repeats N] [--arm nesso|grep|nesso-overview|xerj|nesso-builtin|builtin ...]
                            [--xerj-bin PATH | --xerj-url URL] [--nesso-format text|json]
                            [--build-corpora] [--out report.json] [--markdown report.md]
 
@@ -21,6 +21,9 @@ For each task of the split (the tasks of scripts/eval-agent-tasks) and each arm,
   xerj arm   (opt-in) scripts/xerj_mcp_server.py: one `search` tool, BM25 `match` on `text`, over a prebuilt lexical
              index of the file in a local xerj node that the run starts (--xerj-bin or PATH) or reaches (--xerj-url,
              loopback only). It is not the official `xerj mcp` server.
+  nesso-builtin arm  (opt-in) the tools of the nesso arm plus the built-in file tools Read, Grep, and Glob (no shell,
+             no write, no web), to count how often the agent falls back to a built-in tool.
+  builtin arm  (opt-in) Read, Grep, and Glob only, no MCP server: the reference for what the built-ins do alone.
 
 All arms get the same prompt, which differs only in the tool line: the task's natural-language query
 (from the queries file), the path of the dataset file, and the request to end with {"lines": [...]}
@@ -29,6 +32,14 @@ file, says to pass json_field "body". The prompt holds no label, no fault name, 
 
 The session runs with no built-in tools (--tools ""), one --mcp-config under --strict-mcp-config,
 --allowedTools limited to that server, no setting sources, and an empty temporary working directory.
+The two built-in arms instead run with --tools "Read,Grep,Glob" (and --allowedTools naming them, plus the nesso
+tools in nesso-builtin; builtin has no --mcp-config), and with a sandbox: the working directory is a fresh temporary
+directory holding only a copy of the one dataset file and its prebuilt nesso corpus, both under neutral names
+(app.log or app.jsonl, and app.nesso); the prompt and the MCP server name the log. The corpus is built from that
+copy with a relative path, so it works under the neutral name, and --build-corpora writes it (the builtin arm gets
+the same two files, so both directories are identical). Their prompt has no tool line and does not mention the
+corpus. --tools limits which tools exist, not which paths they read, so every path
+argument of every tool call is checked and a path outside the sandbox is recorded as "outside_sandbox".
 The CLI has no turn limit flag: the output is read as stream-json and the session is killed when the
 agent starts more than --max-turns assistant turns (stop "turn_budget") or after --session-timeout seconds
 (stop "timeout").
@@ -71,6 +82,7 @@ import importlib.util
 import json
 import os
 import queue
+import re
 import shutil
 import signal
 import statistics
@@ -122,10 +134,16 @@ xe = _load_xerj_eval()
 UsageError = eat.UsageError
 
 SCHEMA_VERSION = 1
-ARMS = ("nesso", "grep", "nesso-overview", "xerj")
-# The arms a run covers unless --arm narrows or extends them; nesso-overview and xerj are opt-in.
+ARMS = ("nesso", "grep", "nesso-overview", "xerj", "nesso-builtin", "builtin")
+# The arms a run covers unless --arm narrows or extends them; the others are opt-in.
 DEFAULT_ARMS = ("nesso", "grep")
 NESSO_ARMS = ("nesso", "nesso-overview")
+BUILTIN_ARMS = ("nesso-builtin", "builtin")
+# Arms whose MCP server is `nesso mcp`.
+NESSO_SERVER_ARMS = NESSO_ARMS + ("nesso-builtin",)
+BUILTIN_TOOLS = ("Read", "Grep", "Glob")
+SANDBOX_STEM = "app"
+SANDBOX_CORPUS = f"{SANDBOX_STEM}.nesso"
 MAX_CITED = 10
 DEFAULT_MODEL = "sonnet"
 DEFAULT_MAX_TURNS = 12
@@ -136,7 +154,7 @@ NONDETERMINISM = (
     "The agent is a language model and the CLI exposes no seed or temperature: results vary from run to run. "
     "Read every repeat, not one run."
 )
-SERVER_NAMES = {"nesso": "nesso", "grep": "grep", "nesso-overview": "nesso", "xerj": "xerj"}
+SERVER_NAMES = {"nesso": "nesso", "grep": "grep", "nesso-overview": "nesso", "xerj": "xerj", "nesso-builtin": "nesso", "builtin": None}
 NESSO_TOOLS = ("overview", "grep", "search")
 OVERVIEW_ARM = "nesso-overview"
 STOPS_OK = ("end_turn", "turn_budget")
@@ -148,9 +166,7 @@ You are investigating a log file. A report of the problem says:
 
 The log file is {path}. {file_note}
 
-{tool_line}
-
-Find the log lines that show this problem. When you are done, end your reply with a final JSON object and nothing after it: {{"lines": [<line numbers>]}}. Cite at most 10 lines, numbered from 1 as in the file.
+{tool_block}Find the log lines that show this problem. When you are done, end your reply with a final JSON object and nothing after it: {{"lines": [<line numbers>]}}. Cite at most 10 lines, numbered from 1 as in the file.
 """
 
 
@@ -161,11 +177,15 @@ Find the log lines that show this problem. When you are done, end your reply wit
 def prompt_for(arm: str, query: str, data_file: Path, dataset: str, corpus: Path | str | None) -> str:
     """The same text for every arm except the tool line; nesso-overview adds one sentence to the nesso tool line.
 
+    The built-in arms have no tool line at all: nothing names a server, a tool, or an index.
+
     `corpus` is the path of the nesso corpus (nesso arms) or the name of the xerj index (xerj arm).
     """
     field = eat.DATASET_JSON_FIELD.get(dataset)
     file_note = f'It is JSON Lines; the text of each log line is in the JSON field "{field}".' if field else "Each line is a log line."
-    if arm in NESSO_ARMS:
+    if arm in BUILTIN_ARMS:
+        tool_line = ""
+    elif arm in NESSO_ARMS:
         tool_line = "Tools: the overview, grep, and search tools of the nesso server."
         if corpus is not None:
             tool_line += f" The prebuilt index of this file for search is {corpus}."
@@ -179,7 +199,8 @@ def prompt_for(arm: str, query: str, data_file: Path, dataset: str, corpus: Path
             tool_line += f" The prebuilt index of this file is {corpus}; search runs a BM25 match on the text of each line."
     else:
         tool_line = "Tools: a grep tool over this file (line-numbered matches, patterns are case-sensitive unless told otherwise)."
-    return PROMPT_TEMPLATE.format(query=query, path=data_file, file_note=file_note, tool_line=tool_line)
+    tool_block = f"{tool_line}\n\n" if tool_line else ""
+    return PROMPT_TEMPLATE.format(query=query, path=data_file, file_note=file_note, tool_block=tool_block)
 
 
 def mcp_config(
@@ -190,12 +211,15 @@ def mcp_config(
     xerj_url: str | None = None,
     xerj_index: str | None = None,
     nesso_format: str | None = None,
-) -> dict:
+) -> dict | None:
+    """The --mcp-config content of the arm; None for the builtin arm, which has no server."""
+    if arm == "builtin":
+        return None
     if arm == "xerj":
         assert xerj_url is not None and xerj_index is not None
         args = [str(XERJ_SERVER), "--url", xerj_url, "--index", xerj_index, "--file", str(data_file)]
         server = {"command": sys.executable, "args": args}
-    elif arm in NESSO_ARMS:
+    elif arm in NESSO_SERVER_ARMS:
         assert binary is not None
         args = ["mcp"] + (["--model-dir", model_dir] if model_dir else [])
         server = {"command": binary, "args": args}
@@ -208,12 +232,23 @@ def mcp_config(
 
 def allowed_tools(arm: str) -> list[str]:
     name = SERVER_NAMES[arm]
-    tools = NESSO_TOOLS if arm in NESSO_ARMS else ("search",) if arm == "xerj" else ("grep",)
-    return [f"mcp__{name}__{tool}" for tool in tools]
+    if name is None:
+        return list(BUILTIN_TOOLS)
+    tools = NESSO_TOOLS if arm in NESSO_SERVER_ARMS else ("search",) if arm == "xerj" else ("grep",)
+    named = [f"mcp__{name}__{tool}" for tool in tools]
+    return named + list(BUILTIN_TOOLS) if arm in BUILTIN_ARMS else named
 
 
-def claude_argv(claude: str, model: str, prompt: str, config_path: Path, arm: str) -> list[str]:
-    return [
+def deny_rules(paths: list[Path]) -> list[str]:
+    """Permission rules that deny the built-in tools the given directories (`//` marks an absolute path)."""
+    return [f"{tool}(/{path.as_posix()}/**)" for path in paths for tool in BUILTIN_TOOLS]
+
+
+def claude_argv(
+    claude: str, model: str, prompt: str, config_path: Path | None, arm: str, deny_paths: list[Path] | None = None
+) -> list[str]:
+    builtin = arm in BUILTIN_ARMS
+    argv = [
         claude,
         "-p",
         prompt,
@@ -224,10 +259,9 @@ def claude_argv(claude: str, model: str, prompt: str, config_path: Path, arm: st
         "--verbose",
         "--no-session-persistence",
         "--strict-mcp-config",
-        "--mcp-config",
-        str(config_path),
+        *(["--mcp-config", str(config_path)] if config_path is not None else []),
         "--tools",
-        "",
+        ",".join(BUILTIN_TOOLS) if builtin else "",
         "--allowedTools",
         ",".join(allowed_tools(arm)),
         "--setting-sources",
@@ -236,6 +270,132 @@ def claude_argv(claude: str, model: str, prompt: str, config_path: Path, arm: st
         "--permission-mode",
         "dontAsk",
     ]
+    if builtin and deny_paths:
+        argv += ["--disallowedTools", ",".join(deny_rules(deny_paths))]
+    return argv
+
+
+# ---------------------------------------------------------------------------------------------
+# Sandbox of the built-in arms
+
+
+def sandbox_stage(data_dir: Path, dataset: str) -> Path:
+    """Where the neutrally named log of a dataset and its corpus are kept between sessions."""
+    return data_dir / f"sandbox-{dataset}"
+
+
+def build_sandbox_stages(
+    binary: str,
+    data_dir: Path,
+    datasets: dict[str, Path],
+    model_dir: str | None,
+    timeout: float,
+    clock=time.monotonic,
+) -> dict[str, float]:
+    """For each dataset: copy its file to `app<suffix>` in its stage directory and run `nesso index` on that copy.
+
+    The corpus keeps each source path as `index` was given it, and `search` reads a relative path next to the
+    corpus file, so indexing `app.log` from inside the stage directory gives a corpus that works wherever the two
+    files sit together, and that names no other path. (Indexing the original would store its absolute path, which a
+    corpus would then print and read from outside the sandbox.) The stage is rebuilt every time.
+
+    Returns the wall seconds of each nesso index, by dataset (the copy is not timed).
+    """
+    seconds: dict[str, float] = {}
+    for dataset, source in sorted(datasets.items()):
+        stage = sandbox_stage(data_dir, dataset)
+        shutil.rmtree(stage, ignore_errors=True)
+        stage.mkdir(parents=True)
+        log = stage / f"{SANDBOX_STEM}{source.suffix}"
+        shutil.copy2(source, log)
+        argv = [binary, "index", "--quiet"]
+        if model_dir:
+            argv += ["--model-dir", model_dir]
+        if dataset in eat.DATASET_JSON_FIELD:
+            argv += ["--json-field", eat.DATASET_JSON_FIELD[dataset]]
+        argv += ["-o", SANDBOX_CORPUS, log.name]
+        begun = clock()
+        try:
+            completed = subprocess.run(argv, capture_output=True, check=False, timeout=timeout, cwd=stage)
+        except subprocess.TimeoutExpired:
+            raise UsageError(f"nesso index of the {dataset} sandbox corpus timed out after {timeout:g} seconds") from None
+        except OSError as exc:
+            raise UsageError(f"cannot run nesso index: {exc}") from exc
+        if completed.returncode != 0:
+            tail = completed.stderr.decode("utf-8", errors="replace").strip()[-eat.ERROR_TEXT_KEEP :]
+            raise UsageError(f"nesso index of the {dataset} sandbox corpus exited with status {completed.returncode}: {tail}")
+        seconds[dataset] = round(clock() - begun, 1)
+    return seconds
+
+
+def stage_files(data_dir: Path, dataset: str, source: Path) -> list[Path]:
+    """The log and the corpus of a dataset's stage; a usage error when either is missing or the log is not the source."""
+    stage = sandbox_stage(data_dir, dataset)
+    files = [stage / f"{SANDBOX_STEM}{source.suffix}", stage / SANDBOX_CORPUS]
+    for path in files:
+        if path.is_symlink():
+            raise UsageError(f"{path} is a symbolic link (--build-corpora writes a real file)")
+        if not path.is_file():
+            raise UsageError(f"missing {path} (--build-corpora writes it)")
+    # the size is a fast reject; the content hash catches an edit that keeps the size
+    if files[0].stat().st_size != source.stat().st_size or eat.sha256_of(files[0]) != eat.sha256_of(source):
+        raise UsageError(f"{files[0]} is not a copy of {source} (--build-corpora writes it again)")
+    return files
+
+
+def make_sandbox(work: Path, files: list[Path]) -> list[Path]:
+    """Put the files in `work` under their own names (a hard link when possible, else a copy); return the new paths.
+
+    The names are the neutral ones of the stage: they hold no fault id, task id, dataset name, or label.
+    """
+    made: list[Path] = []
+    for source in files:
+        target = work / source.name
+        try:
+            os.link(source, target)
+        except OSError:
+            shutil.copy2(source, target)  # keeps the size and the time a corpus checks
+        made.append(target)
+    return made
+
+
+PATH_KEYS = ("file_path", "path", "notebook_path", "file", "files", "paths", "index")
+GLOB_KEYS = {"Glob": ("pattern",), "Grep": ("glob",)}
+
+
+def _inside(value: str, sandbox: Path) -> bool:
+    if value.startswith("~"):
+        return False
+    stop = next((index for index, char in enumerate(value) if char in "*?[{"), len(value))
+    prefix = value[:stop]
+    roots = {os.path.normpath(str(sandbox)), os.path.normpath(os.path.realpath(sandbox))}
+    base = prefix if os.path.isabs(prefix) else os.path.join(str(sandbox), prefix)
+    joined = os.path.normpath(base)
+    return any(joined == root or joined.startswith(root + os.sep) for root in roots)
+
+
+def outside_paths(name: str, arguments: object, sandbox: Path) -> list[str]:
+    """The path arguments of one tool call that name something outside the sandbox directory.
+
+    A relative path counts from the sandbox (the session's working directory); a glob counts by its literal prefix.
+    """
+    if not isinstance(arguments, dict):
+        return []
+    keys = PATH_KEYS + GLOB_KEYS.get(name, ())
+    found: list[str] = []
+    for key in keys:
+        value = arguments.get(key)
+        for item in value if isinstance(value, list) else [value]:
+            if isinstance(item, str) and item and not _inside(item, sandbox):
+                found.append(item)
+    return found
+
+
+def outside_call_count(state: "StreamState", sandbox: Path) -> int:
+    """How many tool calls named at least one path outside the sandbox; a call with two such paths counts once."""
+    return sum(
+        1 for i in state.tool_use_order if outside_paths(state.tool_uses.get(i, ""), state.tool_inputs.get(i), sandbox)
+    )
 
 
 # ---------------------------------------------------------------------------------------------
@@ -260,7 +420,9 @@ class StreamState:
         self.turn_ids: list[object] = []
         self.tool_uses: dict[str, str] = {}
         self.tool_use_order: list[str] = []
+        self.tool_inputs: dict[str, object] = {}
         self.results: list[tuple[str, list[str]]] = []  # (tool name, text blocks)
+        self.result_inputs: list[object] = []  # the input of the call each result answers
         self.result_times: list[float | None] = []  # seconds from session start at which each result was read
         self.init_tools: list[str] | None = None
         self.init_model: str | None = None
@@ -296,6 +458,7 @@ class StreamState:
                     if block["id"] not in self.tool_uses:
                         self.tool_use_order.append(block["id"])
                     self.tool_uses[block["id"]] = str(block.get("name", ""))
+                    self.tool_inputs[block["id"]] = block.get("input")
                 elif block.get("type") == "text" and isinstance(block.get("text"), str):
                     self.assistant_text = block["text"]
         elif kind == "user" and isinstance(event.get("message"), dict):
@@ -303,6 +466,7 @@ class StreamState:
                 if block.get("type") == "tool_result":
                     name = self.tool_uses.get(str(block.get("tool_use_id")), "")
                     self.results.append((name, result_texts(block.get("content"))))
+                    self.result_inputs.append(self.tool_inputs.get(str(block.get("tool_use_id"))))
                     self.result_times.append(at)
         elif kind == "result":
             self.result = event
@@ -325,10 +489,40 @@ def compact_rows(text: str) -> list[tuple[str, int]]:
     return rows
 
 
-def result_lines(arm: str, data_name: str, name: str, texts: list[str]) -> set[int]:
+BUILTIN_ROW = re.compile(r"^\s*(\d+)[:\t\u2192]")
+
+
+def builtin_source_is_data(arguments: object, data_name: str) -> bool:
+    """Whether a built-in call's path arguments can be the session's log.
+
+    False only when the call names paths and none of them is the log (by file name): a Read of another file
+    returns that file's numbered lines, which are not lines of the log. A call with no path argument reads the
+    working directory, which holds the log.
+    """
+    if not isinstance(arguments, dict):
+        return True
+    named: list[str] = []
+    for key in PATH_KEYS:
+        value = arguments.get(key)
+        for item in value if isinstance(value, list) else [value]:
+            if isinstance(item, str) and item:
+                named.append(item)
+    return not named or any(os.path.basename(item.rstrip("/")) == data_name for item in named)
+
+
+def result_lines(arm: str, data_name: str, name: str, texts: list[str], arguments: object = None) -> set[int]:
     """Line numbers of the data file that one tool result of the arm's tools carries."""
     found: set[int] = set()
-    if arm in NESSO_ARMS:
+    if name in BUILTIN_TOOLS and arm in BUILTIN_ARMS:
+        if not builtin_source_is_data(arguments, data_name):
+            return found
+        # Best effort: numbered rows (N:text of a content-mode Grep, N<tab>text or N->text of Read).
+        for text in texts:
+            for raw in text.split("\n"):
+                match = BUILTIN_ROW.match(raw)
+                if match and int(match.group(1)) >= 1:
+                    found.add(int(match.group(1)))
+    elif arm in NESSO_SERVER_ARMS:
         blocks = [part for text in texts for part in [text, *text.split("\n")]]
         rows = eat.rows_of(blocks) + [row for text in texts for row in compact_rows(text)]
         for source, line in rows:
@@ -343,18 +537,21 @@ def result_lines(arm: str, data_name: str, name: str, texts: list[str]) -> set[i
     return found
 
 
-def returned_lines(arm: str, data_name: str, results: list[tuple[str, list[str]]]) -> set[int]:
+def returned_lines(
+    arm: str, data_name: str, results: list[tuple[str, list[str]]], inputs: list[object] | None = None
+) -> set[int]:
     """Line numbers of the data file that tool results of the arm's tools carry."""
     found: set[int] = set()
-    for name, texts in results:
-        found |= result_lines(arm, data_name, name, texts)
+    arguments = inputs if inputs is not None else [None] * len(results)
+    for (name, texts), given in zip(results, arguments):
+        found |= result_lines(arm, data_name, name, texts, given)
     return found
 
 
 def first_hit_seconds(arm: str, data_name: str, state: StreamState, relevant: set[int]) -> float | None:
     """Seconds from the session's start to the first tool result that carries a relevant line, else None."""
-    for (name, texts), at in zip(state.results, state.result_times):
-        if at is not None and result_lines(arm, data_name, name, texts) & relevant:
+    for (name, texts), at, given in zip(state.results, state.result_times, state.result_inputs):
+        if at is not None and result_lines(arm, data_name, name, texts, given) & relevant:
             return round(at, 3)
     return None
 
@@ -388,9 +585,26 @@ def cited_lines(text: str | None) -> tuple[list[int], bool, bool]:
     return ordered[:MAX_CITED], True, len(ordered) > MAX_CITED
 
 
+def tool_prefix(arm: str) -> str:
+    """The prefix of the arm's MCP tool names; the builtin arm has no server, so its prefix is the generic one."""
+    return f"mcp__{SERVER_NAMES[arm] or ''}__"
+
+
+def is_builtin_call(name: str) -> bool:
+    """A call of a tool that no MCP server provides (Claude Code's own tools)."""
+    return not name.startswith("mcp__")
+
+
+def expected_tool(arm: str, name: str) -> bool:
+    server = SERVER_NAMES[arm]
+    if server is not None and name.startswith(f"mcp__{server}__"):
+        return True
+    return arm in BUILTIN_ARMS and name in BUILTIN_TOOLS
+
+
 def tool_counts(state: StreamState, arm: str) -> dict[str, int]:
-    """How many calls of each tool of the arm's server the session made, by the tool's own name."""
-    prefix = f"mcp__{SERVER_NAMES[arm]}__"
+    """How many calls of each tool the session made, by the tool's own name (the arm's server prefix removed)."""
+    prefix = tool_prefix(arm)
     counts: dict[str, int] = {}
     for name in state.tool_uses.values():
         key = name[len(prefix) :] if name.startswith(prefix) else name
@@ -399,7 +613,7 @@ def tool_counts(state: StreamState, arm: str) -> dict[str, int]:
 
 
 def first_tool(state: StreamState, arm: str) -> str | None:
-    prefix = f"mcp__{SERVER_NAMES[arm]}__"
+    prefix = tool_prefix(arm)
     for identifier in state.tool_use_order:
         name = state.tool_uses.get(identifier, "")
         return name[len(prefix) :] if name.startswith(prefix) else name
@@ -457,17 +671,30 @@ def models_of(state: StreamState) -> list[str]:
 
 
 def run_record(
-    arm: str, state: StreamState, stop: str, wall: float, relevant: set[int], data_name: str, exit_code: int | None
+    arm: str,
+    state: StreamState,
+    stop: str,
+    wall: float,
+    relevant: set[int],
+    data_name: str,
+    exit_code: int | None,
+    sandbox: Path | None = None,
 ) -> dict:
-    """The report entry of one session."""
+    """The report entry of one session.
+
+    tool_calls counts every tool call, MCP and built-in alike; builtin_calls and mcp_calls split it.
+    """
     text = state.result.get("result") if state.result and isinstance(state.result.get("result"), str) else None
     if text is None and stop == "turn_budget":
         text = state.assistant_text
     cited, parsed, over = cited_lines(text)
     position = next((place for place, line in enumerate(cited, start=1) if line in relevant), None)
-    returned = returned_lines(arm, data_name, state.results)
-    prefix = f"mcp__{SERVER_NAMES[arm]}__"
+    returned = returned_lines(arm, data_name, state.results, state.result_inputs)
     result = state.result or {}
+    builtin_names = [name for name in state.tool_uses.values() if is_builtin_call(name)]
+    outside = 0
+    if arm in BUILTIN_ARMS and sandbox is not None:
+        outside = outside_call_count(state, sandbox)
     tokens, tokens_source = tokens_of(state)
     turns = result.get("num_turns")
     return {
@@ -477,11 +704,17 @@ def run_record(
         "cited_over_limit": over,
         "cited_parsed": parsed,
         "exit_code": exit_code,
+        "builtin_calls": len(builtin_names),
+        "builtin_counts": {name: builtin_names.count(name) for name in sorted(set(builtin_names))},
+        "fell_back": len(builtin_names) > 0 if arm == "nesso-builtin" else None,
         "first_hit_seconds": first_hit_seconds(arm, data_name, state, relevant),
         "first_tool": first_tool(state, arm),
         "is_error": bool(result.get("is_error")) if state.result else None,
+        "mcp_calls": len(state.tool_uses) - len(builtin_names),
         "models": models_of(state),
         "num_turns": turns if type(turns) is int else None,
+        "outside_sandbox": outside > 0 if arm in BUILTIN_ARMS and sandbox is not None else None,
+        "outside_sandbox_calls": outside if arm in BUILTIN_ARMS and sandbox is not None else None,
         "returned_distinct_lines": len(returned),
         "returned_hit": bool(returned & relevant),
         "stop": stop,
@@ -493,7 +726,7 @@ def run_record(
         "tool_result_bytes": len("\n".join("\n".join(texts) for _, texts in state.results).encode("utf-8"))
         if state.results
         else 0,
-        "unexpected_tools": sorted(tool for tool in (state.init_tools or []) if not tool.startswith(prefix)),
+        "unexpected_tools": sorted(tool for tool in (state.init_tools or []) if not expected_tool(arm, tool)),
         "wall_seconds": round(wall, 1),
     }
 
@@ -713,6 +946,9 @@ def arm_summary(runs: list[dict]) -> dict:
         "median_tool_result_bytes": medians([run["tool_result_bytes"] for run in runs]),
         "median_wall_seconds": round(statistics.median([run["wall_seconds"] for run in runs]), 1) if runs else 0,
         # Reports written before the tool counts existed have no "tool_counts" or "first_tool": they count as none.
+        "builtin_calls": sum(run.get("builtin_calls", 0) for run in runs),
+        "mcp_calls": sum(run.get("mcp_calls", run["tool_calls"]) for run in runs),
+        "outside_sandbox_runs": sum(1 for run in runs if run.get("outside_sandbox")),
         "overview_calls": sum(run.get("tool_counts", {}).get("overview", 0) for run in runs),
         "overview_first_runs": sum(1 for run in runs if run.get("first_tool") == "overview"),
         "overview_runs": sum(1 for run in runs if run.get("tool_counts", {}).get("overview", 0) > 0),
@@ -728,6 +964,21 @@ def _mean(values: list[int]) -> int | float:
     return int(average) if average == int(average) else average
 
 
+def fallback_fields(group: list[dict]) -> dict:
+    """Fallback counts of sessions of an arm that can fall back; empty for the other arms.
+
+    The share is sessions with fell_back over sessions (rounded to 3 decimals).
+    """
+    if not any(run.get("fell_back") is not None for run in group):
+        return {}
+    fell = sum(1 for run in group if run.get("fell_back"))
+    return {
+        "fallback_share": round(fell / len(group), 3) if group else 0,
+        "fell_back_sessions": fell,
+        "sessions": len(group),
+    }
+
+
 def repeat_totals(runs: list[dict]) -> list[dict]:
     """Per-repeat sums across tasks: found (cited a relevant line), tool calls, and tokens; and the first-hit count and median."""
     by_repeat: dict[int, list[dict]] = {}
@@ -739,6 +990,7 @@ def repeat_totals(runs: list[dict]) -> list[dict]:
         tokens = [run["tokens"] for run in group if run["tokens"] is not None]
         rows.append(
             {
+                **fallback_fields(group),
                 "calls": sum(run["tool_calls"] for run in group),
                 "first_hit_runs": len(first_hits(group)),
                 "found": sum(1 for run in group if run["cited_hit"]),
@@ -773,6 +1025,7 @@ def arm_repeat_stats(runs: list[dict]) -> dict:
         }
 
     stats: dict = {"repeats": rows}
+    stats.update(fallback_fields(runs))
     stats.update(spread("calls", "calls"))
     stats.update(spread("found", "found"))
     stats.update(spread("input_total_tokens", "input_total_tokens"))
@@ -828,6 +1081,22 @@ def render_markdown(report: dict) -> str:
         input_span = f"{row['mean_input_total_tokens']} ({row['min_input_total_tokens']}-{row['max_input_total_tokens']})"
         output_span = f"{row['mean_output_tokens']} ({row['min_output_tokens']}-{row['max_output_tokens']})"
         lines.append(f"| {arm} | {found} | {first_runs} | {first_median} | {found_span} | {calls_span} | {input_span} | {output_span} |")
+    builtin_arms = [arm for arm in report["arms"] if arm in BUILTIN_ARMS]
+    if builtin_arms:
+        lines += [
+            "",
+            "| arm | sessions | fell back | fallback share by repeat | built-in calls | MCP calls | outside sandbox |",
+            "| --- | ---: | ---: | --- | ---: | ---: | ---: |",
+        ]
+        for arm in builtin_arms:
+            row = report["summary"][arm]
+            if "fell_back_sessions" in row:
+                fell, share = str(row["fell_back_sessions"]), ", ".join(str(item["fallback_share"]) for item in row["repeats"])
+            else:
+                fell, share = "n/a", "n/a"
+            lines.append(
+                f"| {arm} | {row['runs']} | {fell} | {share} | {row['builtin_calls']} | {row['mcp_calls']} | {row['outside_sandbox_runs']} |"
+            )
     lines += ["", report["nondeterminism"], "", f"Development-only, report-only run of the {report['split']} split; not a published result.", ""]
     return "\n".join(lines)
 
@@ -840,7 +1109,9 @@ def run(args: argparse.Namespace) -> tuple[dict, bool]:
     arms = [arm for arm in ARMS if arm in (args.arm or DEFAULT_ARMS)]
     entries, inputs = prepare(args)
     claude = resolve_executable(args.claude, "CLAUDE_BINARY", "claude binary")
-    nesso = resolve_executable(args.binary, "NESSO_BINARY", "nesso binary") if any(arm in NESSO_ARMS for arm in arms) else None
+    builtin = [arm for arm in arms if arm in BUILTIN_ARMS]
+    needs_nesso = any(arm in NESSO_SERVER_ARMS for arm in arms) or (bool(builtin) and args.build_corpora)
+    nesso = resolve_executable(args.binary, "NESSO_BINARY", "nesso binary") if needs_nesso else None
     index_seconds: dict[str, dict[str, float]] = {}
     if any(arm in NESSO_ARMS for arm in arms):
         wanted = {eat.CORPUS_NAMES[entry["task"]["dataset"]]: entry["task"]["dataset"] for entry in entries}
@@ -850,6 +1121,16 @@ def run(args: argparse.Namespace) -> tuple[dict, bool]:
         for name in sorted(wanted):
             if not (args.data_dir / name).is_file():
                 raise UsageError(f"missing corpus {args.data_dir / name} (--build-corpora writes it)")
+    stages: dict[str, list[Path]] = {}
+    if builtin:
+        datasets = {entry["task"]["dataset"]: entry["data_file"] for entry in entries}
+        if args.build_corpora:
+            assert nesso is not None
+            index_seconds["nesso-builtin"] = build_sandbox_stages(
+                nesso, args.data_dir, datasets, args.model_dir, args.index_timeout, CLOCK
+            )
+        stages = {dataset: stage_files(args.data_dir, dataset, path) for dataset, path in datasets.items()}
+    args.stages = stages
     version = claude_version(claude)
     if "xerj" not in arms:
         return run_sessions(args, arms, entries, inputs, nesso, claude, version, None, index_seconds)
@@ -907,16 +1188,26 @@ def run_sessions(
             runs: list[dict] = []
             index = xe.INDEX_NAMES[task["dataset"]]
             named = corpus if arm in NESSO_ARMS else index if arm == "xerj" else None
-            prompt = prompt_for(arm, entry["query"], data_file, task["dataset"], named)
+            prompt = prompt_for(arm, entry["query"], data_file, task["dataset"], named)  # built-in arms: redone per session
             for repeat in range(1, args.repeat + 1):
                 with tempfile.TemporaryDirectory(prefix="eval-agent-llm-cwd-") as work, tempfile.TemporaryDirectory(
                     prefix="eval-agent-llm-cfg-"
                 ) as config_dir:
-                    config_path = Path(config_dir) / "mcp.json"
-                    config_path.write_text(json.dumps(mcp_config(arm, nesso, args.model_dir, data_file, node.url if node else None, index, args.nesso_format)), encoding="utf-8")
-                    argv = claude_argv(claude, args.model, prompt, config_path, arm)
+                    session_file, session_prompt, sandbox = data_file, prompt, None
+                    if arm in BUILTIN_ARMS:
+                        # The session sees only a copy of the dataset file and its corpus; the prompt and the server name the copy.
+                        sandbox = Path(os.path.realpath(work))
+                        session_file = make_sandbox(sandbox, args.stages[task["dataset"]])[0]
+                        session_prompt = prompt_for(arm, entry["query"], session_file, task["dataset"], None)
+                    config = mcp_config(arm, nesso, args.model_dir, session_file, node.url if node else None, index, args.nesso_format)
+                    config_path = None
+                    if config is not None:
+                        config_path = Path(config_dir) / "mcp.json"
+                        config_path.write_text(json.dumps(config), encoding="utf-8")
+                    deny = [args.data_dir.resolve(), ROOT] if arm in BUILTIN_ARMS else None
+                    argv = claude_argv(claude, args.model, session_prompt, config_path, arm, deny)
                     state, stop, wall, code, raw = run_session(argv, Path(work), args.session_timeout, args.max_turns)
-                record = run_record(arm, state, stop, wall, entry["relevant"], data_file.name, code)
+                record = run_record(arm, state, stop, wall, entry["relevant"], session_file.name, code, sandbox)
                 record["repeat"] = repeat
                 runs.append(record)
                 any_error = any_error or stop not in STOPS_OK or bool(record["is_error"])
@@ -973,7 +1264,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--model-dir", help="Passed to `nesso mcp --model-dir` and `nesso index --model-dir`")
     parser.add_argument("--model", default=DEFAULT_MODEL, help=f"Model alias or name for --model (default: {DEFAULT_MODEL})")
     parser.add_argument("--split", choices=eat.SPLITS, default=eat.DEFAULT_SPLIT, help="Tasks to run (default: dev; test is read at release only)")
-    parser.add_argument("--arm", action="append", choices=ARMS, help="Arm to run; repeatable (default: nesso and grep; nesso-overview is the nesso arm told to call overview first; xerj is the lexical xerj search tool)")
+    parser.add_argument("--arm", action="append", choices=ARMS, help="Arm to run; repeatable (default: nesso and grep; nesso-overview is the nesso arm told to call overview first; xerj is the lexical xerj search tool; nesso-builtin is the nesso tools plus Read, Grep, and Glob; builtin is Read, Grep, and Glob alone)")
     parser.add_argument("--task", action="append", metavar="ID", help="Run only this task; repeatable")
     parser.add_argument("--repeat", "--repeats", type=int, default=1, metavar="N", help="Independent sessions per task and arm (default: 1); --repeats is a synonym")
     parser.add_argument("--max-turns", type=int, default=DEFAULT_MAX_TURNS, help=f"Assistant turns allowed per session (default: {DEFAULT_MAX_TURNS})")
