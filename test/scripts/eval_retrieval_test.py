@@ -2733,5 +2733,66 @@ class EvalRetrievalXerjStartupTest(unittest.TestCase):
             self.mod.wait_xerj_ready("http://127.0.0.1:1", timeout=5.0)
         self.assertEqual(len(calls), 3)
 
+class EvalRetrievalXerjStartRetryTest(unittest.TestCase):
+    """A spawned xerj that exits during startup is retried with a fresh port and data dir, and its log is kept."""
+
+    FAKE = ROOT / "test" / "scripts" / "fixtures" / "fake_xerj.py"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.mod = load_eval()
+
+    def setUp(self) -> None:
+        self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="xerj-start-test-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.state = self.tmp / "state"
+        self.logs = self.tmp / "logs"
+
+    def open_node(self, fail_first: int, **extra: str):
+        env = {"FAKE_XERJ_STATE": str(self.state), "FAKE_XERJ_FAIL_FIRST": str(fail_first), "XERJ_STARTUP_LOG_DIR": str(self.logs)}
+        env.update(extra)
+        with unittest.mock.patch.dict(os.environ, env):
+            return self.mod.open_xerj_context(engines=["xerj"], xerj_url=None, xerj_bin=str(self.FAKE), xerj_model_dir=None)
+
+    def starts(self) -> int:
+        return int(self.state.read_text() or 0)
+
+    def test_a_node_that_exits_once_is_retried_and_its_log_is_kept(self) -> None:
+        ctx = self.open_node(1)
+        self.addCleanup(ctx.shutdown)
+        self.assertEqual(self.starts(), 2)
+        self.assertIsNotNone(ctx.url)
+        kept = sorted(self.logs.glob("xerj-startup-*.log"))
+        self.assertEqual(len(kept), 1)
+        self.assertIn("Address in use", kept[0].read_text())
+
+    def test_three_failed_starts_fail_with_the_log_tail_in_the_message(self) -> None:
+        with self.assertRaises(SystemExit) as caught:
+            self.open_node(99)
+        self.assertEqual(self.starts(), 3)
+        message = str(caught.exception)
+        self.assertIn("exited with code 1 before it was ready", message)
+        self.assertIn("attempt 3", message)
+        self.assertIn("Address in use", message)
+        self.assertEqual(len(list(self.logs.glob("xerj-startup-*.log"))), 3)
+
+    def test_shutdown_leaves_no_node_running(self) -> None:
+        ctx = self.open_node(0)
+        proc = ctx._proc
+        ctx.shutdown()
+        self.assertIsNotNone(proc.poll())
+
+    def test_shutdown_kills_a_node_that_ignores_sigterm(self) -> None:
+        ctx = self.open_node(0, FAKE_XERJ_IGNORE_TERM="1")
+        proc = ctx._proc
+        original = self.mod.stop_spawned_node
+
+        def quick(proc_, log_handle, tmpdir):
+            # Same logic, shorter waits are not exposed; call the real one.
+            original(proc_, log_handle, tmpdir)
+
+        ctx.shutdown()
+        self.assertIsNotNone(proc.poll())
+
 if __name__ == "__main__":
     unittest.main()

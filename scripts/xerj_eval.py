@@ -7,6 +7,11 @@ this module does not import that script. Nothing here talks to the official `xer
 
 from __future__ import annotations
 
+import atexit
+import os
+import shutil
+import signal
+
 import json
 import socket
 import subprocess
@@ -25,6 +30,61 @@ STOP_TIMEOUT = 15.0
 
 class XerjError(Exception):
     """A problem with the node, its binary, or the data: the caller reports it as a usage error."""
+
+
+START_ATTEMPTS = 3
+LOG_TAIL_LINES = 25
+STARTUP_LOG_ENV = "XERJ_STARTUP_LOG_DIR"
+_SPAWNED: list[subprocess.Popen] = []
+
+
+def _signal_group(proc: subprocess.Popen, sig: int) -> None:
+    """Send sig to the process group of a node started with start_new_session, else to the node."""
+    try:
+        os.killpg(proc.pid, sig)
+    except OSError:
+        try:
+            proc.send_signal(sig)
+        except OSError:
+            pass
+
+
+def _stop_spawned_at_exit() -> None:
+    for proc in list(_SPAWNED):
+        if proc.poll() is None:
+            _signal_group(proc, signal.SIGTERM)
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                _signal_group(proc, signal.SIGKILL)
+        _SPAWNED.remove(proc)
+
+
+atexit.register(_stop_spawned_at_exit)
+
+
+def log_tail(log_path: Path, lines: int = LOG_TAIL_LINES) -> str:
+    try:
+        text = log_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    return chr(10).join(text.splitlines()[-lines:])
+
+
+def keep_startup_log(log_path: Path, attempt: int) -> Path | None:
+    """Copy a failed node's log to XERJ_STARTUP_LOG_DIR (the results logs folder when the runner sets it)."""
+    directory = os.environ.get(STARTUP_LOG_ENV)
+    if not directory:
+        return None
+    try:
+        target_dir = Path(directory)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        stamp = time.strftime("%Y%m%dT%H%M%S")
+        target = target_dir / f"xerj-startup-{stamp}-{os.getpid()}-attempt{attempt}.log"
+        shutil.copyfile(log_path, target)
+        return target
+    except OSError:
+        return None
 
 
 def lexical_mappings() -> dict:
@@ -178,39 +238,60 @@ class XerjNode:
             wait_ready(self.url, timeout=10.0)
             return self.url
         assert self.binary is not None
-        self._tmp = tempfile.TemporaryDirectory(prefix="nesso-xerj-agent-")
-        root = Path(self._tmp.name)
-        (root / "data").mkdir()
-        port = reserve_port()
-        self._log = (root / "xerj.log").open("w", encoding="utf-8")
-        try:
-            self._proc = subprocess.Popen(
-                [self.binary, "--insecure", "--data-dir", str(root / "data"), "--port", str(port)],
-                stdin=subprocess.DEVNULL,
-                stdout=self._log,
-                stderr=subprocess.STDOUT,
-                text=True,
-            )
-        except OSError as exc:
-            self.stop()
-            raise XerjError(f"failed to start xerj: {exc}") from exc
-        self.url = f"http://127.0.0.1:{port}"
-        try:
-            wait_ready(self.url, proc=self._proc)
-        except XerjError:
-            self.stop()
-            raise
-        return self.url
+        failures: list[str] = []
+        for attempt in range(1, START_ATTEMPTS + 1):
+            # Every attempt gets a fresh temp dir (fresh data dir) and a fresh port triple.
+            self._tmp = tempfile.TemporaryDirectory(prefix="nesso-xerj-agent-")
+            root = Path(self._tmp.name)
+            (root / "data").mkdir()
+            port = reserve_port()
+            log_path = root / "xerj.log"
+            self._log = log_path.open("w", encoding="utf-8")
+            try:
+                self._proc = subprocess.Popen(
+                    [self.binary, "--insecure", "--data-dir", str(root / "data"), "--port", str(port)],
+                    stdin=subprocess.DEVNULL,
+                    stdout=self._log,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    start_new_session=True,
+                )
+            except OSError as exc:
+                self.stop()
+                raise XerjError(f"failed to start xerj: {exc}") from exc
+            _SPAWNED.append(self._proc)
+            self.url = f"http://127.0.0.1:{port}"
+            try:
+                wait_ready(self.url, proc=self._proc)
+            except XerjError as exc:
+                # Keep the node's log before the temp dir goes: it says why the node stopped.
+                kept = keep_startup_log(log_path, attempt)
+                tail = log_tail(log_path)
+                self.stop()
+                self.url = None
+                failures.append(f"attempt {attempt}: {exc}" + (f" (node log kept at {kept})" if kept else ""))
+                if tail:
+                    failures.append("last lines of the xerj log:" + chr(10) + tail)
+                if attempt == START_ATTEMPTS:
+                    raise XerjError(chr(10).join(failures)) from exc
+                continue
+            return self.url
+        raise XerjError(chr(10).join(failures) or "xerj did not start")
 
     def stop(self) -> None:
         proc, self._proc = self._proc, None
         if proc is not None and proc.poll() is None:
-            proc.terminate()
+            _signal_group(proc, signal.SIGTERM)
             try:
                 proc.wait(timeout=STOP_TIMEOUT)
             except subprocess.TimeoutExpired:
-                proc.kill()
+                _signal_group(proc, signal.SIGKILL)
                 proc.wait(timeout=STOP_TIMEOUT)
+        elif proc is not None:
+            # The node itself exited; anything it started in its group is stopped too.
+            _signal_group(proc, signal.SIGKILL)
+        if proc is not None and proc in _SPAWNED:
+            _SPAWNED.remove(proc)
         if self._log is not None:
             self._log.close()
             self._log = None

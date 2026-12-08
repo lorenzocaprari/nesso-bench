@@ -618,6 +618,8 @@ def print_findings(findings: dict[str, list[str]]) -> None:
 def child_env(cfg: Config) -> dict[str, str]:
     env = {key: value for key, value in os.environ.items() if not key.startswith("NESSO_") or key == GNU_TIME_ENV}
     env["PYTHONHASHSEED"] = "0"
+    # A xerj node that fails to start leaves its log here, next to the phase logs.
+    env.setdefault("XERJ_STARTUP_LOG_DIR", str(cfg.out / "logs"))
     scorecard().nesso_env(env, Path(cfg.binary), Path(cfg.model_dir), None)
     if cfg.xerj_bin:
         env["PATH"] = f"{Path(cfg.xerj_bin).parent}:{env['PATH']}"
