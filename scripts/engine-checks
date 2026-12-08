@@ -1,0 +1,894 @@
+#!/usr/bin/env python3
+"""Three small one-off checks per engine: network use, determinism, and install friction.
+
+Engines: nesso, ripgrep, and xerj (the lexical node, as scripts/eval-retrieval spawns it). The engine
+adapters are the ones in scripts/eval-retrieval, loaded with importlib. Only the dev split of one committed
+2k query file is used; --split accepts nothing else, and a row marked test, heldout, or multiline is never
+selected. Nothing here talks to a language model.
+
+  network      Runs a fixed workload (build the index if the engine has one, answer the dev queries) in a
+               worker process and observes the whole process tree. Two separate booleans:
+               loopback_listener (the tree held a listening TCP socket; xerj's local node does) and
+               outbound_connection (the tree connected or sent to a non-loopback address). With strace on
+               PATH the calls connect, bind, listen, sendto, and sendmsg are traced; otherwise /proc is
+               sampled, which can miss a socket that opens and closes between two samples. A sandbox that
+               cannot observe gives "not measured", never false.
+  determinism  Runs the same dev queries twice, each from a fresh index, and compares the ranked lines
+               (top 10 per query) of the two runs. nesso's raw search output is compared byte for byte too.
+  install      Commands, bytes downloaded, bytes installed, and seconds from a clean container to a first
+               answer, measured inside a container (docker, else podman) from a --container-image. Without
+               a runtime or an image every field is "not measured". installed_bytes_local is the size of an
+               already installed copy (--install-dir ENGINE=PATH) and is not a clean-install figure.
+
+--out DIR writes engine-checks.json (sorted keys, no timestamps, no paths). The numbers are development-only
+and carry no verdict. A check that cannot run reports "not measured" with a reason; the exit code stays 0.
+The dev log is read from --log (fetch it with scripts/fetch-loghub); this script never downloads it.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import importlib.machinery
+import importlib.util
+import ipaddress
+import json
+import os
+import re
+import secrets
+import shlex
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+EVAL_RETRIEVAL = ROOT / "scripts" / "eval-retrieval"
+SCHEMA_VERSION = 1
+NOT_MEASURED = "not measured"
+ENGINES = ("nesso", "ripgrep", "xerj")
+SPLIT = "dev"
+DEFAULT_DATASET = "hdfs-2k"
+OUT_NAME = "engine-checks.json"
+CHECK_PREFIX = "nesso-bench-check "
+NET_TABLES = ("tcp", "tcp6", "udp", "udp6")
+TCP_LISTEN = "0A"
+DEFAULT_INTERVAL = 0.02
+DEFAULT_WORKER_TIMEOUT = 1800.0
+DEFAULT_CONTAINER_TIMEOUT = 3600.0
+STRACE_CALLS = "connect,bind,listen,sendto,sendmsg,sendmmsg"
+
+NOTES = {
+    "network": (
+        "loopback_listener: the process tree held a listening TCP socket (a local node listens on a loopback "
+        "port; that is not an external connection). outbound_connection: the tree attempted a connection or sent "
+        "a datagram to a non-loopback address. method strace records every traced call; method proc-sampling polls "
+        "/proc/<pid>/net and the socket inodes under /proc/<pid>/fd, and sampling can miss short-lived sockets. "
+        "'not measured' means this host could not observe, which is not the same as false."
+    ),
+    "determinism": (
+        "Two runs of the same dev queries, each from a fresh index. identical_rankings compares the top-10 ranked "
+        "lines per query; differing_queries counts the queries whose lists differ. identical_bytes (nesso only) "
+        "compares the concatenated raw search output of the two runs."
+    ),
+    "install": (
+        "Measured inside a fresh container from the given image: steps is the number of commands from the clean "
+        "container to a first answer (the list is in step_names), download_bytes is the network receive "
+        "counter delta over the install step only, installed_bytes is the size of the install directory, "
+        "seconds_to_first_answer runs from the first command to the answer. installed_bytes_local is the size of "
+        "an already installed copy given with --install-dir; it is not a clean-install figure."
+    ),
+}
+
+
+def load_eval():
+    loader = importlib.machinery.SourceFileLoader("eval_retrieval", str(EVAL_RETRIEVAL))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    if spec is None:
+        raise SystemExit(f"error: cannot load {EVAL_RETRIEVAL.name}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[loader.name] = module
+    loader.exec_module(module)
+    return module
+
+
+# --- reasons and paths -------------------------------------------------------------------------------------
+
+
+ABS_PATH = re.compile(r"(?<![\w.:/-])/(?:[\w.@+=-]+/)*[\w.@+=-]*")
+
+
+def scrub(text: str) -> str:
+    """One short line with every absolute path replaced, so reasons never leak where a run happened."""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    line = lines[-1] if lines else ""
+    return ABS_PATH.sub("<path>", line)[:300]
+
+
+# --- queries (dev only) ------------------------------------------------------------------------------------
+
+
+def load_dev_queries(mod, path: Path, limit: int | None) -> list:
+    """The dev queries of a query file, chosen as scripts/eval-retrieval's --split dev chooses them."""
+    queries = mod.select_split(mod.load_queries(path), SPLIT, path)
+    queries = [query for query in queries if query.split == SPLIT]
+    if not queries:
+        raise SystemExit(f"error: no {SPLIT} queries in {path.name}")
+    return queries[:limit] if limit else queries
+
+
+def sha256_file(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+# --- the worker: one engine, one fresh index, the dev queries ----------------------------------------------
+
+
+def worker_main(args: argparse.Namespace) -> int:
+    mod = load_eval()
+    queries = load_dev_queries(mod, args.queries, args.max_queries)
+    lines = mod.read_log_lines(args.log)
+    raw: list[bytes] = []
+    original = mod.run_command
+
+    def capturing(command, *, label, **kwargs):
+        if not label.startswith("nesso search"):
+            return original(command, label=label, **kwargs)
+        completed = original(command, label=label, capture_bytes=True, **kwargs)
+        raw.append(completed.stdout_bytes)
+        return completed
+
+    mod.run_command = capturing
+    ctx = None
+    with tempfile.TemporaryDirectory(prefix="engine-checks-") as tmp:
+        workdir = Path(tmp)
+        try:
+            if args.worker == "nesso":
+                engine = mod.NessoEngine(
+                    binary=mod.resolve_binary(args.binary),
+                    model_dir=mod.resolve_model_dir(args.model_dir),
+                    corpus=workdir / "checks.nesso",
+                )
+            elif args.worker == "ripgrep":
+                engine = mod.RipgrepEngine()
+            else:
+                ctx = mod.open_xerj_context(
+                    engines=["xerj"], xerj_url=None, xerj_bin=args.xerj_bin, xerj_model_dir=None
+                )
+                engine = mod.make_xerj_engine(ctx, neural=False)
+            ok, reason = engine.availability()
+            if not ok:
+                raise SystemExit(f"error: {engine.name} unavailable: {reason}")
+            engine.prepare(args.log, lines, workdir)
+            rankings = {query.id: engine.rank(query.query, k=mod.K) for query in queries}
+        finally:
+            if ctx is not None:
+                ctx.shutdown()
+    digest = None
+    if args.worker == "nesso":
+        hasher = hashlib.sha256()
+        for data in raw:
+            hasher.update(f"{len(data)}:".encode())
+            hasher.update(data)
+        digest = hasher.hexdigest()
+    print(json.dumps({"rankings": rankings, "raw_sha256": digest}, sort_keys=True))
+    return 0
+
+
+def worker_argv(engine: str, args: argparse.Namespace) -> list[str]:
+    argv = [
+        sys.executable,
+        str(Path(__file__).resolve()),
+        "--worker",
+        engine,
+        "--queries",
+        str(args.queries),
+        "--log",
+        str(args.log),
+    ]
+    for flag, value in (
+        ("--max-queries", args.max_queries),
+        ("--binary", args.binary),
+        ("--model-dir", args.model_dir),
+        ("--xerj-bin", args.xerj_bin),
+    ):
+        if value is not None:
+            argv.extend([flag, str(value)])
+    return argv
+
+
+# --- network observation -----------------------------------------------------------------------------------
+
+
+@dataclass
+class Observation:
+    returncode: int
+    stdout: str
+    stderr: str
+    method: str  # "strace", "proc-sampling", or NOT_MEASURED
+    loopback_listener: bool | None
+    outbound_connection: bool | None
+    reason: str = ""
+
+
+def _hex_ip(text: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
+    raw = bytes.fromhex(text)
+    if len(raw) == 4:
+        return ipaddress.IPv4Address(raw[::-1])
+    words = [raw[i : i + 4][::-1] for i in range(0, 16, 4)]
+    return ipaddress.IPv6Address(b"".join(words))
+
+
+def parse_net_table(text: str) -> list[dict]:
+    """Rows of /proc/net/{tcp,tcp6,udp,udp6}: remote address, state, and socket inode."""
+    rows: list[dict] = []
+    for line in text.splitlines()[1:]:
+        fields = line.split()
+        if len(fields) < 10:
+            continue
+        try:
+            remote = _hex_ip(fields[2].rsplit(":", 1)[0])
+            local = _hex_ip(fields[1].rsplit(":", 1)[0])
+            rows.append({"local": local, "remote": remote, "state": fields[3], "inode": int(fields[9])})
+        except ValueError:
+            continue
+    return rows
+
+
+def _plain(address) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
+    mapped = getattr(address, "ipv4_mapped", None)
+    return mapped if mapped is not None else address
+
+
+def is_external(address) -> bool:
+    address = _plain(address)
+    return not (address.is_loopback or address.is_unspecified)
+
+
+def classify_rows(tcp_rows: list[dict], udp_rows: list[dict], inodes: set[int]) -> tuple[bool, bool]:
+    """(loopback_listener, outbound_connection) for the sockets of one process tree."""
+    listener = any(row["inode"] in inodes and row["state"] == TCP_LISTEN for row in tcp_rows)
+    outbound = any(
+        row["inode"] in inodes and row["state"] != TCP_LISTEN and is_external(row["remote"])
+        for row in tcp_rows + udp_rows
+    )
+    return listener, outbound
+
+
+def tree_pids(root: int) -> set[int]:
+    parents: dict[int, int] = {}
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
+            continue
+        try:
+            data = Path(f"/proc/{name}/stat").read_text()
+            parents[int(name)] = int(data[data.rindex(")") + 2 :].split()[1])
+        except (OSError, ValueError, IndexError):
+            continue
+    found = {root}
+    grew = True
+    while grew:
+        grew = False
+        for pid, parent in parents.items():
+            if parent in found and pid not in found:
+                found.add(pid)
+                grew = True
+    return found
+
+
+def socket_inodes(pids: set[int]) -> set[int]:
+    inodes: set[int] = set()
+    for pid in pids:
+        try:
+            names = os.listdir(f"/proc/{pid}/fd")
+        except PermissionError:
+            raise
+        except OSError:  # the process exited meanwhile
+            continue
+        for name in names:
+            try:
+                target = os.readlink(f"/proc/{pid}/fd/{name}")
+            except PermissionError:
+                raise
+            except OSError:  # the descriptor closed meanwhile
+                continue
+            match = re.fullmatch(r"socket:\[(\d+)\]", target)
+            if match:
+                inodes.add(int(match.group(1)))
+    return inodes
+
+
+def sample_tree(root: int) -> tuple[bool, bool]:
+    """One look at the tree rooted at root: (loopback_listener, outbound_connection).
+
+    Raises PermissionError when the tree's descriptors or the socket tables cannot be read, so the caller can
+    tell an incomplete look from an empty one. Exit races are not errors.
+    """
+    inodes = socket_inodes(tree_pids(root))
+    if not inodes:
+        return False, False
+    tables: dict[str, list[dict]] = {}
+    for table in NET_TABLES:
+        denied = False
+        for base in (f"/proc/{root}/net", "/proc/self/net"):
+            try:
+                tables[table] = parse_net_table(Path(base, table).read_text())
+                break
+            except PermissionError:
+                denied = True
+            except OSError:  # no such table (for example, IPv6 is off), or the process exited
+                continue
+        else:
+            if denied:
+                raise PermissionError(f"cannot read {table}")
+            tables[table] = []
+    return classify_rows(tables["tcp"] + tables["tcp6"], tables["udp"] + tables["udp6"], inodes)
+
+
+def proc_sampling_works() -> bool:
+    """True when this process can see its own listening socket through /proc."""
+    try:
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            probe.listen(1)
+            return sample_tree(os.getpid())[0]
+    except OSError:
+        return False
+
+
+STRACE_CALL = re.compile(r"^(?:\[pid\s+\d+\]\s+|\d+\s+)?(connect|bind|listen|sendto|sendmsg|sendmmsg)\(")
+STRACE_RESUMED_LISTEN = re.compile(r"^(?:\[pid\s+\d+\]\s+|\d+\s+)?<\.\.\. listen resumed>")
+STRACE_V4 = re.compile(r'inet_addr\("([^"]+)"\)')
+STRACE_V6 = re.compile(r'inet_pton\(AF_INET6, "([^"]+)"')
+
+
+def parse_strace(text: str) -> tuple[bool, bool]:
+    """(loopback_listener, outbound_connection) from `strace -f` output of the traced calls."""
+    listener = outbound = False
+    for line in text.splitlines():
+        if STRACE_RESUMED_LISTEN.match(line):
+            # `strace -f` can split a call into "<unfinished ...>" and "<... resumed>" lines; the return value is on the second.
+            listener = listener or bool(re.search(r"=\s*0\b", line))
+            continue
+        call = STRACE_CALL.match(line)
+        if call is None:
+            continue
+        if call.group(1) == "listen":
+            listener = listener or bool(re.search(r"=\s*0\b", line))
+            continue
+        if call.group(1) == "bind" or "sa_family=AF_INET" not in line:
+            continue
+        for pattern in (STRACE_V4, STRACE_V6):
+            for found in pattern.findall(line):
+                try:
+                    if is_external(ipaddress.ip_address(found)):
+                        outbound = True
+                except ValueError:
+                    continue
+    return listener, outbound
+
+
+def strace_works(strace: str) -> bool:
+    with tempfile.TemporaryDirectory(prefix="engine-checks-") as tmp:
+        try:
+            done = subprocess.run(
+                [strace, "-f", "-qq", "-e", "trace=connect", "-o", str(Path(tmp, "probe")), "--", sys.executable, "-c", "pass"],
+                capture_output=True,
+                check=False,
+                timeout=60,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        return done.returncode == 0
+
+
+def _stop(proc: subprocess.Popen) -> None:
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except OSError:
+        proc.kill()
+    proc.wait()
+
+
+def observe(argv: list[str], *, interval: float, timeout: float, env: dict[str, str] | None = None) -> Observation:
+    """Run argv and watch its whole process tree for listening sockets and non-loopback connections."""
+    strace = shutil.which("strace")
+    method = NOT_MEASURED
+    reason = "no strace on PATH and /proc cannot show this process's own sockets"
+    if strace and strace_works(strace):
+        method = "strace"
+    elif proc_sampling_works():
+        method = "proc-sampling"
+    elif strace:
+        reason = "strace cannot attach and /proc cannot show this process's own sockets"
+    with tempfile.TemporaryDirectory(prefix="engine-checks-") as tmp:
+        trace = Path(tmp, "strace.log")
+        command = list(argv)
+        if method == "strace":
+            command = [strace or "strace", "-f", "-qq", "-s", "16", "-e", f"trace={STRACE_CALLS}", "-o", str(trace), "--", *argv]
+        with Path(tmp, "out").open("w+") as out, Path(tmp, "err").open("w+") as err:
+            proc = subprocess.Popen(command, stdout=out, stderr=err, text=True, env=env, start_new_session=True)
+            listener = outbound = False
+            looked = False  # a sample came back at least once
+            denied = False  # a sample was refused permission
+            deadline = time.monotonic() + timeout
+            timed_out = False
+            while True:
+                if method == "proc-sampling":
+                    try:
+                        found = sample_tree(proc.pid)
+                    except PermissionError:  # also raised for a moment while a process is being replaced by exec
+                        denied = True
+                        found = (False, False)
+                    except OSError:  # the process exited between two looks
+                        looked = True
+                        found = (False, False)
+                    else:
+                        looked = True
+                    listener, outbound = listener or found[0], outbound or found[1]
+                if proc.poll() is not None:
+                    break
+                if time.monotonic() > deadline:
+                    timed_out = True
+                    _stop(proc)
+                    break
+                time.sleep(interval if method == "proc-sampling" else 0.05)
+            out.seek(0)
+            err.seek(0)
+            stdout, stderr = out.read(), err.read()
+        if method == "strace":
+            listener, outbound = parse_strace(trace.read_text(errors="replace") if trace.exists() else "")
+    if timed_out:
+        stderr += "\nworkload timed out"
+    if denied and not looked:
+        method, reason = NOT_MEASURED, "the engine's process tree could not be read"
+    if method == NOT_MEASURED:
+        return Observation(proc.returncode, stdout, stderr, method, None, None, reason)
+    return Observation(proc.returncode, stdout, stderr, method, listener, outbound)
+
+
+# --- network and determinism per engine --------------------------------------------------------------------
+
+
+def parse_worker(stdout: str) -> dict:
+    payload = json.loads(stdout.strip().splitlines()[-1])
+    if not isinstance(payload, dict) or not isinstance(payload.get("rankings"), dict):
+        raise ValueError("worker output has no rankings")
+    return payload
+
+
+def run_pass(engine: str, args: argparse.Namespace) -> tuple[Observation | None, dict | None, str]:
+    """One fresh-index pass in a worker process; (observation, parsed result, failure reason)."""
+    argv = worker_argv(engine, args)
+    done = observe(argv, interval=args.sample_interval, timeout=args.worker_timeout)
+    if done.returncode != 0:
+        return done, None, f"workload failed: {scrub(done.stderr) or 'exit ' + str(done.returncode)}"
+    try:
+        return done, parse_worker(done.stdout), ""
+    except (ValueError, json.JSONDecodeError, IndexError):
+        return done, None, "workload failed: unreadable worker output"
+
+
+def run_plain(engine: str, args: argparse.Namespace) -> tuple[dict | None, str]:
+    try:
+        # Its own session, so a timeout stops the engine the worker started too, as observe does.
+        proc = subprocess.Popen(
+            worker_argv(engine, args),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+    except OSError as exc:
+        return None, f"workload failed: {type(exc).__name__}"
+    try:
+        stdout, stderr = proc.communicate(timeout=args.worker_timeout)
+    except subprocess.TimeoutExpired:
+        _stop(proc)
+        proc.communicate()
+        return None, "workload failed: TimeoutExpired"
+    if proc.returncode != 0:
+        return None, f"workload failed: {scrub(stderr) or 'exit ' + str(proc.returncode)}"
+    try:
+        return parse_worker(stdout), ""
+    except (ValueError, json.JSONDecodeError, IndexError):
+        return None, "workload failed: unreadable worker output"
+
+
+def network_cell(observation: Observation | None, failure: str) -> dict:
+    if observation is None or failure:
+        reason = failure or "engine not run"
+        return {"method": NOT_MEASURED, "loopback_listener": NOT_MEASURED, "outbound_connection": NOT_MEASURED, "reason": reason}
+    if observation.loopback_listener is None:
+        return {
+            "method": NOT_MEASURED,
+            "loopback_listener": NOT_MEASURED,
+            "outbound_connection": NOT_MEASURED,
+            "reason": observation.reason,
+        }
+    return {
+        "method": observation.method,
+        "loopback_listener": observation.loopback_listener,
+        "outbound_connection": observation.outbound_connection,
+    }
+
+
+def compare_runs(first: dict, second: dict) -> dict:
+    """Determinism cell from two worker results: rankings per query, and nesso's raw output digest."""
+    ranks_a, ranks_b = first["rankings"], second["rankings"]
+    ids = sorted(set(ranks_a) | set(ranks_b))
+    differing = sum(1 for qid in ids if ranks_a.get(qid) != ranks_b.get(qid))
+    cell: dict = {"queries": len(ids), "identical_rankings": differing == 0, "differing_queries": differing}
+    if first.get("raw_sha256") is not None or second.get("raw_sha256") is not None:
+        cell["identical_bytes"] = first.get("raw_sha256") == second.get("raw_sha256")
+    return cell
+
+
+def unavailable(mod, engine: str, args: argparse.Namespace) -> str:
+    """Why an engine cannot run here, or the empty string."""
+    try:
+        if engine == "nesso":
+            mod.resolve_binary(args.binary)
+        elif engine == "ripgrep":
+            if shutil.which("rg") is None:
+                return "rg executable not found"
+        elif mod.resolve_xerj_binary(args.xerj_bin) is None:
+            return "xerj executable not found"
+    except SystemExit as exc:
+        return scrub(str(exc).removeprefix("error: "))
+    return ""
+
+
+def check_runtime(mod, engine: str, args: argparse.Namespace) -> tuple[dict, dict]:
+    """(network cell, determinism cell) for one engine."""
+    reason = unavailable(mod, engine, args)
+    if reason:
+        return network_cell(None, reason), {"identical_rankings": NOT_MEASURED, "reason": reason}
+    observation, first, failure = run_pass(engine, args)
+    network = network_cell(observation, failure)
+    if first is None:
+        return network, {"identical_rankings": NOT_MEASURED, "reason": failure}
+    second, failure = run_plain(engine, args)
+    if second is None:
+        return network, {"identical_rankings": NOT_MEASURED, "reason": failure}
+    return network, compare_runs(first, second)
+
+
+# --- install friction --------------------------------------------------------------------------------------
+
+
+def find_runtime() -> str | None:
+    for name in ("docker", "podman"):
+        found = shutil.which(name)
+        if found:
+            return found
+    return None
+
+
+INSTALL_STEP = 1  # index of the install command in step_commands
+
+
+def step_commands(engine: str, version: str, query: str) -> list[tuple[str, str]]:
+    """(label, command) pairs from a clean container to a first answer; the second pair installs the engine.
+
+    The two installers (and the hash file they read) are mounted read-only under /repo, the dev log at /data/sample.log; the engine lands in /opt/engine.
+    The labels are what the report lists; the commands only ever run inside the container.
+    """
+    prereq = "apt-get update -qq && apt-get install -y -qq --no-install-recommends curl ca-certificates"
+    q = shlex.quote(query)
+    if engine == "nesso":
+        install = (
+            "scripts/install-nesso",
+            f'exports=$(/repo/scripts/install-nesso --dest /opt/engine {shlex.quote(version)}); eval "$exports"',
+        )
+        rest = [
+            ("nesso index", 'nesso index -o /tmp/sample.nesso /data/sample.log --model-dir "$NESSO_MODEL_DIR"'),
+            (
+                "nesso search",
+                f'out=$(nesso search {q} -i /tmp/sample.nesso --json -k 10 --model-dir "$NESSO_MODEL_DIR"); '
+                "printf '%s\\n' \"$out\" | sed -n 1p",
+            ),
+        ]
+    elif engine == "ripgrep":
+        install = (
+            "scripts/install-competitors ripgrep",
+            'exports=$(/repo/scripts/install-competitors --dest /opt/engine ripgrep); eval "$exports"',
+        )
+        rest = [
+            (
+                "rg search",
+                f"out=$(rg -n -F -i -e {q} /data/sample.log); printf '%s\\n' \"$out\" | sed -n 1p",
+            )
+        ]
+    else:
+        install = (
+            "scripts/install-competitors xerj",
+            'exports=$(/repo/scripts/install-competitors --dest /opt/engine xerj); eval "$exports"',
+        )
+        url = "http://127.0.0.1:9200"
+        # One document per line; backslashes and quotes escaped, control characters dropped.
+        bulk = (
+            "awk '{gsub(/[[:cntrl:]]/,\" \"); gsub(/\\\\/,\"\\\\\\\\\"); gsub(/\"/,\"\\\\\\\"\"); "
+            'printf "{\\"index\\":{\\"_id\\":\\"%d\\"}}\\n{\\"line\\":%d,\\"text\\":\\"%s\\"}\\n", NR, NR, $0}\' '
+            f"/data/sample.log | curl -sf -XPOST -H 'Content-Type: application/x-ndjson' --data-binary @- {url}/idx/_bulk >/dev/null"
+        )
+        body = json.dumps({"size": 10, "query": {"match": {"text": query}}})
+        mappings = shlex.quote('{"mappings":{"properties":{"line":{"type":"integer"},"text":{"type":"text"}}}}')
+        rest = [
+            (
+                "xerj start node",
+                "xerj --insecure --data-dir /tmp/xerj-data --port 9200 >/tmp/xerj.log 2>&1 &"
+                f" for _ in $(seq 1 60); do curl -sf {url}/_cluster/health >/dev/null && break; sleep 1; done",
+            ),
+            ("xerj create index", f"curl -sf -XPUT {url}/idx -H 'Content-Type: application/json' -d {mappings}"),
+            ("xerj bulk load", bulk),
+            ("xerj refresh", f"curl -sf -XPOST {url}/idx/_refresh"),
+            (
+                "xerj search",
+                f"out=$(curl -sf -XPOST {url}/idx/_search -H 'Content-Type: application/json' -d {shlex.quote(body)});"
+                " printf '%.200s\\n' \"$out\"",
+            ),
+        ]
+    return [("install prerequisites", prereq), install, *rest]
+
+
+def container_script(engine: str, version: str, query: str) -> tuple[str, list[str]]:
+    """The shell script run in the container, and the labels of its steps."""
+    steps = step_commands(engine, version, query)
+    now = "date +%s.%N"
+    rx = "awk 'NR>2 && $1 !~ /^lo:/ {sub(/^[^:]*:/,\"\"); s+=$1} END{printf \"%d\\n\", s}' /proc/net/dev"
+    lines = ["set -eu", "export DEBIAN_FRONTEND=noninteractive", f"t0=$({now})"]
+    for index, (_label, command) in enumerate(steps):
+        if index == INSTALL_STEP:
+            lines.append(f"r0=$({rx})")
+        lines.append(command)
+        if index == INSTALL_STEP:
+            lines.append(f"r1=$({rx})")
+    lines += [
+        f"t1=$({now})",
+        f'echo "{CHECK_PREFIX}download_bytes=$((r1 - r0))"',
+        f'echo "{CHECK_PREFIX}installed_bytes=$(du -sb /opt/engine | cut -f1)"',
+        f'echo "{CHECK_PREFIX}seconds_to_first_answer=$(awk -v a="$t0" -v b="$t1" \'BEGIN{{printf "%.3f", b - a}}\')"',
+    ]
+    return "\n".join(lines) + "\n", [label for label, _command in steps]
+
+
+def parse_check_lines(stdout: str) -> dict[str, float]:
+    values: dict[str, float] = {}
+    for line in stdout.splitlines():
+        if line.startswith(CHECK_PREFIX):
+            key, _, value = line[len(CHECK_PREFIX) :].partition("=")
+            try:
+                values[key.strip()] = float(value)
+            except ValueError:
+                continue
+    return values
+
+
+def not_measured_install(reason: str, local) -> dict:
+    return {
+        "steps": NOT_MEASURED,
+        "download_bytes": NOT_MEASURED,
+        "installed_bytes": NOT_MEASURED,
+        "seconds_to_first_answer": NOT_MEASURED,
+        "installed_bytes_local": local,
+        "reason": reason,
+    }
+
+
+def remove_container(runtime: str, name: str) -> None:
+    """Force-remove the named container; a timeout kills only the client, not the container."""
+    try:
+        subprocess.run([runtime, "rm", "-f", name], capture_output=True, check=False, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def install_cell(engine: str, args: argparse.Namespace, version: str, query: str, local) -> dict:
+    runtime = find_runtime()
+    if runtime is None:
+        return not_measured_install("no container runtime (docker or podman) on PATH", local)
+    if not args.container_image:
+        return not_measured_install("no --container-image given and the repository pins no image", local)
+    if engine == "nesso" and not version:
+        return not_measured_install("nesso version unknown; pass --nesso-version", local)
+    script, labels = container_script(engine, version, query)
+    name = f"engine-checks-{os.getpid()}-{secrets.token_hex(4)}"
+    command = [
+        runtime, "run", "--rm", "--name", name,
+        "-v", f"{ROOT / 'scripts' / 'install-nesso'}:/repo/scripts/install-nesso:ro",
+        "-v", f"{ROOT / 'scripts' / 'install-competitors'}:/repo/scripts/install-competitors:ro",
+        "-v", f"{ROOT / 'bench' / 'competitors' / 'diy-faiss.hashes.txt'}:/repo/bench/competitors/diy-faiss.hashes.txt:ro",
+        "-v", f"{args.log.resolve()}:/data/sample.log:ro",
+        args.container_image, "bash", "-c", script,
+    ]  # fmt: skip
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, check=False, timeout=args.container_timeout)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return not_measured_install(f"container run failed: {type(exc).__name__}", local)
+    finally:
+        remove_container(runtime, name)
+    if done.returncode != 0:
+        detail = scrub(done.stderr) or f"exit {done.returncode}"
+        return not_measured_install(f"container run failed: {detail}", local)
+    values = parse_check_lines(done.stdout)
+    needed = ("download_bytes", "installed_bytes", "seconds_to_first_answer")
+    if any(key not in values for key in needed):
+        return not_measured_install("container run printed no measurements", local)
+    return {
+        "steps": len(labels),
+        "step_names": labels,
+        "download_bytes": int(values["download_bytes"]),
+        "installed_bytes": int(values["installed_bytes"]),
+        "seconds_to_first_answer": values["seconds_to_first_answer"],
+        "installed_bytes_local": local,
+    }
+
+
+def local_size(mod, install_dirs: dict[str, Path], engine: str):
+    path = install_dirs.get(engine)
+    if path is None:
+        return NOT_MEASURED
+    if not path.exists():
+        return NOT_MEASURED
+    return mod.directory_size_bytes(path)
+
+
+def parse_install_dirs(items: list[str]) -> dict[str, Path]:
+    found: dict[str, Path] = {}
+    for item in items:
+        name, sep, value = item.partition("=")
+        if not sep or name not in ENGINES or not value:
+            raise SystemExit(f"error: --install-dir expects ENGINE=PATH with ENGINE one of {', '.join(ENGINES)}")
+        found[name] = Path(value)
+    return found
+
+
+# --- report ------------------------------------------------------------------------------------------------
+
+
+def tool_versions(mod, args: argparse.Namespace) -> dict[str, str]:
+    versions = {}
+    try:
+        versions["nesso"] = mod.tool_version_line([str(mod.resolve_binary(args.binary)), "-V"])
+    except SystemExit:
+        versions["nesso"] = "unknown"
+    rg = shutil.which("rg")
+    versions["ripgrep"] = mod.tool_version_line([rg, "--version"]) if rg else "unknown"
+    try:
+        xerj = mod.resolve_xerj_binary(args.xerj_bin)
+    except SystemExit:
+        xerj = None
+    versions["xerj"] = mod.xerj_version_from_binary(xerj)
+    return versions
+
+
+def nesso_semver(line: str) -> str:
+    match = re.search(r"\d+\.\d+\.\d+", line)
+    return match.group(0) if match else ""
+
+
+def render_table(report: dict) -> str:
+    def cell(value) -> str:
+        if isinstance(value, bool):
+            return "yes" if value else "no"
+        return str(value)
+
+    header = ["engine", "loopback listener", "outbound conn", "identical rankings", "steps", "download B", "installed B", "s to first answer"]
+    rows = [header]
+    for name in ENGINES:
+        data = report["engines"][name]
+        det = data["determinism"]
+        rankings = cell(det["identical_rankings"])
+        if det.get("differing_queries"):
+            rankings += f" ({det['differing_queries']} differ)"
+        inst = data["install"]
+        rows.append(
+            [
+                name,
+                cell(data["network"]["loopback_listener"]),
+                cell(data["network"]["outbound_connection"]),
+                rankings,
+                cell(inst["steps"]),
+                cell(inst["download_bytes"]),
+                cell(inst["installed_bytes"]),
+                cell(inst["seconds_to_first_answer"]),
+            ]
+        )
+    widths = [max(len(row[i]) for row in rows) for i in range(len(header))]
+    out = ["engine-checks (development-only; no verdict)"]
+    out += ["  ".join(value.ljust(widths[i]) for i, value in enumerate(row)).rstrip() for row in rows]
+    methods = sorted({data["network"]["method"] for data in report["engines"].values()})
+    out.append(f"network method: {', '.join(methods)}; sampling can miss short-lived sockets")
+    for name in ENGINES:
+        for key in ("network", "determinism", "install"):
+            reason = report["engines"][name][key].get("reason")
+            if reason:
+                out.append(f"{name} {key}: {reason}")
+    return "\n".join(out)
+
+
+def build_report(mod, args: argparse.Namespace) -> dict:
+    queries = load_dev_queries(mod, args.queries, args.max_queries)
+    if not args.log.is_file():
+        raise SystemExit("error: dev log not found; fetch it with scripts/fetch-loghub or pass --log")
+    versions = tool_versions(mod, args)
+    install_dirs = parse_install_dirs(args.install_dir)
+    version = args.nesso_version or nesso_semver(versions["nesso"])
+    engines = {}
+    for engine in ENGINES:
+        network, determinism = check_runtime(mod, engine, args)
+        engines[engine] = {
+            "network": network,
+            "determinism": determinism,
+            "install": install_cell(engine, args, version, queries[0].query, local_size(mod, install_dirs, engine)),
+        }
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "development_only": True,
+        "note": "Development-only one-off checks on the dev split; no verdict.",
+        "dataset": {
+            "id": args.dataset,
+            "split": SPLIT,
+            "query_file_sha256": sha256_file(args.queries),
+            "queries_used": len(queries),
+        },
+        "versions": versions,
+        "notes": NOTES,
+        "engines": engines,
+    }
+
+
+def parse_args(argv: list[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--worker", choices=ENGINES, help=argparse.SUPPRESS)
+    parser.add_argument("--out", type=Path, help="Directory that receives engine-checks.json")
+    parser.add_argument("--split", choices=[SPLIT], default=SPLIT, help="Only dev is accepted")
+    parser.add_argument("--dataset", default=DEFAULT_DATASET, choices=["hdfs-2k"], help="Dev suite (default hdfs-2k)")
+    parser.add_argument("--queries", type=Path, help="Query file (default: the dataset's committed file)")
+    parser.add_argument("--log", type=Path, help="Log file (default: scripts/eval-retrieval's path for the dataset)")
+    parser.add_argument("--max-queries", type=int, default=None, help="Use only the first N dev queries")
+    parser.add_argument("--binary", help="nesso binary (default: NESSO_BINARY, as scripts/eval-retrieval)")
+    parser.add_argument("--model-dir", help="nesso model directory (default: NESSO_MODEL_DIR)")
+    parser.add_argument("--xerj-bin", help="xerj binary (default: xerj on PATH)")
+    parser.add_argument("--nesso-version", help="nesso release for the container install (default: from nesso -V)")
+    parser.add_argument("--container-image", help="Image for the install check; without one it is not measured")
+    parser.add_argument("--install-dir", action="append", default=[], metavar="ENGINE=PATH",
+                        help="An installed copy, for installed_bytes_local (not a clean-install figure)")  # fmt: skip
+    parser.add_argument("--sample-interval", type=float, default=DEFAULT_INTERVAL, help="Seconds between /proc samples")
+    parser.add_argument("--worker-timeout", type=float, default=DEFAULT_WORKER_TIMEOUT)
+    parser.add_argument("--container-timeout", type=float, default=DEFAULT_CONTAINER_TIMEOUT)
+    args = parser.parse_args(argv)
+    if args.worker is None and args.out is None:
+        parser.error("--out is required")
+    if args.max_queries is not None and args.max_queries < 1:
+        parser.error("--max-queries must be at least 1")
+    spec = load_eval().DATASETS_2K[args.dataset]
+    args.queries = args.queries or spec.queries_path
+    args.log = args.log or spec.log_path
+    return args
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    if args.worker:
+        try:
+            return worker_main(args)
+        except SystemExit as exc:
+            print(exc, file=sys.stderr)
+            return 1
+    mod = load_eval()
+    report = build_report(mod, args)
+    args.out.mkdir(parents=True, exist_ok=True)
+    (args.out / OUT_NAME).write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print(render_table(report))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
