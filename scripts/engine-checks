@@ -132,13 +132,14 @@ def worker_main(args: argparse.Namespace) -> int:
     mod = load_eval()
     queries = load_dev_queries(mod, args.queries, args.max_queries)
     lines = mod.read_log_lines(args.log)
-    raw: list[str] = []
+    raw: list[bytes] = []
     original = mod.run_command
 
     def capturing(command, *, label, **kwargs):
-        completed = original(command, label=label, **kwargs)
-        if label.startswith("nesso search"):
-            raw.append(completed.stdout)
+        if not label.startswith("nesso search"):
+            return original(command, label=label, **kwargs)
+        completed = original(command, label=label, capture_bytes=True, **kwargs)
+        raw.append(completed.stdout_bytes)
         return completed
 
     mod.run_command = capturing
@@ -170,8 +171,7 @@ def worker_main(args: argparse.Namespace) -> int:
     digest = None
     if args.worker == "nesso":
         hasher = hashlib.sha256()
-        for text in raw:
-            data = text.encode("utf-8")
+        for data in raw:
             hasher.update(f"{len(data)}:".encode())
             hasher.update(data)
         digest = hasher.hexdigest()
@@ -285,12 +285,16 @@ def socket_inodes(pids: set[int]) -> set[int]:
     for pid in pids:
         try:
             names = os.listdir(f"/proc/{pid}/fd")
-        except OSError:
+        except PermissionError:
+            raise
+        except OSError:  # the process exited meanwhile
             continue
         for name in names:
             try:
                 target = os.readlink(f"/proc/{pid}/fd/{name}")
-            except OSError:
+            except PermissionError:
+                raise
+            except OSError:  # the descriptor closed meanwhile
                 continue
             match = re.fullmatch(r"socket:\[(\d+)\]", target)
             if match:
@@ -299,19 +303,28 @@ def socket_inodes(pids: set[int]) -> set[int]:
 
 
 def sample_tree(root: int) -> tuple[bool, bool]:
-    """One look at the tree rooted at root: (loopback_listener, outbound_connection)."""
+    """One look at the tree rooted at root: (loopback_listener, outbound_connection).
+
+    Raises PermissionError when the tree's descriptors or the socket tables cannot be read, so the caller can
+    tell an incomplete look from an empty one. Exit races are not errors.
+    """
     inodes = socket_inodes(tree_pids(root))
     if not inodes:
         return False, False
     tables: dict[str, list[dict]] = {}
     for table in NET_TABLES:
+        denied = False
         for base in (f"/proc/{root}/net", "/proc/self/net"):
             try:
                 tables[table] = parse_net_table(Path(base, table).read_text())
                 break
-            except OSError:
+            except PermissionError:
+                denied = True
+            except OSError:  # no such table (for example, IPv6 is off), or the process exited
                 continue
         else:
+            if denied:
+                raise PermissionError(f"cannot read {table}")
             tables[table] = []
     return classify_rows(tables["tcp"] + tables["tcp6"], tables["udp"] + tables["udp6"], inodes)
 
@@ -395,14 +408,22 @@ def observe(argv: list[str], *, interval: float, timeout: float, env: dict[str, 
         with Path(tmp, "out").open("w+") as out, Path(tmp, "err").open("w+") as err:
             proc = subprocess.Popen(command, stdout=out, stderr=err, text=True, env=env, start_new_session=True)
             listener = outbound = False
+            looked = False  # a sample came back at least once
+            denied = False  # a sample was refused permission
             deadline = time.monotonic() + timeout
             timed_out = False
             while True:
                 if method == "proc-sampling":
                     try:
                         found = sample_tree(proc.pid)
-                    except OSError:
+                    except PermissionError:  # also raised for a moment while a process is being replaced by exec
+                        denied = True
                         found = (False, False)
+                    except OSError:  # the process exited between two looks
+                        looked = True
+                        found = (False, False)
+                    else:
+                        looked = True
                     listener, outbound = listener or found[0], outbound or found[1]
                 if proc.poll() is not None:
                     break
@@ -418,6 +439,8 @@ def observe(argv: list[str], *, interval: float, timeout: float, env: dict[str, 
             listener, outbound = parse_strace(trace.read_text(errors="replace") if trace.exists() else "")
     if timed_out:
         stderr += "\nworkload timed out"
+    if denied and not looked:
+        method, reason = NOT_MEASURED, "the engine's process tree could not be read"
     if method == NOT_MEASURED:
         return Observation(proc.returncode, stdout, stderr, method, None, None, reason)
     return Observation(proc.returncode, stdout, stderr, method, listener, outbound)
@@ -447,15 +470,26 @@ def run_pass(engine: str, args: argparse.Namespace) -> tuple[Observation | None,
 
 def run_plain(engine: str, args: argparse.Namespace) -> tuple[dict | None, str]:
     try:
-        done = subprocess.run(
-            worker_argv(engine, args), capture_output=True, text=True, check=False, timeout=args.worker_timeout
+        # Its own session, so a timeout stops the engine the worker started too, as observe does.
+        proc = subprocess.Popen(
+            worker_argv(engine, args),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
         )
-    except (OSError, subprocess.TimeoutExpired) as exc:
+    except OSError as exc:
         return None, f"workload failed: {type(exc).__name__}"
-    if done.returncode != 0:
-        return None, f"workload failed: {scrub(done.stderr) or 'exit ' + str(done.returncode)}"
     try:
-        return parse_worker(done.stdout), ""
+        stdout, stderr = proc.communicate(timeout=args.worker_timeout)
+    except subprocess.TimeoutExpired:
+        _stop(proc)
+        proc.communicate()
+        return None, "workload failed: TimeoutExpired"
+    if proc.returncode != 0:
+        return None, f"workload failed: {scrub(stderr) or 'exit ' + str(proc.returncode)}"
+    try:
+        return parse_worker(stdout), ""
     except (ValueError, json.JSONDecodeError, IndexError):
         return None, "workload failed: unreadable worker output"
 
@@ -536,7 +570,7 @@ INSTALL_STEP = 1  # index of the install command in step_commands
 def step_commands(engine: str, version: str, query: str) -> list[tuple[str, str]]:
     """(label, command) pairs from a clean container to a first answer; the second pair installs the engine.
 
-    The repository is mounted at /repo, the dev log at /data/sample.log; the engine lands in /opt/engine.
+    The two installers (and the hash file they read) are mounted read-only under /repo, the dev log at /data/sample.log; the engine lands in /opt/engine.
     The labels are what the report lists; the commands only ever run inside the container.
     """
     prereq = "apt-get update -qq && apt-get install -y -qq --no-install-recommends curl ca-certificates"
@@ -544,32 +578,38 @@ def step_commands(engine: str, version: str, query: str) -> list[tuple[str, str]
     if engine == "nesso":
         install = (
             "scripts/install-nesso",
-            f'eval "$(/repo/scripts/install-nesso --dest /opt/engine {shlex.quote(version)})"',
+            f'exports=$(/repo/scripts/install-nesso --dest /opt/engine {shlex.quote(version)}); eval "$exports"',
         )
         rest = [
             ("nesso index", 'nesso index -o /tmp/sample.nesso /data/sample.log --model-dir "$NESSO_MODEL_DIR"'),
             (
                 "nesso search",
-                f'nesso search {q} -i /tmp/sample.nesso --json -k 10 --model-dir "$NESSO_MODEL_DIR" | head -n 1',
+                f'out=$(nesso search {q} -i /tmp/sample.nesso --json -k 10 --model-dir "$NESSO_MODEL_DIR"); '
+                "printf '%s\\n' \"$out\" | sed -n 1p",
             ),
         ]
     elif engine == "ripgrep":
         install = (
             "scripts/install-competitors ripgrep",
-            'eval "$(/repo/scripts/install-competitors --dest /opt/engine ripgrep)"',
+            'exports=$(/repo/scripts/install-competitors --dest /opt/engine ripgrep); eval "$exports"',
         )
-        rest = [("rg search", f"rg -n -F -i -e {q} /data/sample.log | head -n 1")]
+        rest = [
+            (
+                "rg search",
+                f"out=$(rg -n -F -i -e {q} /data/sample.log); printf '%s\\n' \"$out\" | sed -n 1p",
+            )
+        ]
     else:
         install = (
             "scripts/install-competitors xerj",
-            'eval "$(/repo/scripts/install-competitors --dest /opt/engine xerj)"',
+            'exports=$(/repo/scripts/install-competitors --dest /opt/engine xerj); eval "$exports"',
         )
         url = "http://127.0.0.1:9200"
         # One document per line; backslashes and quotes escaped, control characters dropped.
         bulk = (
             "awk '{gsub(/[[:cntrl:]]/,\" \"); gsub(/\\\\/,\"\\\\\\\\\"); gsub(/\"/,\"\\\\\\\"\"); "
             'printf "{\\"index\\":{\\"_id\\":\\"%d\\"}}\\n{\\"line\\":%d,\\"text\\":\\"%s\\"}\\n", NR, NR, $0}\' '
-            f"/data/sample.log | curl -s -XPOST -H 'Content-Type: application/x-ndjson' --data-binary @- {url}/idx/_bulk >/dev/null"
+            f"/data/sample.log | curl -sf -XPOST -H 'Content-Type: application/x-ndjson' --data-binary @- {url}/idx/_bulk >/dev/null"
         )
         body = json.dumps({"size": 10, "query": {"match": {"text": query}}})
         mappings = shlex.quote('{"mappings":{"properties":{"line":{"type":"integer"},"text":{"type":"text"}}}}')
@@ -579,13 +619,13 @@ def step_commands(engine: str, version: str, query: str) -> list[tuple[str, str]
                 "xerj --insecure --data-dir /tmp/xerj-data --port 9200 >/tmp/xerj.log 2>&1 &"
                 f" for _ in $(seq 1 60); do curl -sf {url}/_cluster/health >/dev/null && break; sleep 1; done",
             ),
-            ("xerj create index", f"curl -s -XPUT {url}/idx -H 'Content-Type: application/json' -d {mappings}"),
+            ("xerj create index", f"curl -sf -XPUT {url}/idx -H 'Content-Type: application/json' -d {mappings}"),
             ("xerj bulk load", bulk),
-            ("xerj refresh", f"curl -s -XPOST {url}/idx/_refresh"),
+            ("xerj refresh", f"curl -sf -XPOST {url}/idx/_refresh"),
             (
                 "xerj search",
-                f"curl -s -XPOST {url}/idx/_search -H 'Content-Type: application/json' -d {shlex.quote(body)}"
-                " | head -c 200",
+                f"out=$(curl -sf -XPOST {url}/idx/_search -H 'Content-Type: application/json' -d {shlex.quote(body)});"
+                " printf '%.200s\\n' \"$out\"",
             ),
         ]
     return [("install prerequisites", prereq), install, *rest]
@@ -646,7 +686,9 @@ def install_cell(engine: str, args: argparse.Namespace, version: str, query: str
     script, labels = container_script(engine, version, query)
     command = [
         runtime, "run", "--rm",
-        "-v", f"{ROOT}:/repo:ro",
+        "-v", f"{ROOT / 'scripts' / 'install-nesso'}:/repo/scripts/install-nesso:ro",
+        "-v", f"{ROOT / 'scripts' / 'install-competitors'}:/repo/scripts/install-competitors:ro",
+        "-v", f"{ROOT / 'bench' / 'competitors' / 'diy-faiss.hashes.txt'}:/repo/bench/competitors/diy-faiss.hashes.txt:ro",
         "-v", f"{args.log.resolve()}:/data/sample.log:ro",
         args.container_image, "bash", "-c", script,
     ]  # fmt: skip

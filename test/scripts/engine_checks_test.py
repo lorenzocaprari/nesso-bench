@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 from unittest import mock
 
@@ -362,6 +363,33 @@ class NetworkTest(unittest.TestCase):
         self.assertEqual(cell["method"], "not measured")
         self.assertTrue(cell["reason"])
 
+    def test_permission_failure_is_not_measured(self) -> None:
+        with (
+            mock.patch.object(self.mod, "proc_sampling_works", return_value=True),
+            mock.patch.object(self.mod, "sample_tree", side_effect=PermissionError("denied")),
+        ):
+            observation = self._observe([sys.executable, "-c", "import time; time.sleep(0.1)"])
+        self.assertIsNone(observation.loopback_listener)
+        cell = self.mod.network_cell(observation, "")
+        self.assertEqual(cell["loopback_listener"], "not measured")
+        self.assertEqual(cell["outbound_connection"], "not measured")
+        self.assertTrue(cell["reason"])
+
+    def test_exit_race_is_not_a_permission_failure(self) -> None:
+        with (
+            mock.patch.object(self.mod, "proc_sampling_works", return_value=True),
+            mock.patch.object(self.mod, "sample_tree", side_effect=FileNotFoundError("gone")),
+        ):
+            observation = self._observe([sys.executable, "-c", "import time; time.sleep(0.1)"])
+        self.assertIs(observation.loopback_listener, False)
+
+    def test_denied_fd_directory_raises(self) -> None:
+        with mock.patch.object(self.mod.os, "listdir", side_effect=PermissionError("denied")):
+            with self.assertRaises(PermissionError):
+                self.mod.socket_inodes({os.getpid()})
+        with mock.patch.object(self.mod.os, "listdir", side_effect=FileNotFoundError("gone")):
+            self.assertEqual(self.mod.socket_inodes({os.getpid()}), set())
+
     def test_strace_is_preferred_when_it_works(self) -> None:
         fixture = Fixture(self)
         path = tool_path(fixture.directory, {"strace": FAKE_STRACE})
@@ -453,6 +481,31 @@ class DeterminismTest(unittest.TestCase):
         self.assertFalse(cells["xerj"]["identical_rankings"])
         self.assertTrue(cells["ripgrep"]["identical_rankings"])
 
+    def test_run_command_keeps_raw_bytes_on_request(self) -> None:
+        mod = self.mod.load_eval()
+        command = [sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'a\\r\\nb\\n')"]
+        plain = mod.run_command(command, label="x")
+        self.assertEqual(plain.stdout, "a\nb\n")
+        self.assertFalse(hasattr(plain, "stdout_bytes"))
+        raw = mod.run_command(command, label="x", capture_bytes=True)
+        self.assertEqual(raw.stdout_bytes, b"a\r\nb\n")
+
+    def test_timed_out_second_pass_stops_its_process_tree(self) -> None:
+        fixture = Fixture(self)
+        pidfile = fixture.directory / "child.pid"
+        child = f"import os, time; open({str(pidfile)!r}, 'w').write(str(os.getpid())); time.sleep(60)"
+        code = f"import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', {child!r}]); time.sleep(60)"
+        args = mock.Mock(worker_timeout=1.5)
+        with mock.patch.object(self.mod, "worker_argv", return_value=[sys.executable, "-c", code]):
+            result, reason = self.mod.run_plain("nesso", args)
+        self.assertIsNone(result)
+        self.assertIn("TimeoutExpired", reason)
+        if pidfile.exists():
+            pid = int(pidfile.read_text())
+            time.sleep(0.2)
+            with self.assertRaises(ProcessLookupError):
+                os.kill(pid, 0)
+
     def test_bytes_differ_while_rankings_match(self) -> None:
         cells = self._cells(Fixture(self), FAKE_VARY="1")
         self.assertTrue(cells["nesso"]["identical_rankings"])
@@ -503,7 +556,7 @@ class InstallTest(unittest.TestCase):
                     self.assertEqual(cell["installed_bytes_local"], 77)
                     recorded = fixture.docker_args.read_text()
                     self.assertIn("example.invalid/image", recorded)
-                    self.assertIn(":/repo:ro", recorded)
+                    self.assertIn(":/repo/scripts/install-competitors:ro", recorded)
 
     def test_failing_runtime_is_not_measured(self) -> None:
         fixture = Fixture(self)
@@ -538,6 +591,26 @@ class InstallTest(unittest.TestCase):
             done = subprocess.run(["bash", "-n", str(path)], capture_output=True, text=True, check=False)
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertTrue(all("/" not in label.split(" ")[0] or label.startswith("scripts/") for label in labels))
+
+    def test_container_scripts_check_installer_and_search_status(self) -> None:
+        for engine in self.mod.ENGINES:
+            script, _labels = self.mod.container_script(engine, "0.4.0", "q")
+            with self.subTest(engine=engine):
+                self.assertNotIn('eval "$(', script)
+                self.assertIn('; eval "$exports"', script)
+                self.assertNotIn("| head", script)
+        xerj, _ = self.mod.container_script("xerj", "", "q")
+        self.assertIn("curl -sf -XPOST http://127.0.0.1:9200/idx/_search", xerj)
+
+    def test_only_the_installer_inputs_are_mounted(self) -> None:
+        fixture = Fixture(self)
+        path = tool_path(fixture.directory, {"docker": FAKE_DOCKER})
+        args = self._args(fixture, "--container-image", "example.invalid/image")
+        with mock.patch.dict(os.environ, fixture.env(path), clear=True):
+            self.mod.install_cell("ripgrep", args, "0.4.0", "alpha", 1)
+        recorded = fixture.docker_args.read_text()
+        self.assertNotIn(":/repo:ro", recorded)
+        self.assertIn(":/repo/scripts/install-competitors:ro", recorded)
 
     @unittest.skipUnless(shutil.which("bash") and shutil.which("awk"), "needs bash and awk")
     def test_xerj_bulk_awk_emits_valid_json(self) -> None:
