@@ -1,0 +1,943 @@
+#!/usr/bin/env python3
+"""Dev-split scorecard: one command, one results folder per nesso build, dev queries and dev tasks only.
+
+    scripts/dev-scorecard --nesso-binary PATH --nesso-model-dir DIR [--out DIR]
+                          [--i-know-this-calls-a-model | --no-model] [--phases LIST] [--redo LIST]
+                          [--sets standard,hard,long-log] [--dev] [--dry-run]
+    scripts/dev-scorecard --nesso-version 0.3.1 [...]     a pinned release (scripts/install-nesso)
+    scripts/dev-scorecard --check-dev-split DIR           check an existing folder; exit 1 on findings
+
+This implements "Dev-split scorecard" in docs/method.md. It is development-only and report-only: it
+scores the dev split and nothing else (there is no --split option that takes another value), sets no
+pass bar, and is not a published result. Each phase is a subprocess of an existing script; the output of
+every phase stays inside the one results folder.
+
+Phases (a name is `group` or `group.detail`; --phases and --redo take names or groups, comma separated)
+
+  retrieval            scripts/scorecard --split dev, suites 2k,formats,json,bundle,bgl-needle-100k,bgl-needle-1m,
+                       engine groups nesso, ripgrep, xerj, with --measure as the scorecard runs it. Its load and
+                       WSL refusal stand; --dev is passed on only when given here, and is recorded.
+  retrieval-otel-demo  scripts/eval-retrieval --dataset all-otel-demo --split dev (the demo datasets refuse the
+                       default split), engines nesso (mode auto), xerj, ripgrep. Quality only: eval-retrieval has
+                       no --measure for the demo datasets.
+  engine-checks        scripts/engine-checks --split dev: network use, determinism, install friction.
+  agent-tasks.<set>    scripts/eval-agent-tasks --split dev, no model, nesso against capped grep.
+  agent-llm.<set>.<model>.<group>
+                       scripts/eval-agent-llm --split dev with Claude Code. Calls a model, so it runs only with
+                       --i-know-this-calls-a-model (forwarded to every session run); without it each such phase is
+                       recorded as skipped (no model flag) and the rest runs. --no-model selects the deterministic
+                       phases only. Defaults: Sonnet, 3 repeats, arms nesso, grep, xerj ("mcp") on every set;
+                       Opus, 1 repeat, arms nesso and grep ("mcp") on the hard set only; Sonnet, 3 repeats, arms
+                       nesso-builtin and builtin ("builtin") on the standard and hard sets.
+
+Sets: standard (OpenTelemetry demo), hard, long-log (BGL 1,000,000-line window). Model aliases, sets, arms,
+and repeats are options (see --help). The inputs are prepared as docs/eval.md says; before a phase the runner
+checks they exist and, if not, fails that phase naming the command that prepares it. Only the pinned competitor
+binaries (xerj, rg) are installed on demand, with scripts/install-competitors, the way scripts/scorecard does,
+and the corpora of the agent sets are rebuilt (--build-corpora) when they were not built by this nesso binary
+and model. Nothing is downloaded or installed by --dry-run.
+
+Output layout under --out (default results/dev-scorecard/<nesso -V output, path-safe>/); every JSON file the
+runner writes itself carries "development_only": true
+
+  report.json          index of the run: schema_version 1, sorted keys, no timestamps, no absolute paths. nesso
+                       identity (-V output, binary sha256, model digests), nesso-bench commit, tool versions,
+                       settings (sets, arms, models, repeats, max turns, session timeout, PYTHONHASHSEED=0),
+                       per phase its outcome and the relative paths of its sub-reports, devSplitGuard, and
+                       usage_limit_sessions. It copies no numbers from the sub-reports.
+  machine.json         scripts/scorecard's machine fields for this run (no binary path)
+  status.json          one entry per phase: name, group, outcome (ok, failed, timeout, skipped, usage_limit),
+                       reason, wall_seconds, exit_code, argv (paths relative or placeholders), outputs, log;
+                       plus devSplitGuard. A rerun skips an ok phase whose outputs exist and whose argv is
+                       unchanged; --redo PHASES forces it.
+  logs/<phase>.log     stdout and stderr of each phase
+  retrieval/           scripts/scorecard output: machine.json, status.json, raw/<suite>/<group>.json and .log,
+                       merged/<suite>.json
+  retrieval-otel-demo/report.json
+  engine-checks/engine-checks.json
+  agent-tasks/<set>.json and <set>.md          set is standard, hard, or long-log
+  agent-llm/<set>.<model>.<group>.json and .md model is sonnet or opus (the alias given), group is mcp or builtin
+
+Dev-split guard, after the phases and in --check-dev-split: every JSON report under the folder is read, not only
+scorecard's raw/ and merged/. A split other than dev anywhere, a retrieval dataset that scored more queries than
+its committed query file has dev queries, an agent report without a top-level split dev, or more tasks scored than
+the set's committed task file has dev tasks, is printed to stderr, recorded as devSplitGuard in status.json and
+report.json, and makes the exit status 1. The exit status is also 1 when a phase failed, timed out, or stopped on
+a usage limit.
+
+Usage limits: a session that stops on a usage limit is rerun, not counted as not found. eval-agent-llm does not
+record the stop text in its report, so each LLM phase writes its raw session transcripts to
+build/dev-scorecard/<out name>/transcripts/<phase>/ and the runner scans them; a phase with such a session gets the
+outcome usage_limit and is repeated by the next run. The number of such sessions is kept in status.json and
+report.json (usage_limit_sessions, summed over attempts).
+
+Determinism: every Python child runs with PYTHONHASHSEED=0. Claude Code has no seed or temperature setting, so
+language-model sessions are not reproducible; the repeats are the evidence, and report.json says so. Scorecard's
+work files go to build/scorecard/retrieval/ (its name is the --out name), so run one build at a time.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS = ROOT / "scripts"
+BUILD_ROOT = ROOT / "build" / "dev-scorecard"  # work files and session transcripts, kept out of the results folder
+SCHEMA_VERSION = 1
+GATE = "--i-know-this-calls-a-model"
+SPLIT = "dev"
+PYTHON = sys.executable
+
+RETRIEVAL_SUITES = ("2k", "formats", "json", "bundle", "bgl-needle-100k", "bgl-needle-1m")
+RETRIEVAL_GROUPS = ("nesso", "ripgrep", "xerj")
+OTEL_DATASET = "all-otel-demo"
+ENGINES_OTEL = ("nesso", "xerj", "ripgrep")
+SET_NAMES = ("standard", "hard", "long-log")
+GROUPS = ("retrieval", "retrieval-otel-demo", "engine-checks", "agent-tasks", "agent-llm")
+DETERMINISTIC_GROUPS = ("retrieval", "retrieval-otel-demo", "engine-checks", "agent-tasks")
+ARM_GROUPS = {"mcp": ("nesso", "grep", "xerj"), "builtin": ("nesso-builtin", "builtin")}
+OPUS_ARMS = ("nesso", "grep")
+TIMEOUT_HOURS = {"retrieval": 72.0}
+DEFAULT_TIMEOUT_HOURS = 24.0
+LONG_LOG_INDEX_TIMEOUT = 10800.0
+CORPUS_MARKER = ".dev-scorecard-corpora"
+# What Claude Code prints, and the stream marks, when a plan's usage limit stops a session.
+USAGE_LIMIT_TEXT = re.compile(r"usage limit|hit your limit|limit reached|rate.?limit", re.IGNORECASE)
+NO_SEED_NOTE = (
+    "Claude Code has no seed or temperature setting: language-model sessions differ from run to run, "
+    "so read every repeat. Every Python child runs with PYTHONHASHSEED=0."
+)
+
+# Per set: committed inputs (relative to the repo), the prepared data directory, its datasets, and how to prepare it.
+BGL_100K = "python3 scripts/fetch-loghub --dataset bgl-loghub2 --window 4100001:100000"
+BGL_1M = "python3 scripts/fetch-loghub --dataset bgl-loghub2 --window 3200001:1000000"
+OTEL_PREP = "python3 scripts/fetch-otel-demo && python3 scripts/derive-otel-demo-labels"
+SETS = {
+    "standard": {
+        "tasks": "test/eval/otel-demo/tasks/agent_tasks.jsonl",
+        "queries": "test/eval/otel-demo/queries/otel_demo.jsonl",
+        "manifest": "test/eval/otel-demo/manifest.json",
+        "faults": "test/eval/otel-demo/faults.json",
+        "data": "build/bench/otel-demo",
+        "datasets": ("otlp", "containers"),
+        "prepare": OTEL_PREP,
+    },
+    "hard": {
+        "tasks": "test/eval/hard/tasks/hard_tasks.jsonl",
+        "queries": "test/eval/hard/queries/hard.jsonl",
+        "manifest": "test/eval/hard/manifest.json",
+        "faults": "test/eval/hard/faults.json",
+        "data": "build/bench/hard",
+        "datasets": ("otlp", "containers", "bgl"),
+        "prepare": f"{BGL_100K} && {OTEL_PREP} && python3 scripts/derive-hard-labels",
+    },
+    "long-log": {
+        "tasks": "test/eval/long-log/tasks/long_log_tasks.jsonl",
+        "queries": "test/eval/long-log/queries/long_log.jsonl",
+        "manifest": "test/eval/long-log/manifest.json",
+        "faults": "test/eval/long-log/faults.json",
+        "data": "build/bench/long-log",
+        "datasets": ("bgl1m",),
+        "prepare": f"{BGL_1M} && python3 scripts/derive-hard-labels --set long-log",
+    },
+}
+
+
+def load_script(module_name: str, file_name: str):
+    """A script without .py as a module; reuses one another script already loaded."""
+    if module_name in sys.modules:
+        return sys.modules[module_name]
+    loader = importlib.machinery.SourceFileLoader(module_name, str(SCRIPTS / file_name))
+    spec = importlib.util.spec_from_loader(module_name, loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module  # dataclasses look their module up while the class is built
+    loader.exec_module(module)
+    return module
+
+
+_modules: dict[str, object] = {}
+
+
+def scorecard():
+    if "scorecard" not in _modules:
+        _modules["scorecard"] = load_script("scorecard", "scorecard")
+    return _modules["scorecard"]
+
+
+def eval_agent_tasks():
+    if "eat" not in _modules:
+        _modules["eat"] = load_script("eval_agent_tasks", "eval-agent-tasks")
+    return _modules["eat"]
+
+
+def eval_agent_llm():
+    if "eal" not in _modules:
+        _modules["eal"] = load_script("eval_agent_llm", "eval-agent-llm")
+    return _modules["eal"]
+
+
+def dump(value: object) -> str:
+    return json.dumps(value, indent=2, sort_keys=True) + "\n"
+
+
+# ---- injectable pieces (tests replace these) -------------------------------------------------
+
+
+def run_child(argv: list[str], env: dict[str, str], cwd: Path, log_path: Path, timeout_seconds: float) -> tuple[int, bool]:
+    """Runs one phase; returns (exit code, timed out). Output goes to log_path."""
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with log_path.open("wb") as log:
+        proc = subprocess.Popen(argv, env=env, cwd=cwd, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            return proc.wait(timeout=timeout_seconds), False
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+            return -9, True
+
+
+def tool_version(argv: list[str], env: dict[str, str] | None = None) -> str | None:
+    try:
+        completed = subprocess.run(argv, capture_output=True, text=True, check=False, timeout=30, env=env)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    lines = (completed.stdout or completed.stderr).strip().splitlines()
+    return lines[0].strip() if lines else None
+
+
+def collect_machine(out: Path, dev: bool) -> dict:
+    return scorecard().machine_info(out, dev)
+
+
+def identity(binary: Path, model_dir: Path) -> dict:
+    return scorecard().nesso_identity(binary, model_dir, None)
+
+
+def install_nesso(version: str, env: dict[str, str]) -> None:
+    scorecard().install("install-nesso", [version], env)
+
+
+def install_competitors(names: list[str], env: dict[str, str]) -> None:
+    scorecard().install("install-competitors", names, env)
+
+
+# ---- plan ------------------------------------------------------------------------------------
+
+
+@dataclass
+class Phase:
+    name: str
+    group: str
+    argv: list[str]  # absolute paths for the run; display_argv maps them
+    primary: str  # relative path that must exist for an ok phase
+    reports: tuple[str, ...]  # relative paths or globs of the sub-reports
+    needs: tuple[tuple[str, str], ...] = ()  # (path relative to the repo, command that prepares it)
+    llm: bool = False
+    tools: tuple[str, ...] = ()  # competitor binaries on PATH: xerj, ripgrep
+    needs_claude: bool = False
+    corpus_set: str | None = None
+    detail: dict = field(default_factory=dict)
+
+
+@dataclass
+class Config:
+    out: Path
+    binary: str
+    model_dir: str
+    sets: list[str]
+    suites: list[str]
+    dev: bool
+    gate: bool
+    claude: str | None
+    xerj_bin: str | None
+    container_image: str | None
+    memory_max: str | None
+    retrieval_repeat: int | None
+    sonnet_model: str
+    opus_model: str
+    repeats: int
+    opus_repeats: int
+    opus_sets: list[str]
+    fallback_sets: list[str]
+    mcp_arms: list[str]
+    opus_arms: list[str]
+    fallback_arms: list[str]
+    max_turns: int
+    session_timeout: float
+    index_timeout: float | None
+    timeout_hours: float | None
+
+    def model_alias(self, model: str) -> str:
+        return self.sonnet_model if model == "sonnet" else self.opus_model
+
+
+def build_plan(cfg: Config) -> list[Phase]:
+    out = cfg.out
+    phases: list[Phase] = []
+    scorecard_argv = [
+        PYTHON, "scripts/scorecard", "--split", SPLIT,
+        "--nesso-binary", cfg.binary, "--nesso-model-dir", cfg.model_dir,
+        "--suites", ",".join(cfg.suites), "--groups", ",".join(RETRIEVAL_GROUPS),
+        "--out", str(out / "retrieval"),
+    ]
+    if cfg.memory_max:
+        scorecard_argv += ["--memory-max", cfg.memory_max]
+    if cfg.retrieval_repeat is not None:
+        scorecard_argv += ["--repeat", str(cfg.retrieval_repeat)]
+    if cfg.dev:
+        scorecard_argv.append("--dev")
+    phases.append(Phase(
+        "retrieval", "retrieval", scorecard_argv, "retrieval/status.json",
+        ("retrieval/machine.json", "retrieval/status.json", "retrieval/merged/*.json", "retrieval/raw/*/*.json"),
+    ))
+    otel_argv = [PYTHON, "scripts/eval-retrieval", "--dataset", OTEL_DATASET, "--split", SPLIT, "--skip-fetch"]
+    for engine in ENGINES_OTEL:
+        otel_argv += ["--engine", engine]
+    otel_argv += [
+        "--modes", "auto", "--binary", cfg.binary, "--model-dir", cfg.model_dir,
+        "--workdir", str(BUILD_ROOT / out.name / "otel-demo"),
+        "--out", str(out / "retrieval-otel-demo" / "report.json"),
+    ]
+    phases.append(Phase(
+        "retrieval-otel-demo", "retrieval-otel-demo", otel_argv, "retrieval-otel-demo/report.json",
+        ("retrieval-otel-demo/report.json",),
+        needs=((SETS["standard"]["data"] + "/labels.json", OTEL_PREP),),
+        tools=("xerj", "ripgrep"),
+    ))
+    checks_argv = [PYTHON, "scripts/engine-checks", "--split", SPLIT, "--out", str(out / "engine-checks"),
+                   "--binary", cfg.binary, "--model-dir", cfg.model_dir]
+    if cfg.container_image:
+        checks_argv += ["--container-image", cfg.container_image]
+    phases.append(Phase(
+        "engine-checks", "engine-checks", checks_argv, "engine-checks/engine-checks.json",
+        ("engine-checks/engine-checks.json",),
+        needs=(("build/bench/HDFS_2k.log", "python3 scripts/fetch-loghub --dataset hdfs-2k"),),
+        tools=("xerj", "ripgrep"),
+    ))
+    for name in cfg.sets:
+        spec = SETS[name]
+        needs = tuple(
+            (f"{spec['data']}/{file}", spec["prepare"])
+            for file in ("labels.json", *(eval_agent_tasks().DATASETS[dataset][0] for dataset in spec["datasets"]))
+        )
+        common = [
+            "--tasks", spec["tasks"], "--data-dir", spec["data"], "--manifest", spec["manifest"], "--faults", spec["faults"],
+        ]
+        # --build-corpora is dropped at run time when this binary and model already built the set's corpora.
+        argv = [PYTHON, "scripts/eval-agent-tasks", "--binary", cfg.binary, "--model-dir", cfg.model_dir, "--split", SPLIT, *common,
+                "--build-corpora"]
+        argv += ["--out", str(out / "agent-tasks" / f"{name}.json"), "--markdown", str(out / "agent-tasks" / f"{name}.md")]
+        phases.append(Phase(
+            f"agent-tasks.{name}", "agent-tasks", argv, f"agent-tasks/{name}.json",
+            (f"agent-tasks/{name}.json", f"agent-tasks/{name}.md"), needs=needs, corpus_set=name,
+        ))
+    runs: list[tuple[str, str, str, list[str], int]] = []  # set, model, group, arms, repeats
+    for name in cfg.sets:
+        runs.append((name, "sonnet", "mcp", cfg.mcp_arms, cfg.repeats))
+    for name in cfg.opus_sets:
+        if name in cfg.sets:
+            runs.append((name, "opus", "mcp", cfg.opus_arms, cfg.opus_repeats))
+    for name in cfg.fallback_sets:
+        if name in cfg.sets:
+            runs.append((name, "sonnet", "builtin", cfg.fallback_arms, cfg.repeats))
+    for name, model, group, arms, repeats in runs:
+        spec = SETS[name]
+        alias = cfg.model_alias(model)
+        stem = f"{name}.{model}.{group}"
+        needs = tuple(
+            (f"{spec['data']}/{file}", spec["prepare"])
+            for file in ("labels.json", *(eval_agent_tasks().DATASETS[dataset][0] for dataset in spec["datasets"]))
+        )
+        argv = [PYTHON, "scripts/eval-agent-llm"]
+        if cfg.gate:
+            argv.append(GATE)
+        argv += ["--claude", cfg.claude or "claude", "--binary", cfg.binary, "--model-dir", cfg.model_dir,
+                 "--model", alias, "--split", SPLIT, "--repeat", str(repeats)]
+        for arm in arms:
+            argv += ["--arm", arm]
+        argv += ["--tasks", spec["tasks"], "--queries", spec["queries"], "--data-dir", spec["data"],
+                 "--manifest", spec["manifest"], "--faults", spec["faults"],
+                 "--max-turns", str(cfg.max_turns), "--session-timeout", f"{cfg.session_timeout:g}"]
+        index_timeout = cfg.index_timeout if cfg.index_timeout is not None else (LONG_LOG_INDEX_TIMEOUT if name == "long-log" else None)
+        if index_timeout is not None:
+            argv += ["--index-timeout", f"{index_timeout:g}"]
+        argv.append("--build-corpora")
+        if "xerj" in arms and cfg.xerj_bin:
+            argv += ["--xerj-bin", cfg.xerj_bin]
+        phase_name = f"agent-llm.{stem}"
+        argv += ["--transcripts", str(transcripts_dir(cfg.out) / phase_name),
+                 "--out", str(out / "agent-llm" / f"{stem}.json"), "--markdown", str(out / "agent-llm" / f"{stem}.md")]
+        phases.append(Phase(
+            phase_name, "agent-llm", argv, f"agent-llm/{stem}.json",
+            (f"agent-llm/{stem}.json", f"agent-llm/{stem}.md"), needs=needs, llm=True,
+            tools=("xerj",) if "xerj" in arms else (), needs_claude=True, corpus_set=name,
+            detail={"set": name, "model": alias, "arms": list(arms), "repeats": repeats},
+        ))
+    return phases
+
+
+def transcripts_dir(out: Path) -> Path:
+    return BUILD_ROOT / out.name / "transcripts"
+
+
+def select(names: list[str] | None, phases: list[Phase], what: str) -> set[str]:
+    """The phase names a comma list of names or groups (or all) stands for."""
+    if names is None:
+        return {phase.name for phase in phases}
+    chosen: set[str] = set()
+    for token in names:
+        matched = {phase.name for phase in phases if token in ("all", phase.name, phase.group)}
+        if not matched:
+            known = ", ".join(sorted({*GROUPS, *(phase.name for phase in phases)}))
+            raise SystemExit(f"error: unknown {what} {token!r}; expected all or one of {known}")
+        chosen |= matched
+    return chosen
+
+
+def argv_key(argv: list[str] | None) -> list[str]:
+    """argv without --build-corpora, which depends on what earlier runs built, not on the settings."""
+    return [token for token in argv or [] if token != "--build-corpora"]
+
+
+def display_argv(argv: list[str], cfg: Config) -> list[str]:
+    """argv with no absolute path: relative to the results folder or the repo, or a placeholder."""
+    named = {cfg.binary: "<nesso-binary>", cfg.model_dir: "<nesso-model-dir>"}
+    if cfg.claude:
+        named[cfg.claude] = "<claude>"
+    if cfg.xerj_bin:
+        named[cfg.xerj_bin] = "<xerj-binary>"
+    shown = []
+    for token in argv:
+        if token == PYTHON:
+            shown.append("python3")
+        elif token in named:
+            shown.append(named[token])
+        elif token.startswith("/"):
+            path = Path(token)
+            for base, prefix in ((cfg.out, ""), (transcripts_dir(cfg.out), "<transcripts>/"), (BUILD_ROOT, "<build>/"), (ROOT, "")):
+                if path == base or base in path.parents:
+                    shown.append(prefix + str(path.relative_to(base)) if path != base else (prefix.rstrip("/") or "."))
+                    break
+            else:
+                shown.append("<path>")
+        else:
+            shown.append(token)
+    return shown
+
+
+# ---- inputs and tools --------------------------------------------------------------------------
+
+
+def missing_inputs(phase: Phase, claude: str | None, env: dict[str, str]) -> list[str]:
+    problems = []
+    for path, command in phase.needs:
+        if not (ROOT / path).exists():
+            problems.append(f"missing {path}; prepare it with: {command}")
+    if phase.needs_claude and not (claude and (Path(claude).is_file() or shutil.which(claude, path=env.get("PATH")))):
+        problems.append("Claude Code not found; install it or pass --claude PATH")
+    for tool in phase.tools:
+        binary = "rg" if tool == "ripgrep" else tool
+        if shutil.which(binary, path=env.get("PATH")) is None:
+            problems.append(f"{binary} not found on PATH; install it with: scripts/install-competitors {tool}")
+    return problems
+
+
+def corpus_stamp(ident: dict) -> str:
+    model = ident.get("nessoModel") or {}
+    return f"{ident.get('nessoBinarySha256')}:{model.get('model_onnx_sha256')}:{model.get('vocab_sha256')}"
+
+
+def corpora_current(stamp: str) -> dict[str, bool]:
+    """Per set: whether its corpora were built by this nesso binary and model (a marker in its data directory)."""
+    current = {}
+    for name, spec in SETS.items():
+        data = ROOT / spec["data"]
+        marker = data / CORPUS_MARKER
+        names = [eval_agent_tasks().CORPUS_NAMES[dataset] for dataset in spec["datasets"]]
+        current[name] = (
+            marker.is_file()
+            and marker.read_text(encoding="utf-8").strip() == stamp
+            and all((data / corpus).exists() for corpus in names)
+        )
+    return current
+
+
+def resolve_claude(explicit: str | None, env: dict[str, str]) -> str | None:
+    return explicit or env.get("CLAUDE_BINARY") or shutil.which("claude", path=env.get("PATH"))
+
+
+# ---- usage limits ----------------------------------------------------------------------------------
+
+
+def usage_limit_sessions(directory: Path) -> int:
+    """Sessions whose raw stream-json transcript shows a stop on a usage limit."""
+    count = 0
+    for path in sorted(directory.glob("*.jsonl")) if directory.is_dir() else []:
+        stopped = False
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(event, dict):
+                continue
+            if event.get("type") == "rate_limit_event":
+                info = event.get("rate_limit_info")
+                stopped = stopped or (isinstance(info, dict) and info.get("status") == "rejected")
+            elif event.get("type") == "result" and event.get("is_error"):
+                stopped = stopped or bool(USAGE_LIMIT_TEXT.search(str(event.get("result", ""))))
+        count += stopped
+    return count
+
+
+# ---- dev-split guard ---------------------------------------------------------------------------------
+
+
+def dev_task_count(set_name: str) -> int:
+    """Dev tasks in a set's committed task file (a task without a split is dev)."""
+    count = 0
+    for line in (ROOT / SETS[set_name]["tasks"]).read_text(encoding="utf-8").splitlines():
+        if line.strip() and not line.lstrip().startswith("#"):
+            count += json.loads(line).get("split", SPLIT) == SPLIT
+    return count
+
+
+def agent_findings(report: object, set_name: str | None) -> list[str]:
+    sc = scorecard()
+    findings = sc.non_dev_splits(report)
+    if not isinstance(report, dict):
+        return [*findings, "not a JSON object"]
+    if "split" not in report:
+        findings.append("no top-level split (expected 'dev')")
+    if set_name is None:
+        return [*findings, "cannot tell which task set this report is for"]
+    tasks = report.get("tasks")
+    if isinstance(tasks, list) and len(tasks) > dev_task_count(set_name):
+        findings.append(f"set {set_name}: {len(tasks)} tasks scored, but its task file has {dev_task_count(set_name)} dev tasks")
+    return findings
+
+
+def check_folder(directory: Path) -> dict[str, list[str]]:
+    """File (relative to directory) -> reasons, for every JSON report under the folder that holds non-dev data."""
+    sc = scorecard()
+    dev_counts: dict[str, int] | None = None
+    own = {"report.json", "status.json", "machine.json"}
+    findings: dict[str, list[str]] = {}
+    for path in sorted(directory.rglob("*.json")):
+        relative = path.relative_to(directory)
+        if len(relative.parts) == 1 and relative.name in own:
+            continue
+        try:
+            report = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            findings[str(relative)] = [f"cannot read the report: {exc}"]
+            continue
+        top = relative.parts[0]
+        if top in ("retrieval", "retrieval-otel-demo"):
+            if dev_counts is None:
+                dev_counts = sc.dev_query_counts(sc.load_eval_retrieval())
+            reasons = sc.dev_split_findings(report, dev_counts)
+        elif top in ("agent-tasks", "agent-llm") and len(relative.parts) == 2:
+            set_name = relative.name.split(".")[0]
+            reasons = agent_findings(report, set_name if set_name in SETS else None)
+        elif top == "engine-checks":
+            reasons = sc.non_dev_splits(report)
+            dataset = report.get("dataset") if isinstance(report, dict) else None
+            if not isinstance(dataset, dict) or dataset.get("split") != SPLIT:
+                reasons.append("dataset.split is not 'dev'")
+            else:
+                if dev_counts is None:
+                    dev_counts = sc.dev_query_counts(sc.load_eval_retrieval())
+                used = dataset.get("queries_used")
+                allowed = dev_counts.get(dataset.get("id"))
+                if isinstance(used, int) and allowed is not None and used > allowed:
+                    reasons.append(f"dataset {dataset.get('id')}: {used} queries used, but its query file has {allowed} dev queries")
+        else:
+            reasons = sc.non_dev_splits(report)
+        if reasons:
+            findings[str(relative)] = reasons
+    return findings
+
+
+def print_findings(findings: dict[str, list[str]]) -> None:
+    for name, reasons in findings.items():
+        for reason in reasons:
+            print(f"dev-scorecard: dev-split guard: {name}: {reason}", file=sys.stderr)
+
+
+# ---- running -----------------------------------------------------------------------------------------
+
+
+def child_env(cfg: Config) -> dict[str, str]:
+    env = {key: value for key, value in os.environ.items() if not key.startswith("NESSO_")}
+    env["PYTHONHASHSEED"] = "0"
+    scorecard().nesso_env(env, Path(cfg.binary), Path(cfg.model_dir), None)
+    if cfg.xerj_bin:
+        env["PATH"] = f"{Path(cfg.xerj_bin).parent}:{env['PATH']}"
+    return env
+
+
+def expand(out: Path, patterns: tuple[str, ...]) -> list[str]:
+    found: list[str] = []
+    for pattern in patterns:
+        found += [str(path.relative_to(out)) for path in sorted(out.glob(pattern)) if path.is_file()]
+    return sorted(set(found))
+
+
+def load_status(out: Path) -> dict[str, dict]:
+    try:
+        data = json.loads((out / "status.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {entry["name"]: entry for entry in data.get("phases", []) if isinstance(entry, dict) and "name" in entry}
+
+
+def write_status(out: Path, plan: list[Phase], entries: dict[str, dict], guard: dict | None) -> None:
+    status: dict = {"development_only": True, "phases": [entries[phase.name] for phase in plan if phase.name in entries]}
+    if guard is not None:
+        status["devSplitGuard"] = guard
+    (out / "status.json").write_text(dump(status), encoding="utf-8")
+
+
+def run_phase(phase: Phase, cfg: Config, env: dict[str, str], previous: dict | None, stamp: str) -> dict:
+    out = cfg.out
+    log_rel = f"logs/{phase.name}.log"
+    hours = cfg.timeout_hours if cfg.timeout_hours is not None else TIMEOUT_HOURS.get(phase.group, DEFAULT_TIMEOUT_HOURS)
+    entry: dict = {
+        "name": phase.name, "group": phase.group, "argv": display_argv(phase.argv, cfg), "log": log_rel,
+        "outputs": [], "exit_code": None, "wall_seconds": 0.0, "reason": None, "outcome": "failed",
+    }
+    carried = int((previous or {}).get("usage_limit_sessions", 0))
+    if phase.llm:
+        entry["usage_limit_sessions"] = carried
+        transcripts = transcripts_dir(out) / phase.name
+        shutil.rmtree(transcripts, ignore_errors=True)
+        transcripts.mkdir(parents=True, exist_ok=True)
+    argv = list(phase.argv)
+    if phase.corpus_set and corpora_current(stamp)[phase.corpus_set]:
+        argv.remove("--build-corpora")
+    print(f"dev-scorecard: {phase.name}: start", file=sys.stderr, flush=True)
+    started = time.monotonic()
+    code, timed_out = run_child(argv, env, ROOT, out / log_rel, hours * 3600)
+    entry["wall_seconds"] = round(time.monotonic() - started, 1)
+    entry["exit_code"] = code
+    entry["outputs"] = expand(out, phase.reports)
+    if timed_out:
+        entry["outcome"] = "timeout"
+    elif code != 0:
+        entry["outcome"] = "failed"
+        entry["reason"] = f"exit {code}"
+    elif not (out / phase.primary).is_file():
+        entry["outcome"] = "failed"
+        entry["reason"] = f"{phase.primary} was not written"
+    else:
+        entry["outcome"] = "ok"
+    if phase.llm:
+        stopped = usage_limit_sessions(transcripts_dir(out) / phase.name)
+        entry["usage_limit_sessions"] = carried + stopped
+        if stopped:
+            entry["outcome"] = "usage_limit"
+            entry["reason"] = f"{stopped} session(s) stopped on a usage limit; rerun the phase"
+    if entry["outcome"] == "ok" and phase.corpus_set:
+        data = ROOT / SETS[phase.corpus_set]["data"]
+        if "--build-corpora" in argv and data.is_dir():
+            (data / CORPUS_MARKER).write_text(stamp + "\n", encoding="utf-8")
+    print(f"dev-scorecard: {phase.name}: {entry['outcome']} in {entry['wall_seconds']} s", file=sys.stderr, flush=True)
+    return entry
+
+
+def settings_of(cfg: Config) -> dict:
+    return {
+        "arms": {"fallback": cfg.fallback_arms, "mcp": cfg.mcp_arms, "opus": cfg.opus_arms},
+        "container_image": cfg.container_image,
+        "development_flag": cfg.dev,
+        "language_model_phases_enabled": cfg.gate,
+        "max_turns": cfg.max_turns,
+        "models": {"opus": cfg.opus_model, "sonnet": cfg.sonnet_model},
+        "model_sampling": NO_SEED_NOTE,
+        "pythonhashseed": "0",
+        "repeats": {"opus": cfg.opus_repeats, "sonnet": cfg.repeats},
+        "retrieval": {"engine_groups": list(RETRIEVAL_GROUPS), "repeat": cfg.retrieval_repeat, "suites": cfg.suites},
+        "retrieval_otel_demo": {"dataset": OTEL_DATASET, "engines": list(ENGINES_OTEL), "split": SPLIT},
+        "session_timeout_seconds": cfg.session_timeout,
+        "sets": cfg.sets,
+        "sets_opus": cfg.opus_sets,
+        "sets_fallback": cfg.fallback_sets,
+        "split": SPLIT,
+    }
+
+
+def tool_versions(cfg: Config, plan: list[Phase], entries: dict[str, dict], env: dict[str, str]) -> dict:
+    """Versions of the tools the finished phases used; null when a tool is not there."""
+    ran = [phase for phase in plan if entries.get(phase.name, {}).get("outcome") in ("ok", "usage_limit", "failed", "timeout")]
+    versions: dict = {"python": ".".join(map(str, sys.version_info[:3]))}
+    if any(phase.llm for phase in ran):
+        claude = resolve_claude(cfg.claude, env)
+        versions["claude"] = tool_version([claude, "--version"], env) if claude else None
+    if any("xerj" in phase.tools for phase in ran) or any(phase.group == "retrieval" for phase in ran):
+        versions["xerj"] = tool_version(["xerj", "--version"], env)
+    if any("ripgrep" in phase.tools for phase in ran) or any(phase.group == "retrieval" for phase in ran):
+        versions["ripgrep"] = tool_version(["rg", "--version"], env)
+    return versions
+
+
+def build_report(cfg: Config, plan: list[Phase], entries: dict[str, dict], ident: dict, machine: dict,
+                 versions: dict, guard: dict) -> dict:
+    phases = []
+    for phase in plan:
+        entry = entries.get(phase.name, {})
+        item = {
+            "name": phase.name, "group": phase.group, "outcome": entry.get("outcome", "skipped"),
+            "reason": entry.get("reason"), "sub_reports": entry.get("outputs", []),
+        }
+        if phase.llm:
+            item["usage_limit_sessions"] = entry.get("usage_limit_sessions", 0)
+            item.update(phase.detail)
+        phases.append(item)
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "development_only": True,
+        "report_only": True,
+        "nesso": {
+            "binary_sha256": ident.get("nessoBinarySha256"),
+            "model": ident.get("nessoModel"),
+            "version_output": ident.get("nessoVersionOutput"),
+        },
+        "nesso_bench": {"commit": machine.get("nessoBenchCommit"), "dirty": machine.get("nessoBenchDirty")},
+        "tools": versions,
+        "settings": settings_of(cfg),
+        "phases": phases,
+        "usage_limit_sessions": sum(item.get("usage_limit_sessions", 0) for item in phases),
+        "devSplitGuard": guard,
+    }
+
+
+# ---- main --------------------------------------------------------------------------------------------
+
+
+def csv(text: str) -> list[str]:
+    return [part.strip() for part in text.split(",") if part.strip()]
+
+
+def parse_sets(text: str, flag: str) -> list[str]:
+    names = csv(text)
+    for name in names:
+        if name not in SETS:
+            raise SystemExit(f"error: {flag}: unknown set {name!r}; expected one of {', '.join(SETS)}")
+    return names
+
+
+def parse_args(argv: list[str] | None) -> argparse.Namespace:
+    llm = eval_agent_llm()
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--nesso-binary", type=Path, help="A nesso binary to score (needs --nesso-model-dir)")
+    parser.add_argument("--nesso-model-dir", type=Path, help="Model directory (model.onnx, vocab.txt) of the binary")
+    parser.add_argument("--nesso-version", help="A pinned release to score instead (scripts/install-nesso downloads it)")
+    parser.add_argument("--out", type=Path, help="Results folder (default results/dev-scorecard/<nesso -V output>)")
+    parser.add_argument("--split", choices=[SPLIT], default=SPLIT, help="Only dev is accepted")
+    parser.add_argument("--check-dev-split", type=Path, metavar="DIR", help="Check the JSON reports under an existing folder and exit")
+    parser.add_argument("--dry-run", action="store_true", help="Print one line per phase with its command; touch nothing")
+    parser.add_argument("--phases", help="Comma-separated phase names or groups to run (default: all)")
+    parser.add_argument("--no-model", action="store_true", help="Run only the deterministic phases")
+    parser.add_argument("--redo", help="Comma-separated phase names or groups to rerun even if ok (or all)")
+    parser.add_argument(GATE, action="store_true", dest="gate", help="Allow the language-model phases (forwarded to eval-agent-llm)")
+    parser.add_argument("--dev", action="store_true", help="Passed to scripts/scorecard: allow WSL, a busy machine, or local changes")
+    parser.add_argument("--sets", default=",".join(SET_NAMES), help="Agent sets: standard, hard, long-log (default: all three)")
+    parser.add_argument("--suites", default=",".join(RETRIEVAL_SUITES), help="Retrieval suites for scripts/scorecard")
+    parser.add_argument("--retrieval-repeat", type=int, help="scorecard --repeat, for a smoke run")
+    parser.add_argument("--memory-max", help="scorecard --memory-max (default: its own)")
+    parser.add_argument("--claude", help="Claude Code binary (default: $CLAUDE_BINARY or claude on PATH)")
+    parser.add_argument("--xerj-bin", help="xerj binary (default: xerj on PATH, installed with scripts/install-competitors if missing)")
+    parser.add_argument("--container-image", help="Image for the install check of scripts/engine-checks")
+    parser.add_argument("--sonnet-model", default="sonnet", help="Model alias of the Sonnet runs (default sonnet)")
+    parser.add_argument("--opus-model", default="opus", help="Model alias of the Opus runs (default opus)")
+    parser.add_argument("--repeats", type=int, default=3, help="Sessions per task and arm for Sonnet (default 3)")
+    parser.add_argument("--opus-repeats", type=int, default=1, help="Sessions per task and arm for Opus (default 1)")
+    parser.add_argument("--opus-sets", default="hard", help="Sets the Opus runs cover (default hard; empty for none)")
+    parser.add_argument("--fallback-sets", default="standard,hard", help="Sets the fallback arms run on (default standard,hard; empty for none)")
+    parser.add_argument("--mcp-arms", default=",".join(ARM_GROUPS["mcp"]), help="Arms of the Sonnet MCP runs")
+    parser.add_argument("--opus-arms", default=",".join(OPUS_ARMS), help="Arms of the Opus runs")
+    parser.add_argument("--fallback-arms", default=",".join(ARM_GROUPS["builtin"]), help="Arms of the fallback runs")
+    parser.add_argument("--max-turns", type=int, default=llm.DEFAULT_MAX_TURNS, help="Assistant turns per session")
+    parser.add_argument("--session-timeout", type=float, default=llm.DEFAULT_TIMEOUT, help="Seconds per session")
+    parser.add_argument("--index-timeout", type=float, help="Seconds per `nesso index` (default: eval-agent-llm's, longer for long-log)")
+    parser.add_argument("--timeout-hours", type=float, help="Wall limit per phase (default: 72 for retrieval, 24 otherwise)")
+    return parser.parse_args(argv)
+
+
+def arms_of(text: str, flag: str) -> list[str]:
+    arms = csv(text)
+    unknown = [arm for arm in arms if arm not in eval_agent_llm().ARMS]
+    if unknown or not arms:
+        raise SystemExit(f"error: {flag}: expected arms from {', '.join(eval_agent_llm().ARMS)}")
+    return arms
+
+
+def make_config(args: argparse.Namespace, out: Path, binary: str, model_dir: str) -> Config:
+    unknown = [suite for suite in csv(args.suites) if suite not in {s.name for s in scorecard().SUITES}]
+    if unknown or not csv(args.suites):
+        raise SystemExit(f"error: --suites: unknown suite {', '.join(unknown) or '(none)'}")
+    return Config(
+        out=out, binary=binary, model_dir=model_dir, sets=parse_sets(args.sets, "--sets"), suites=csv(args.suites),
+        dev=args.dev, gate=args.gate, claude=args.claude, xerj_bin=args.xerj_bin, container_image=args.container_image,
+        memory_max=args.memory_max, retrieval_repeat=args.retrieval_repeat, sonnet_model=args.sonnet_model,
+        opus_model=args.opus_model, repeats=args.repeats, opus_repeats=args.opus_repeats,
+        opus_sets=parse_sets(args.opus_sets, "--opus-sets"), fallback_sets=parse_sets(args.fallback_sets, "--fallback-sets"),
+        mcp_arms=arms_of(args.mcp_arms, "--mcp-arms"), opus_arms=arms_of(args.opus_arms, "--opus-arms"),
+        fallback_arms=arms_of(args.fallback_arms, "--fallback-arms"), max_turns=args.max_turns,
+        session_timeout=args.session_timeout, index_timeout=args.index_timeout, timeout_hours=args.timeout_hours,
+    )
+
+
+def default_out(args: argparse.Namespace, binary: Path | None) -> Path:
+    if args.out is not None:
+        return Path(os.path.abspath(args.out))
+    sc = scorecard()
+    version = sc.nesso_version_output(binary).removeprefix("v") if binary is not None else args.nesso_version.removeprefix("v")
+    return ROOT / "results" / "dev-scorecard" / sc.path_name(version)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    if args.check_dev_split is not None:
+        if not args.check_dev_split.is_dir():
+            raise SystemExit(f"error: --check-dev-split {args.check_dev_split} is not a directory")
+        findings = check_folder(args.check_dev_split)
+        print_findings(findings)
+        return 1 if findings else 0
+    if (args.nesso_version is None) == (args.nesso_binary is None):
+        raise SystemExit("error: pass exactly one of --nesso-version or --nesso-binary")
+    if args.nesso_binary is not None and args.nesso_model_dir is None:
+        raise SystemExit("error: --nesso-binary and --nesso-model-dir go together")
+    if args.nesso_version is not None and args.nesso_model_dir is not None:
+        raise SystemExit("error: --nesso-model-dir goes with --nesso-binary; a release stages its own model")
+    if args.no_model and args.gate:
+        raise SystemExit(f"error: --no-model and {GATE} contradict each other")
+    if min(args.repeats, args.opus_repeats) <= 0 or args.max_turns <= 0 or args.session_timeout <= 0:
+        raise SystemExit("error: repeats, --max-turns and --session-timeout must be positive")
+    binary_path = Path(os.path.abspath(args.nesso_binary)) if args.nesso_binary else None
+    out = default_out(args, binary_path)
+    if args.nesso_binary is not None:
+        binary, model_dir = str(binary_path), os.path.abspath(args.nesso_model_dir)
+    else:
+        binary, model_dir = "<nesso-binary>", "<nesso-model-dir>"  # installed by scripts/install-nesso at run time
+    cfg = make_config(args, out, binary, model_dir)
+    plan = build_plan(cfg)
+    selected = select(csv(args.phases) if args.phases else None, plan, "phase")
+    if args.no_model:
+        selected -= {phase.name for phase in plan if phase.llm}
+    redo = select(csv(args.redo), plan, "redo phase") if args.redo else set()
+
+    if args.dry_run:
+        for phase in plan:
+            note = ""
+            if phase.name not in selected:
+                note = "[not selected] "
+            elif phase.llm and not cfg.gate:
+                note = "[skipped: no model flag] "
+            print(f"{phase.name}: {note}{shlex.join(phase.argv)}")
+        return 0
+
+    if args.nesso_binary is not None:
+        if not binary_path.is_file() or not os.access(binary_path, os.X_OK):
+            raise SystemExit(f"error: --nesso-binary {binary_path} is not an executable file")
+        if not (Path(model_dir) / "model.onnx").is_file():
+            raise SystemExit(f"error: --nesso-model-dir {model_dir} has no model.onnx")
+    out.mkdir(parents=True, exist_ok=True)
+    env = {key: value for key, value in os.environ.items() if not key.startswith("NESSO_")}
+    env["PYTHONHASHSEED"] = "0"
+    if args.nesso_version is not None:
+        install_nesso(args.nesso_version.removeprefix("v"), env)
+        cfg.binary, cfg.model_dir = env["NESSO_BINARY"], env["NESSO_MODEL_DIR"]
+    ident = identity(Path(cfg.binary), Path(cfg.model_dir))
+    machine_path = out / "machine.json"
+    if machine_path.is_file():
+        try:
+            earlier = json.loads(machine_path.read_text(encoding="utf-8")).get("nessoBinarySha256")
+        except ValueError:
+            earlier = None
+        if earlier and earlier != ident.get("nessoBinarySha256"):
+            raise SystemExit(f"error: {out} holds results of another nesso binary (sha256 differs); use another --out")
+    machine = collect_machine(out, args.dev)
+    reasons = scorecard().check_machine(machine, args.dev)
+    info = {key: value for key, value in machine.items() if key != "nessoBinary"}
+    info.update({key: value for key, value in ident.items() if key != "nessoBinary"})
+    info.update({"development_only": True, "developmentOnly": True, "developmentReasons": reasons})
+    machine_path.write_text(dump(info), encoding="utf-8")
+
+    env = child_env(cfg)
+    stamp = corpus_stamp(ident)
+    cfg.claude = resolve_claude(cfg.claude, env)
+    plan = build_plan(cfg)
+    previous = load_status(out)
+    entries = dict(previous)
+    todo: list[Phase] = []
+    for phase in plan:
+        shown = display_argv(phase.argv, cfg)
+        old = previous.get(phase.name)
+        if phase.name not in selected:
+            entries.setdefault(phase.name, {"name": phase.name, "group": phase.group, "outcome": "skipped", "reason": "not selected",
+                                            "argv": shown, "outputs": [], "log": None, "exit_code": None, "wall_seconds": 0.0})
+            continue
+        resumable = (old and old.get("outcome") == "ok" and (out / phase.primary).is_file() and argv_key(old.get("argv")) == argv_key(shown)
+                     and phase.name not in redo)
+        if resumable:
+            continue
+        if phase.llm and not cfg.gate:
+            entries[phase.name] = {"name": phase.name, "group": phase.group, "outcome": "skipped", "reason": "skipped (no model flag)",
+                                   "argv": shown, "outputs": [], "log": None, "exit_code": None, "wall_seconds": 0.0,
+                                   "usage_limit_sessions": int((old or {}).get("usage_limit_sessions", 0))}
+            continue
+        todo.append(phase)
+    needed = sorted({tool for phase in todo for tool in phase.tools})
+    for tool in needed:
+        binary_name = "rg" if tool == "ripgrep" else tool
+        if tool == "xerj" and cfg.xerj_bin:
+            continue
+        if shutil.which(binary_name, path=env["PATH"]) is None:
+            try:
+                install_competitors([tool], env)
+            except (subprocess.CalledProcessError, OSError) as exc:
+                print(f"dev-scorecard: cannot install {tool}: {exc}", file=sys.stderr)
+    write_status(out, plan, entries, None)
+    for phase in todo:
+        problems = missing_inputs(phase, cfg.claude, env)
+        if problems:
+            entries[phase.name] = {
+                "name": phase.name, "group": phase.group, "outcome": "failed", "reason": "; ".join(problems),
+                "argv": display_argv(phase.argv, cfg), "outputs": [], "log": None, "exit_code": None, "wall_seconds": 0.0,
+                **({"usage_limit_sessions": int((previous.get(phase.name) or {}).get("usage_limit_sessions", 0))} if phase.llm else {}),
+            }
+            print(f"dev-scorecard: {phase.name}: failed: {entries[phase.name]['reason']}", file=sys.stderr)
+        else:
+            entries[phase.name] = run_phase(phase, cfg, env, previous.get(phase.name), stamp)
+        write_status(out, plan, entries, None)
+
+    findings = check_folder(out)
+    guard = {"ok": not findings, "findings": findings}
+    print_findings(findings)
+    write_status(out, plan, entries, guard)
+    report = build_report(cfg, plan, entries, ident, machine, tool_versions(cfg, plan, entries, env), guard)
+    (out / "report.json").write_text(dump(report), encoding="utf-8")
+    bad = [name for name, entry in entries.items() if entry.get("outcome") in ("failed", "timeout", "usage_limit")]
+    done = sum(1 for entry in entries.values() if entry.get("outcome") == "ok")
+    print(f"dev-scorecard: {done} of {len(plan)} phases ok, {len(bad)} not ok; results in {out}", file=sys.stderr)
+    return 1 if findings or bad else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

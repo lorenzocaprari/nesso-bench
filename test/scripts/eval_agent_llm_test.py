@@ -1196,6 +1196,84 @@ class BuiltinArms(Workspace):
         self.assertEqual(eal.outside_paths("Read", None, box), [])
         self.assertEqual(eal.outside_paths("Read", {"file_path": 3}, box), [])
 
+    def test_literal_paths_are_not_parsed_as_globs(self) -> None:
+        for name in ("eval[1]-cwd", "eval*-cwd", "eval?-cwd", "eval{a,b}-cwd"):
+            box = pathlib.Path("/tmp") / name / "box"
+            log = f"{box}/app.log"
+            self.assertEqual(eal.outside_paths("Read", {"file_path": log}, box), [], name)
+            self.assertEqual(eal.outside_paths("Read", {"file_path": "app.log"}, box), [], name)
+            self.assertEqual(eal.outside_paths("Grep", {"pattern": "x", "path": log}, box), [], name)
+            self.assertEqual(eal.outside_paths("Glob", {"pattern": "*.log", "path": str(box)}, box), [], name)
+            self.assertEqual(eal.outside_paths("mcp__nesso__grep", {"query": "x", "files": [log]}, box), [], name)
+            self.assertEqual(eal.outside_paths("Read", {"file_path": "/etc/hostname"}, box), ["/etc/hostname"], name)
+            self.assertEqual(eal.outside_paths("Read", {"file_path": f"{box}/../x"}, box), [f"{box}/../x"], name)
+            self.assertEqual(eal.outside_paths("Read", {"file_path": "~/app.log"}, box), ["~/app.log"], name)
+            # A literal path that merely starts like the sandbox is outside, glob characters or not.
+            self.assertEqual(eal.outside_paths("Read", {"file_path": f"{box}2/app.log"}, box), [f"{box}2/app.log"], name)
+        # Only glob arguments are cut at the first glob character: a glob spelling out a sandbox whose own name has a
+        # glob character is reported as outside (conservative), while a glob after a plain sandbox path is inside.
+        box = pathlib.Path("/tmp/eval[1]-cwd/box")
+        self.assertEqual(eal.outside_paths("Glob", {"pattern": "/tmp/eval[1]-cwd/box/*.log"}, box), ["/tmp/eval[1]-cwd/box/*.log"])
+        self.assertEqual(eal.outside_paths("Glob", {"pattern": "*.log"}, box), [])
+        self.assertEqual(eal.outside_paths("Glob", {"pattern": "/tmp/box/*.log"}, pathlib.Path("/tmp/box")), [])
+
+    def test_a_sandbox_with_a_glob_character_in_its_name_is_not_outside(self) -> None:
+        temp = self.tmp / "eval[1]-tmp"
+        temp.mkdir()
+        report = self.report_of(self.run_three(env={"TMPDIR": str(temp), "FAKE_CLAUDE_BUILTIN": "Read"}))
+        for arm in ("nesso-builtin", "builtin"):
+            (run,) = report["tasks"][0]["arms"][arm]["runs"]
+            self.assertIs(run["outside_sandbox"], False, arm)
+            self.assertEqual(run["outside_sandbox_calls"], 0, arm)
+        self.assertGreater(report["tasks"][0]["arms"]["builtin"]["runs"][0]["builtin_calls"], 1)
+
+    def test_a_late_outside_call_is_audited_after_the_turn_budget(self) -> None:
+        completed = self.run_cli(
+            "--task", "pay-01-containers", "--max-turns", "1", "--transcripts", str(self.tmp / "tr"),
+            mode="late_outside", arms=("nesso", "builtin", "nesso-builtin"),
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        report = json.loads(completed.stdout)
+        arms = report["tasks"][0]["arms"]
+        for arm in ("builtin", "nesso-builtin"):
+            (run,) = arms[arm]["runs"]
+            self.assertEqual(run["stop"], "turn_budget", arm)
+            self.assertIs(run["outside_sandbox"], True, arm)
+            self.assertEqual(run["outside_sandbox_calls"], 1, arm)
+            self.assertIs(run["outside_sandbox_audit_complete"], False, arm)
+            self.assertEqual(run["tool_calls"], 0, arm)  # the turn budget counted only what the loop consumed
+            self.assertEqual(report["summary"][arm]["outside_sandbox_audit_incomplete_runs"], 1, arm)
+            transcript = (self.tmp / "tr" / f"pay-01-containers.{arm}.1.jsonl").read_text(encoding="utf-8")
+            self.assertIn('"id": "m6"', transcript)  # the lines after the cut are in the transcript
+            self.assertIn("/etc/hostname", transcript)
+        (plain,) = arms["nesso"]["runs"]
+        self.assertIsNone(plain["outside_sandbox"])
+        self.assertIsNone(plain["outside_sandbox_audit_complete"])
+        self.assertEqual(report["summary"]["nesso"]["outside_sandbox_audit_incomplete_runs"], 0)
+
+    def test_a_late_outside_call_is_audited_after_the_timeout(self) -> None:
+        completed = self.run_cli(
+            "--task", "pay-01-containers", "--session-timeout", "2", mode="late_outside", arms=("builtin",),
+        )
+        self.assertEqual(completed.returncode, 1)
+        (run,) = json.loads(completed.stdout)["tasks"][0]["arms"]["builtin"]["runs"]
+        self.assertEqual(run["stop"], "timeout")
+        self.assertIs(run["outside_sandbox"], True)
+        self.assertIs(run["outside_sandbox_audit_complete"], False)
+
+    def test_a_finished_session_has_a_complete_audit(self) -> None:
+        report = self.report_of(self.run_three())
+        arms = report["tasks"][0]["arms"]
+        for arm in ("nesso-builtin", "builtin"):
+            self.assertIs(arms[arm]["runs"][0]["outside_sandbox_audit_complete"], True, arm)
+            self.assertEqual(report["summary"][arm]["outside_sandbox_audit_incomplete_runs"], 0, arm)
+        self.assertIsNone(arms["nesso"]["runs"][0]["outside_sandbox_audit_complete"])
+
+    def test_a_session_that_cannot_start_has_an_incomplete_audit(self) -> None:
+        *_, audit, complete = eal.run_session(["/nonexistent/claude"], self.tmp, 5.0, 3)
+        self.assertIs(complete, False)
+        self.assertEqual(audit.tool_use_order, [])
+
     def test_a_fake_tool_call_outside_the_sandbox_is_flagged(self) -> None:
         state = eal.StreamState()
         box = pathlib.Path("/tmp/box")
