@@ -4,7 +4,8 @@
     scripts/scorecard --nesso-version 0.3.1 [--out results/0.3.1]
                       [--suites ...] [--groups ...] [--memory-max 48G]
                       [--timeout-hours 8] [--repeat N] [--nesso-threads-1]
-                      [--nesso-fp32] [--dev] [--dry-run]
+                      [--nesso-fp32] [--split dev|all] [--dev] [--dry-run]
+    scripts/scorecard --check-dev-split DIR
     scripts/scorecard --nesso-binary PATH --nesso-model-dir DIR
                       [--nesso-fp32 --nesso-fp32-model-dir DIR] [...]
 
@@ -46,6 +47,16 @@ NESSO_MODEL_DIR). --nesso-fp32 then also needs --nesso-fp32-model-dir DIR
 the -V output is exactly a version scripts/install-nesso pins, the run is
 development-only, as with --dev, and machine.json says why in
 developmentReasons.
+
+--split dev|all passes --split to every scripts/eval-retrieval run. The default,
+all, scores the dev and test queries, as a release does. With dev, the run
+scores dev queries only and ends by checking every report it wrote
+(raw/<suite>/<group>.json and merged/<suite>.json): a row or task with a split
+other than dev, or a dataset that scored more queries than its committed query
+file has dev queries, is printed to stderr, recorded in status.json as
+devSplitGuard, and makes the exit status 1. With all, nothing is checked.
+--check-dev-split DIR runs the same check on an existing results directory and
+exits 1 on findings; it reads only the committed query files.
 
 Layout under --out: machine.json, status.json, raw/<suite>/<group>.json and
 .log, merged/<suite>.json. Indexes and temporary corpora go to
@@ -226,13 +237,14 @@ class Run:
     def log(self, out: Path) -> Path:
         return out / "raw" / self.suite.name / f"{self.group.name}.log"
 
-    def command(self, out: Path, python: str, env: dict[str, str]) -> list[str]:
+    def command(self, out: Path, python: str, env: dict[str, str], split: str = "all") -> list[str]:
         argv = [
             python,
             str(ROOT / "scripts" / "eval-retrieval"),
             "--dataset",
             self.suite.dataset,
             *(["--measure", "--repeat", str(self.suite.repeat)] if self.suite.measure else []),
+            *(["--split", split] if split != "all" else []),
             "--skip-fetch",
             "--workdir",
             str(work_root(out) / self.suite.name / self.group.name),
@@ -252,6 +264,101 @@ class Run:
         if "xerj-neural" in self.group.engines and env.get("XERJ_MODEL_DIR"):
             argv += ["--xerj-model-dir", env["XERJ_MODEL_DIR"]]
         return argv
+
+
+# ---- dev-split guard -------------------------------------------------------
+
+
+def dev_query_counts(eval_retrieval) -> dict[str, int]:
+    """Dataset name -> number of dev queries in its committed query file.
+
+    The files are the ones scripts/eval-retrieval scores (hdfs-2k-json shares
+    hdfs_2k.jsonl, support-bundle has bundle.jsonl, needles have their own
+    files), read with its own loaders.
+    """
+    counts: dict[str, int] = {}
+    cache: dict[Path, int] = {}
+    for table in (
+        eval_retrieval.DATASETS_2K,
+        eval_retrieval.DATASETS_ENCODED,
+        eval_retrieval.DATASETS_FORMATS,
+        eval_retrieval.DATASETS_HELDOUT,
+        eval_retrieval.DATASETS_MULTILINE,
+        {eval_retrieval.BUNDLE_SPEC.name: eval_retrieval.BUNDLE_SPEC},
+    ):
+        for name, spec in table.items():
+            if spec.queries_path not in cache:
+                cache[spec.queries_path] = sum(1 for query in eval_retrieval.load_queries(spec.queries_path) if query.split == "dev")
+            counts[name] = cache[spec.queries_path]
+    for name, needle in eval_retrieval.DATASETS_NEEDLE.items():
+        if needle.queries_path not in cache:
+            cache[needle.queries_path] = sum(1 for query in eval_retrieval.load_needle_queries(needle.queries_path) if query.split == "dev")
+        counts[name] = cache[needle.queries_path]
+    records = eval_retrieval.load_otel_demo_query_records(eval_retrieval.OTEL_DEMO_QUERIES)
+    for name in eval_retrieval.DATASETS_OTEL_DEMO:
+        counts[name] = sum(1 for record in records if record["split"] == "dev")
+    return counts
+
+
+def non_dev_splits(node: object, where: str = "") -> list[str]:
+    """Where a report names a split other than dev, at any depth.
+
+    eval-retrieval writes "split" on a query row only when it is not dev; the
+    agent runners write a top-level split and one per task. A missing field
+    proves nothing, so dev_split_findings also compares query counts.
+    """
+    found: list[str] = []
+    if isinstance(node, dict):
+        split = node.get("split")
+        if isinstance(split, str) and split != "dev":
+            found.append(f"{where or 'report'}: split {split!r}")
+        for key, value in node.items():
+            found += non_dev_splits(value, f"{where}.{key}" if where else str(key))
+    elif isinstance(node, list):
+        for index, value in enumerate(node):
+            found += non_dev_splits(value, f"{where}[{index}]")
+    return found
+
+
+def dev_split_findings(report: object, dev_counts: dict[str, int]) -> list[str]:
+    """Reasons a parsed report holds non-dev data; empty when it is dev only."""
+    findings = non_dev_splits(report)
+    datasets = report.get("datasets") if isinstance(report, dict) else None
+    for entry in datasets if isinstance(datasets, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        name, scored = entry.get("dataset", entry.get("name")), entry.get("query_count")
+        # No scored queries (a speed and memory run) or an unknown dataset: nothing to compare.
+        if not isinstance(scored, int) or isinstance(scored, bool) or name not in dev_counts:
+            continue
+        if scored > dev_counts[name]:
+            findings.append(f"dataset {name}: {scored} scored queries, but its query file has {dev_counts[name]} dev queries")
+    return findings
+
+
+def check_dev_split(directory: Path, eval_retrieval=None) -> dict[str, list[str]]:
+    """File (relative to directory) -> reasons, for each raw/<suite>/<group>.json and merged/<suite>.json holding non-dev data."""
+    dev_counts: dict[str, int] | None = None
+    findings: dict[str, list[str]] = {}
+    for path in sorted([*directory.glob("raw/*/*.json"), *directory.glob("merged/*.json")]):
+        relative = str(path.relative_to(directory))
+        try:
+            report = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            findings[relative] = [f"cannot read the report: {exc}"]
+            continue
+        if dev_counts is None:
+            dev_counts = dev_query_counts(eval_retrieval or load_eval_retrieval())
+        reasons = dev_split_findings(report, dev_counts)
+        if reasons:
+            findings[relative] = reasons
+    return findings
+
+
+def report_dev_split(findings: dict[str, list[str]]) -> None:
+    for name, reasons in findings.items():
+        for reason in reasons:
+            print(f"scorecard: dev-split guard: {name}: {reason}", file=sys.stderr)
 
 
 def pick(names: str | None, known: tuple, label: str) -> list:
@@ -484,14 +591,14 @@ def outcome(code: int, memory_max: str | None, log_text: str, timed_out: bool, s
     return f"failed (exit {code})"
 
 
-def execute(run: Run, out: Path, python: str, env: dict[str, str], memory_max: str | None, timeout_hours: float) -> dict:
+def execute(run: Run, out: Path, python: str, env: dict[str, str], memory_max: str | None, timeout_hours: float, split: str = "all") -> dict:
     run.report(out).parent.mkdir(parents=True, exist_ok=True)
     run_env = dict(env)
     if run.group.threads is not None:
         run_env["NESSO_THREADS"] = run.group.threads
     else:
         run_env.pop("NESSO_THREADS", None)
-    argv = run.command(out, python, run_env)
+    argv = run.command(out, python, run_env, split)
     print(f"scorecard: {run.suite.name} {run.group.name}: start", file=sys.stderr, flush=True)
     started = time.monotonic()
     unit = scope_name(run.suite.name, run.group.name) if memory_max is not None else None
@@ -548,10 +655,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repeat", type=int, default=None, help="Repeats for every measured suite (default: each suite's own)")
     parser.add_argument("--nesso-threads-1", action="store_true", help="Also run nesso and grep at NESSO_THREADS=1")
     parser.add_argument("--nesso-fp32", action="store_true", help="Also run nesso with the fp32 model")
+    parser.add_argument("--split", choices=("dev", "all"), default="all", help="Query split every run scores: all (dev and test, the default) or dev only, checked at the end")
+    parser.add_argument("--check-dev-split", type=Path, default=None, metavar="DIR", help="Check the reports under an existing results directory for non-dev data and exit")
     parser.add_argument("--dev", action="store_true", help="Allow WSL, a busy machine, or local changes; marks results development-only")
     parser.add_argument("--dry-run", action="store_true", help="Print the runs as JSON lines and exit")
     args = parser.parse_args(argv)
 
+    if args.check_dev_split is not None:
+        if not args.check_dev_split.is_dir():
+            raise SystemExit(f"error: --check-dev-split {args.check_dev_split} is not a directory")
+        findings = check_dev_split(args.check_dev_split)
+        report_dev_split(findings)
+        return 1 if findings else 0
     if (args.nesso_version is None) == (args.nesso_binary is None):
         raise SystemExit("error: pass exactly one of --nesso-version or --nesso-binary")
     if (args.nesso_binary is None) != (args.nesso_model_dir is None):
@@ -600,7 +715,7 @@ def main(argv: list[str] | None = None) -> int:
                 "threads": run.group.threads,
                 "fp32": run.group.fp32,
                 "merged": run.merged,
-                "argv": run.command(out, "python3", dry_env)[1:],
+                "argv": run.command(out, "python3", dry_env, args.split)[1:],
             }, sort_keys=True))
         return 0
 
@@ -647,17 +762,20 @@ def main(argv: list[str] | None = None) -> int:
     entries = []
     status_path = out / "status.json"
     for run in runs:
-        entries.append(execute(run, out, python, env, memory_max, args.timeout_hours))
+        entries.append(execute(run, out, python, env, memory_max, args.timeout_hours, args.split))
         status_path.write_text(json.dumps({"runs": entries}, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     merges = [merge_suite(suite, entries, out) for suite in suites]
     finished = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    status_path.write_text(
-        json.dumps({"finishedAt": finished, "merges": merges, "runs": entries}, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
+    status: dict = {"finishedAt": finished, "merges": merges, "runs": entries}
+    guard_findings: dict[str, list[str]] = {}
+    if args.split == "dev":
+        guard_findings = check_dev_split(out)
+        status["devSplitGuard"] = {"ok": not guard_findings, "findings": guard_findings}
+        report_dev_split(guard_findings)
+    status_path.write_text(json.dumps(status, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     failed = [entry for entry in entries if entry["outcome"] != "ok"]
     print(f"scorecard: {len(entries) - len(failed)} of {len(entries)} runs ok; results in {out}", file=sys.stderr)
-    return 0
+    return 1 if guard_findings else 0
 
 
 if __name__ == "__main__":
