@@ -482,6 +482,16 @@ report says how many sessions were rerun.
 - One folder per nesso build, `results/dev-scorecard/<nesso -V output>/`, with `report.json`
   (sorted keys, no timestamps, no paths), `machine.json`, `status.json` (one entry per phase, so a
   run can resume), and the raw sub-reports.
+  The folder layout that `scripts/dev-scorecard` writes (every JSON file it writes itself carries
+  `"development_only": true`):
+  - `report.json`, `machine.json`, `status.json`, and `logs/<phase>.log`.
+  - `retrieval/`: the output of `scripts/scorecard --split dev` (`machine.json`, `status.json`,
+    `raw/<suite>/<group>.json`, `merged/<suite>.json`).
+  - `retrieval-otel-demo/report.json`: `eval-retrieval` on `all-otel-demo` with `--split dev`.
+  - `engine-checks/engine-checks.json`.
+  - `agent-tasks/<set>.json` and `.md`, with `<set>` one of `standard`, `hard`, `long-log`.
+  - `agent-llm/<set>.<model>.<group>.json` and `.md`, with `<model>` the alias (`sonnet`, `opus`)
+    and `<group>` `mcp` (arms nesso, grep, xerj) or `builtin` (arms nesso-builtin, builtin).
 - A rendered page, `docs/dev-scorecard/<build>.md`.
 - Every file carries a development-only banner.
 
