@@ -1232,6 +1232,20 @@ class BuiltinArms(Workspace):
         self.assertTrue((eal.sandbox_stage(self.data, "containers") / "app.nesso").is_file())
         self.assertFalse((self.data / "otel_demo_containers.nesso").exists())  # the nesso arms' corpus is not built for them
 
+    def test_sandbox_corpus_build_seconds_are_reported(self) -> None:
+        report = self.report_of(self.run_cli("--task", "pay-01-containers", arms=("builtin",)))
+        built = report["index_build_seconds"]
+        self.assertEqual(list(built), ["nesso-builtin"])
+        self.assertEqual(set(built["nesso-builtin"]), {"containers"})
+        self.assertGreaterEqual(built["nesso-builtin"]["containers"], 0)
+
+    def test_builtin_rows_of_another_file_are_not_counted(self) -> None:
+        rows = ["1:root:x:0:0", "2:daemon:x:1:1"]
+        self.assertEqual(eal.result_lines("builtin", "app.log", "Read", rows, {"file_path": "/etc/hostname"}), set())
+        self.assertEqual(eal.result_lines("builtin", "app.log", "Read", rows, {"file_path": "/tmp/box/app.log"}), {1, 2})
+        self.assertEqual(eal.result_lines("builtin", "app.log", "Grep", rows, {"pattern": "x"}), {1, 2})
+        self.assertEqual(eal.result_lines("builtin", "app.log", "Grep", rows, {"pattern": "x", "path": "app.nesso"}), set())
+
     def test_the_default_arms_are_unchanged(self) -> None:
         self.assertEqual(eal.DEFAULT_ARMS, ("nesso", "grep"))
         self.assertEqual(eal.ARMS[-2:], ("nesso-builtin", "builtin"))

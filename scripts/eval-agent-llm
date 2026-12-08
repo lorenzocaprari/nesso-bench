@@ -285,15 +285,23 @@ def sandbox_stage(data_dir: Path, dataset: str) -> Path:
 
 
 def build_sandbox_stages(
-    binary: str, data_dir: Path, datasets: dict[str, Path], model_dir: str | None, timeout: float
-) -> None:
+    binary: str,
+    data_dir: Path,
+    datasets: dict[str, Path],
+    model_dir: str | None,
+    timeout: float,
+    clock=time.monotonic,
+) -> dict[str, float]:
     """For each dataset: copy its file to `app<suffix>` in its stage directory and run `nesso index` on that copy.
 
     The corpus keeps each source path as `index` was given it, and `search` reads a relative path next to the
     corpus file, so indexing `app.log` from inside the stage directory gives a corpus that works wherever the two
     files sit together, and that names no other path. (Indexing the original would store its absolute path, which a
     corpus would then print and read from outside the sandbox.) The stage is rebuilt every time.
+
+    Returns the wall seconds of each nesso index, by dataset (the copy is not timed).
     """
+    seconds: dict[str, float] = {}
     for dataset, source in sorted(datasets.items()):
         stage = sandbox_stage(data_dir, dataset)
         shutil.rmtree(stage, ignore_errors=True)
@@ -306,6 +314,7 @@ def build_sandbox_stages(
         if dataset in eat.DATASET_JSON_FIELD:
             argv += ["--json-field", eat.DATASET_JSON_FIELD[dataset]]
         argv += ["-o", SANDBOX_CORPUS, log.name]
+        begun = clock()
         try:
             completed = subprocess.run(argv, capture_output=True, check=False, timeout=timeout, cwd=stage)
         except subprocess.TimeoutExpired:
@@ -315,6 +324,8 @@ def build_sandbox_stages(
         if completed.returncode != 0:
             tail = completed.stderr.decode("utf-8", errors="replace").strip()[-eat.ERROR_TEXT_KEEP :]
             raise UsageError(f"nesso index of the {dataset} sandbox corpus exited with status {completed.returncode}: {tail}")
+        seconds[dataset] = round(clock() - begun, 1)
+    return seconds
 
 
 def stage_files(data_dir: Path, dataset: str, source: Path) -> list[Path]:
@@ -411,6 +422,7 @@ class StreamState:
         self.tool_use_order: list[str] = []
         self.tool_inputs: dict[str, object] = {}
         self.results: list[tuple[str, list[str]]] = []  # (tool name, text blocks)
+        self.result_inputs: list[object] = []  # the input of the call each result answers
         self.result_times: list[float | None] = []  # seconds from session start at which each result was read
         self.init_tools: list[str] | None = None
         self.init_model: str | None = None
@@ -454,6 +466,7 @@ class StreamState:
                 if block.get("type") == "tool_result":
                     name = self.tool_uses.get(str(block.get("tool_use_id")), "")
                     self.results.append((name, result_texts(block.get("content"))))
+                    self.result_inputs.append(self.tool_inputs.get(str(block.get("tool_use_id"))))
                     self.result_times.append(at)
         elif kind == "result":
             self.result = event
@@ -479,10 +492,30 @@ def compact_rows(text: str) -> list[tuple[str, int]]:
 BUILTIN_ROW = re.compile(r"^\s*(\d+)[:\t\u2192]")
 
 
-def result_lines(arm: str, data_name: str, name: str, texts: list[str]) -> set[int]:
+def builtin_source_is_data(arguments: object, data_name: str) -> bool:
+    """Whether a built-in call's path arguments can be the session's log.
+
+    False only when the call names paths and none of them is the log (by file name): a Read of another file
+    returns that file's numbered lines, which are not lines of the log. A call with no path argument reads the
+    working directory, which holds the log.
+    """
+    if not isinstance(arguments, dict):
+        return True
+    named: list[str] = []
+    for key in PATH_KEYS:
+        value = arguments.get(key)
+        for item in value if isinstance(value, list) else [value]:
+            if isinstance(item, str) and item:
+                named.append(item)
+    return not named or any(os.path.basename(item.rstrip("/")) == data_name for item in named)
+
+
+def result_lines(arm: str, data_name: str, name: str, texts: list[str], arguments: object = None) -> set[int]:
     """Line numbers of the data file that one tool result of the arm's tools carries."""
     found: set[int] = set()
     if name in BUILTIN_TOOLS and arm in BUILTIN_ARMS:
+        if not builtin_source_is_data(arguments, data_name):
+            return found
         # Best effort: numbered rows (N:text of a content-mode Grep, N<tab>text or N->text of Read).
         for text in texts:
             for raw in text.split("\n"):
@@ -504,18 +537,21 @@ def result_lines(arm: str, data_name: str, name: str, texts: list[str]) -> set[i
     return found
 
 
-def returned_lines(arm: str, data_name: str, results: list[tuple[str, list[str]]]) -> set[int]:
+def returned_lines(
+    arm: str, data_name: str, results: list[tuple[str, list[str]]], inputs: list[object] | None = None
+) -> set[int]:
     """Line numbers of the data file that tool results of the arm's tools carry."""
     found: set[int] = set()
-    for name, texts in results:
-        found |= result_lines(arm, data_name, name, texts)
+    arguments = inputs if inputs is not None else [None] * len(results)
+    for (name, texts), given in zip(results, arguments):
+        found |= result_lines(arm, data_name, name, texts, given)
     return found
 
 
 def first_hit_seconds(arm: str, data_name: str, state: StreamState, relevant: set[int]) -> float | None:
     """Seconds from the session's start to the first tool result that carries a relevant line, else None."""
-    for (name, texts), at in zip(state.results, state.result_times):
-        if at is not None and result_lines(arm, data_name, name, texts) & relevant:
+    for (name, texts), at, given in zip(state.results, state.result_times, state.result_inputs):
+        if at is not None and result_lines(arm, data_name, name, texts, given) & relevant:
             return round(at, 3)
     return None
 
@@ -653,7 +689,7 @@ def run_record(
         text = state.assistant_text
     cited, parsed, over = cited_lines(text)
     position = next((place for place, line in enumerate(cited, start=1) if line in relevant), None)
-    returned = returned_lines(arm, data_name, state.results)
+    returned = returned_lines(arm, data_name, state.results, state.result_inputs)
     result = state.result or {}
     builtin_names = [name for name in state.tool_uses.values() if is_builtin_call(name)]
     outside = 0
@@ -1090,7 +1126,9 @@ def run(args: argparse.Namespace) -> tuple[dict, bool]:
         datasets = {entry["task"]["dataset"]: entry["data_file"] for entry in entries}
         if args.build_corpora:
             assert nesso is not None
-            build_sandbox_stages(nesso, args.data_dir, datasets, args.model_dir, args.index_timeout)
+            index_seconds["nesso-builtin"] = build_sandbox_stages(
+                nesso, args.data_dir, datasets, args.model_dir, args.index_timeout, CLOCK
+            )
         stages = {dataset: stage_files(args.data_dir, dataset, path) for dataset, path in datasets.items()}
     args.stages = stages
     version = claude_version(claude)
