@@ -321,3 +321,172 @@ Scripted agent tasks (`scripts/eval-agent-tasks`) use the same labels. Each task
 Agent benchmark with a language model (`scripts/eval-agent-llm`) puts Claude Code, run headless, in the loop on the same tasks and labels. The arms get the same prompt, the natural-language query of the task and the path of the dataset file, and differ in their one tool server: `nesso mcp`, or a `grep` tool over the one file; an optional third arm is the nesso arm told, in one added sentence, to call `overview` first, and an optional fourth is a single `search` tool over a lexical XERJ index of the file (BM25 `match` on the text of each line, served by a thin wrapper over a local XERJ node, not the official `xerj mcp` server, whose 24 tools and code-search default would not be a like-for-like tool surface). The XERJ arm has no semantic or neural mode, runs locally or per release only, and records the XERJ version. The agent has no built-in tool, chooses its own calls, and ends with the line numbers it cites. For each session, the script records whether a cited line is relevant and its position, whether a relevant line was in a tool result, the number of tool calls, the tokens of the session's usage, the bytes of tool results, and the time. The labels, the relevance rule, and the split are those of the scripted tasks, and `dev` is the default. Limits: the model gives different answers from run to run and the CLI has no seed, so a result is a set of repeats on one model and CLI version, not a number to quote; tokens include the CLI's own prompt and the tool descriptions; and the run is development-only and report-only, never part of CI. No pass bar is set.
 
 <!-- otel-demo-faults:end -->
+
+## Dev-split scorecard
+
+<!-- dev-split-scorecard:start -->
+
+This section was written, and committed on its own, before any score of the dev-split scorecard
+was computed. The scorecard is one command that produces one report per nesso build, on one
+machine, and puts nesso next to xerj, ripgrep, and a grep-only agent on dev-split inputs only,
+with every column defined below before the first run. It is development-only and report-only. It
+makes no quality claim, sets no pass bar, and is not a published result: the published,
+fixed-machine release scorecard (rule 6) stays the published comparison. Nesso's ranking was tuned
+while looking at the dev queries (rule 1), so a dev-only comparison can favour nesso against tools
+that were not tuned on these queries; that is one reason the release scorecard, which reports the
+test split, stays the published comparison. Do not edit the rules below after seeing results. A
+change is a new section with the reason, and the old numbers stay labelled as produced under the
+old rules. First-run numbers may be committed in this repository, marked development-only.
+
+### Dev split only
+
+Only dev queries and dev agent tasks are scored. Test queries, held-out systems
+(`all-heldout`), multi-line trace sets (`all-multiline`), and test agent tasks are never scored,
+and their results are never read (rules 1, 8, and 9).
+
+Every sub-report the scorecard collects is checked afterwards for rows from another split:
+
+- `eval-retrieval` marks only non-dev rows. A row of a test, held-out, or multi-line query carries
+  `"split": "test"` (or `heldout`, `multiline`); dev rows carry no `split`.
+- `scripts/eval-agent-tasks` and `scripts/eval-agent-llm` reports carry a top-level `split`.
+- The check fails when any row or report names a split other than `dev`. It also compares the
+  number of queries scored per dataset with the number of dev queries in that dataset's committed
+  query file, because a missing `split` field cannot prove that a row is dev.
+
+### Inputs
+
+All inputs are dev-split and already pinned in this repository.
+
+| Group | Data |
+| --- | --- |
+| Retrieval quality | The scorecard suites `2k`, `formats`, `json`, `bundle`, `bgl-needle-100k`, and `bgl-needle-1m` (`SUITES` in `scripts/scorecard`), and the OpenTelemetry demo (`all-otel-demo`), which needs an explicit `--split dev` because `eval-retrieval` refuses the default for it. |
+| Speed and memory | The same suites with `--measure` (`bundle` refuses it): 100,000 and 1,000,000 lines through the two BGL needle windows. |
+| Agent, standard set | The dev tasks on the OpenTelemetry demo capture in `test/eval/otel-demo/tasks/agent_tasks.jsonl`: 38 today (21 on the OTLP file, 17 on the container logs). The committed reports in `results/agent-llm-dev` hold 21 of them, from before later dev tasks were added. |
+| Agent, hard set | The 28 dev tasks of `test/eval/hard/tasks/hard_tasks.jsonl` (as in `results/agent-llm-hard-dev`). |
+| Agent, long-log set | A new set on the BGL 1,000,000-line window, built from the 27 committed needle symptom queries (all dev). |
+
+The needle symptom queries "avoid the log's own words where they can", but unlike the hard set
+they are not checked for sharing no word with the log. The long-log set may therefore be easier
+for grep than the hard set, and the two are never pooled. The suites `thunderbird-needle-1m` and
+`full-1m` are not part of the first report.
+
+### Columns
+
+Every column is defined here. A cell that was not measured says "not yet measured"; nothing is
+guessed.
+
+#### A. Retrieval quality (deterministic, report-only)
+
+- **Engines:** nesso (mode `auto`), xerj (the lexical `xerj` engine), and ripgrep, per suite and
+  pooled. ripgrep ranks exactly like grep, so its quality equals grep's.
+- **Metrics:** MRR, nDCG@10, and recall@10. On the needle suites also precision@10 and found.
+- **Comparison:** nesso minus the other engine, with a 95% paired bootstrap interval and a
+  win, tie, or loss verdict (`scripts/eval-retrieval-compare --margins`), as in rule 4. Losses are
+  listed (rule 3).
+- **xerj** (version 1.0.0-rc.104) runs at its defaults. The engine here is lexical BM25 with no
+  semantic or neural mode, and that limit is printed beside the numbers. `xerj-neural` and
+  `xerj-semantic` are not part of the first report. ripgrep is version 15.2.0.
+
+#### B. Speed and memory (development-only, same machine)
+
+From `--measure`, at 100,000 and 1,000,000 lines: index wall time, index peak RSS, index size and
+its ratio to the log, query p50 and p95, query peak RSS, and cold time to first result
+(`timeToFirstResultSeconds`).
+
+- grep and ripgrep have no index; their index cells say `none`, not `0`.
+- xerj is spawned inside the timed process tree, so its RSS includes its server.
+- Only ratios between engines measured on the same machine are compared. The report records the
+  CPU.
+
+#### C. Agent sessions (language model, development-only)
+
+| Arm | Tool surface |
+| --- | --- |
+| nesso | `nesso mcp` (`overview`, `grep`, `search`) |
+| grep-only agent | `scripts/grep_mcp_server.py`: one `grep` tool over the one file |
+| xerj | `scripts/xerj_mcp_server.py`: one lexical `search` tool over a local xerj node, not xerj's official MCP server |
+
+The sets are the standard (38 dev tasks), hard (28), and long-log (27) sets. Per arm and set the
+report gives, as the committed agent READMEs already do:
+
+- **found**, a cited line is relevant (`cited_hit`), as a count per repeat and its mean, min, and
+  max;
+- tool calls, input tokens including cache (`input_total`), output tokens, and median wall
+  seconds;
+- `returned_hit`, a relevant line was in a tool result whether or not it was cited;
+- per-class and paired wins, ties, and losses.
+
+The bytes of each arm's MCP tool list are printed beside the token columns, because the size of
+the tool list changes the input tokens.
+
+The scripted runner (`scripts/eval-agent-tasks`, no model, deterministic) is run on the three
+sets, nesso against capped grep, with returned bytes as a proxy for tokens. There is no scripted
+xerj arm.
+
+**Models and repeats.** Sonnet runs 3 repeats per task and arm, on all three sets and all three
+arms. Opus runs 1 repeat, on the hard set only, on the nesso and grep arms. A column from 1
+repeat is labelled "indicative, 1 repeat" and can only prompt a follow-up run, not support a
+conclusion.
+
+**Order.** Arms are interleaved per task, not one arm run to completion before the next, so
+prompt-cache state does not favour the arm that runs later.
+
+**Usage limits.** A session that stops on a usage limit is rerun, not counted as "not found". The
+report says how many sessions were rerun.
+
+#### D. New columns
+
+- **Fallback rate.** The share of agent sessions that use one of the agent's built-in file tools
+  instead of, or besides, the MCP tools. It needs a new arm that gives the agent a small set of
+  built-in file tools (Read, Grep, Glob) together with the nesso MCP tools; the arms above run
+  with no built-in tool. A built-ins-only arm (Read, Grep, Glob, no MCP server) runs on the same
+  tasks as a reference, so the report shows found, calls, and tokens for built-ins alone and for
+  built-ins plus nesso, and the fallback share inside the second. The prompt of these arms is the
+  same neutral prompt as the other arms: it does not say that a nesso MCP server is configured.
+  The session's working directory holds only a copy of the dataset file, so a built-in tool cannot
+  read labels, queries, or other results. Such an arm allows a different tool set from any earlier
+  run, so its numbers are not a re-measure of earlier fallback figures.
+- **Time to the first labelled line, agent sessions.** Seconds from session start to the first
+  tool result that contains a labelled line (`first_hit_seconds`). This measures retrieval, not an
+  answer the agent used, so it is reported separately from whether the agent cited a labelled
+  line. Index build time is added only where the index is built outside the session (for example
+  a nesso corpus built for search, or a xerj bulk index). The `nesso mcp` `grep` tool reads and
+  embeds its file inside the call, so that work is already inside the session time and is not
+  added again. The cold time to first result from `--measure` is reported beside it.
+- **Zero network, per engine,** two sub-checks: the engine opens a listening socket on the
+  loopback interface; the engine makes a connection to a non-loopback address at runtime. A local
+  server on loopback is not an external connection.
+- **Determinism,** one method for every engine: run the same dev query set twice and compare the
+  ranked lines. For nesso the output bytes are compared too.
+- **Install friction.** The number of steps and the downloaded bytes from a clean container to a
+  first answer, measured once per engine from the pinned downloads (`scripts/install-nesso`,
+  `scripts/install-competitors`).
+
+### Reproducibility
+
+- One nesso build per report. The build comes from `main` through `--nesso-binary` and is
+  development-only, as [eval.md](eval.md) says under "Scoring a nesso built from a commit".
+- The report records `nesso -V`, the binary's sha256, the model digests, the sha256 of the
+  datasets, queries, labels, and task files, the competitor versions, and `claude --version`.
+- One machine for every arm and build. The load and WSL checks of `scripts/scorecard` stay on for
+  the timing phases.
+- Quality numbers are deterministic. Language-model runs are not, so every repeat is recorded with
+  the model alias, the resolved model ids, and the CLI version.
+- A binary from a workflow artifact may expire, and rebuilding from the same commit does not give
+  a byte-identical binary, so the report records the commit.
+
+### Output
+
+- One folder per nesso build, `results/dev-scorecard/<nesso -V output>/`, with `report.json`
+  (sorted keys, no timestamps, no paths), `machine.json`, `status.json` (one entry per phase, so a
+  run can resume), and the raw sub-reports.
+- A rendered page, `docs/dev-scorecard/<build>.md`.
+- Every file carries a development-only banner.
+
+### What is not claimed
+
+- No pass bar and no winner language.
+- A result is a set of repeats on one model family and CLI version, not a number to quote.
+- The comparison is dev-only; see the dev-overfit caveat above.
+
+<!-- dev-split-scorecard:end -->
