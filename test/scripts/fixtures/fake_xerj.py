@@ -9,7 +9,6 @@ import http.server
 import os
 import signal
 import sys
-import time
 
 args = sys.argv[1:]
 if "-V" in args or "--version" in args:
