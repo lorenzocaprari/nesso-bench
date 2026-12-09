@@ -260,7 +260,24 @@ def classify_rows(tcp_rows: list[dict], udp_rows: list[dict], inodes: set[int]) 
     return listener, outbound
 
 
-def tree_pids(root: int) -> set[int]:
+def _direct_children(pid: int) -> list[int] | None:
+    """Child pids from the kernel's children file, or None when this kernel has no such file.
+
+    Listing every process and reading its stat can take longer than a short-lived listener stays up, so a
+    sample would report no socket. The children file is only the pids that process forked.
+    """
+    path = Path(f"/proc/{pid}/task/{pid}/children")
+    try:
+        text = path.read_text()
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return []
+    return [int(part) for part in text.split() if part.isdigit()]
+
+
+def _tree_pids_by_scan(root: int) -> set[int]:
+    """Fallback for a kernel without the children file."""
     parents: dict[int, int] = {}
     for name in os.listdir("/proc"):
         if not name.isdigit():
@@ -278,6 +295,23 @@ def tree_pids(root: int) -> set[int]:
             if parent in found and pid not in found:
                 found.add(pid)
                 grew = True
+    return found
+
+
+def tree_pids(root: int) -> set[int]:
+    direct = _direct_children(root)
+    if direct is None:
+        return _tree_pids_by_scan(root)
+    found = {root}
+    stack = list(direct)
+    while stack:
+        pid = stack.pop()
+        if pid in found:
+            continue
+        found.add(pid)
+        children = _direct_children(pid)
+        if children:
+            stack.extend(children)
     return found
 
 
