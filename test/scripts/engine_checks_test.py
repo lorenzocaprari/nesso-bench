@@ -354,6 +354,28 @@ class NetworkTest(unittest.TestCase):
         self.assertIs(cell["outbound_connection"], False)
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "needs /proc")
+    def test_tree_pids_follows_children_instead_of_scanning_every_process(self) -> None:
+        # A full /proc scan can take longer than a short-lived listener. The walk must
+        # read the children file so a sample finishes while the process is still up.
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+
+        def stop() -> None:
+            child.kill()
+            child.wait(timeout=5)
+
+        self.addCleanup(stop)
+        real = os.listdir
+
+        def listdir(path: object) -> list[str]:
+            if os.fspath(path) == "/proc":
+                return []
+            return real(os.fspath(path))
+
+        with mock.patch.object(self.mod.os, "listdir", side_effect=listdir):
+            found = self.mod.tree_pids(os.getpid())
+        self.assertIn(child.pid, found)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "needs /proc")
     def test_listener_in_a_child_process_is_in_the_tree(self) -> None:
         if not self.mod.proc_sampling_works():
             self.skipTest("/proc cannot show sockets here")

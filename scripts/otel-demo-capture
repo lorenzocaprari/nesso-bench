@@ -71,6 +71,10 @@ PROJECT = "otel-demo"
 PROBE_SECONDS = 60
 GATE_SECONDS = 60
 GATE_POLL_SECONDS = 2
+# How often set_flag asks flagd whether it is serving the variant. The label
+# window starts when that poll returns, so derive-otel-demo-labels keeps
+# event lines from the preceding second (WINDOW_LEAD_NS).
+FLAGD_POLL_SECONDS = 1
 OFREP_PORT = 8016
 # Large enough that a run never rotates a container log away (the demo's own setting is 5m x 2).
 LOG_MAX_SIZE = "1g"
@@ -379,7 +383,7 @@ class Demo:
         while time.monotonic() < deadline:
             if self.variant(port, flag) == expected:
                 return
-            time.sleep(1)
+            time.sleep(FLAGD_POLL_SECONDS)
         raise fail(f"flagd did not serve {flag}={expected} within {timeout} seconds")
 
 

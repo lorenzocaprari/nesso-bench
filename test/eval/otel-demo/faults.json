@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "note": "Faults are the flagd feature flags the demo ships; the label is the flag, the variant and the recorded window, not a judgement. A rule only decides which lines of the affected service count as relevant. Rules apply to the window [start, end) of the matching entry in manifest.json. min_severity is checked on OTLP records only; docker container lines carry no severity, so a container line matches on service and body_regex alone. log_site_confirmed is false where the source shows the code path but not the exact log line or its form in OTLP, so a capture decides whether the fault stays. rare is true where the injected path is reached by only a few percent of the load, so the capture does not wait for a line before it starts the window. This file is frozen by scripts/check-otel-demo-split.",
+  "note": "Faults are the flagd feature flags the demo ships; the label is the flag, the variant and the recorded window, not a judgement of individual lines. A line is evidence of the fault event when it falls in the window [start, end) of the matching entry in manifest.json, or in the one second before start (the flagd OFREP poll: the capture stamps start after flagd reports the variant), and it is either a line of the fault's own service matching the rule, or a direct downstream symptom named in rule.symptoms that shares a non-empty trace id with such a line. The baseline window is not extended. min_severity is checked on OTLP records only; docker container lines carry no severity, so a container line matches on service and body_regex alone. A symptom is not labelled on an empty trace id, and other lines of the same trace are not labelled. log_site_confirmed is false where the source shows the code path but not the exact log line or its form in OTLP, so a capture decides whether the fault stays. rare is true where the injected path is reached by only a few percent of the load, so the capture does not wait for a line before it starts the window. This file is frozen by scripts/check-otel-demo-split.",
   "faults": [
     {
       "id": "payment-failure",
@@ -10,9 +10,16 @@
       "rule": {
         "service": "payment",
         "min_severity": "WARN",
-        "body_regex": "Payment request failed"
+        "body_regex": "Payment request failed",
+        "symptoms": [
+          {
+            "service": "frontend",
+            "min_severity": "INFO",
+            "body_regex": "Checkout payment declined"
+          }
+        ]
       },
-      "evidence": "src/payment/charge.js throws 'Payment request failed. Invalid token.' and src/payment/index.js logs it with logger.warn",
+      "evidence": "src/payment/charge.js throws 'Payment request failed. Invalid token.' and src/payment/index.js logs it with logger.warn. src/frontend/pages/api/checkout.ts logs 'Checkout payment declined' at info when the checkout error starts with 'failed to charge card:' and is not Unavailable or Internal; that line is the downstream symptom of the same trace. Other lines of the trace (charge received, API request completed, catalog, shipping) are not the failure",
       "log_site_confirmed": true
     },
     {
@@ -34,10 +41,10 @@
       "service": "ad",
       "rule": {
         "service": "ad",
-        "min_severity": "WARN",
-        "body_regex": "adManualGc enabled"
+        "min_severity": "INFO",
+        "body_regex": "adManualGc enabled|Triggering a manual garbage collection|artificially triggered GCs took"
       },
-      "evidence": "src/ad/src/main/java/oteldemo/AdService.java logs 'Feature Flag adManualGc enabled, performing a manual gc now' with logger.warn on every GetAds",
+      "evidence": "src/ad/src/main/java/oteldemo/AdService.java logs 'Feature Flag adManualGc enabled, performing a manual gc now' at warn and then constructs a new GarbageCollectionTrigger. doExecute logs 'Triggering a manual garbage collection, next one in 10 seconds.' and 'The artificially triggered GCs took: <ms> ms' at info. The trigger is new on every GetAds, so lastGC never suppresses it and the three lines are one event. Ordinary ad request lines are not part of it",
       "log_site_confirmed": true
     },
     {

@@ -90,6 +90,22 @@ class FaultRuleTest(unittest.TestCase):
             self.mod.check_faults(faults)
         self.assertIn("rare must be true or false", str(raised.exception))
 
+    def test_a_symptom_needs_a_service_and_a_body_regex(self) -> None:
+        faults = read("faults.json")
+        payment = next(fault for fault in faults["faults"] if fault["id"] == "payment-failure")
+        payment["rule"]["symptoms"] = [{"service": "frontend", "min_severity": "INFO"}]
+        with self.assertRaises(SystemExit) as raised:
+            self.mod.check_faults(faults)
+        self.assertIn("body_regex", str(raised.exception))
+        payment["rule"]["symptoms"] = [{"service": "frontend", "body_regex": "(unterminated"}]
+        with self.assertRaises(SystemExit) as raised:
+            self.mod.check_faults(faults)
+        self.assertIn("body_regex", str(raised.exception))
+        payment["rule"]["symptoms"] = "frontend"
+        with self.assertRaises(SystemExit) as raised:
+            self.mod.check_faults(faults)
+        self.assertIn("symptoms", str(raised.exception))
+
 
 class PinTest(unittest.TestCase):
     @classmethod
