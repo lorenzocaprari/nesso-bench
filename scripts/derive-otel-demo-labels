@@ -20,12 +20,20 @@ A container line is "<service>\\t<ts>\\t<message>". It comes from
 `docker compose logs --timestamps` ("<RFC 3339 time> <message>") or from a raw
 docker json-file line ({"log":...,"stream":...,"time":...}).
 
-A fault's relevant lines are the lines of its service inside its window
-[start, end) from manifest.json that satisfy its rule in faults.json: the
-service, a minimum severity (OTLP records only; container lines have none),
-and a body regex (re.search). The labels are the injected faults; the rule
-only says which lines of the affected service show them. labels.json also
-counts the lines that match a rule inside the baseline window, which is the
+A fault's relevant lines are the evidence of that fault event. A line counts
+when its timestamp is inside the recorded window [start, end), or in the one
+second before start (the flagd OFREP poll; the capture stamps start only after
+flagd reports the variant, so the service can already have logged), and it is
+either:
+
+  - a line of the fault's own service whose body matches the rule (service,
+    minimum severity on OTLP records only, body regex), or
+  - a direct downstream symptom named on the rule (its own service, severity
+    and body regex) that shares a non-empty trace id with such a line.
+
+The baseline window is not extended: it counts the same evidence inside
+[start, end) only. The labels are the injected faults; the rule only says
+which lines show them. labels.json reports that baseline count, which is the
 rate at which a rule would label a line when no fault was on.
 
 The input must be a captured manifest: a placeholder is refused.
@@ -63,6 +71,10 @@ SEVERITY_ORDER = ["TRACE", "DEBUG", "INFO", "WARN", "ERROR", "FATAL"]
 RANK = {name: index for index, name in enumerate(SEVERITY_ORDER)}
 SEVERITY_ALIASES = {"WARNING": "WARN", "ERR": "ERROR", "CRITICAL": "FATAL", "FATAL": "FATAL", "NOTICE": "INFO"}
 TIMESTAMP = re.compile(r"^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?Z$")
+# scripts/otel-demo-capture polls flagd once a second and stamps the window
+# start after that poll returns. A service can log the event during that second.
+WINDOW_LEAD_NS = 1_000_000_000
+TRACE_ID = re.compile(r'trace_id(?:"\s*:\s*"|=)([0-9a-fA-F]+)')
 
 
 def parse_ns(text: str, where: str) -> int:
@@ -180,7 +192,15 @@ def parse_container(text: str, service: str, source: str = "container.log") -> l
             message = message.rstrip("\n")
         else:
             stamp, _, message = line.partition(" ")
-        records.append({"ns": parse_ns(stamp, where), "service": service, "message": message})
+        found = TRACE_ID.search(message)
+        records.append(
+            {
+                "ns": parse_ns(stamp, where),
+                "service": service,
+                "message": message,
+                "trace_id": found.group(1).lower() if found else "",
+            }
+        )
     return records
 
 
@@ -219,6 +239,54 @@ def container_matches(rule: dict, record: dict) -> bool:
     return bool(pattern) and re.search(pattern, record["message"]) is not None
 
 
+def trace_of(record: dict) -> str:
+    return str(record.get("trace_id") or "").lower()
+
+
+def span_for(window: dict, lead: bool) -> dict:
+    """The recorded window, or that window extended by one flagd poll before start."""
+    start = window["start_ns"] - (WINDOW_LEAD_NS if lead else 0)
+    return {"start_ns": start, "end_ns": window["end_ns"]}
+
+
+def line_matches(kind: str, rule: dict, record: dict) -> bool:
+    if kind == "otlp":
+        return otlp_matches(rule, record)
+    return container_matches(rule, record)
+
+
+def evidence_lines(records: list[dict], window: dict, rule: dict, kind: str, lead: bool) -> list[int]:
+    """1-based lines of one fault event.
+
+    Component lines are the fault's own service matching its rule. A symptom
+    line counts only when its trace id is non-empty and a component line in
+    the same span carries it. An empty trace id never joins two lines.
+    """
+    bounds = span_for(window, lead)
+    symptoms = rule.get("symptoms") or []
+    component: list[int] = []
+    traces: set[str] = set()
+    for number, record in enumerate(records, start=1):
+        if not in_window(record["ns"], bounds) or not line_matches(kind, rule, record):
+            continue
+        component.append(number)
+        if tid := trace_of(record):
+            traces.add(tid)
+    if not symptoms or not traces:
+        return component
+    chosen = set(component)
+    extra: list[int] = []
+    for number, record in enumerate(records, start=1):
+        if number in chosen or not in_window(record["ns"], bounds):
+            continue
+        tid = trace_of(record)
+        if not tid or tid not in traces:
+            continue
+        if any(line_matches(kind, symptom, record) for symptom in symptoms):
+            extra.append(number)
+    return sorted([*component, *extra])
+
+
 def sort_records(records: Iterable[dict], key: str) -> list[dict]:
     ordered = [dict(record, seq=index) for index, record in enumerate(records)]
     ordered.sort(key=lambda record: (record["ns"], record["service"], record[key], record["seq"]))
@@ -245,18 +313,12 @@ def derive(manifest: dict, faults: list[dict], otlp_text: str, containers: dict[
         rule = fault["rule"]
         entry["status"] = "captured"
         entry["window"] = {"start": window["start"], "end": window["end"]}
-        entry["otlp_lines"] = [
-            number for number, record in enumerate(otlp, start=1) if in_window(record["ns"], window) and otlp_matches(rule, record)
-        ]
-        entry["container_lines"] = [
-            number
-            for number, record in enumerate(container_records, start=1)
-            if in_window(record["ns"], window) and container_matches(rule, record)
-        ]
+        entry["otlp_lines"] = evidence_lines(otlp, window, rule, "otlp", True)
+        entry["container_lines"] = evidence_lines(container_records, window, rule, "container", True)
         if baseline is not None:
             entry["baseline_matches"] = {
-                "otlp": sum(1 for record in otlp if in_window(record["ns"], baseline) and otlp_matches(rule, record)),
-                "container": sum(1 for record in container_records if in_window(record["ns"], baseline) and container_matches(rule, record)),
+                "otlp": len(evidence_lines(otlp, baseline, rule, "otlp", False)),
+                "container": len(evidence_lines(container_records, baseline, rule, "container", False)),
             }
         labels[fault["id"]] = entry
     return otlp, container_records, {"schema": 1, "faults": labels}

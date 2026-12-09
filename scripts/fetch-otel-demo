@@ -121,19 +121,41 @@ def check_faults(faults: dict) -> list[dict]:
             raise fail(f"faults.json: duplicate id or flag: {entry['id']}")
         seen_ids.add(entry["id"])
         seen_flags.add(entry["flag"])
-        rule = entry["rule"]
-        if not rule.get("service") or not (rule.get("body_regex") or rule.get("min_severity")):
-            raise fail(f"faults.json: {entry['id']}: a rule needs a service and a body_regex or min_severity")
-        if rule.get("min_severity") not in (None, "TRACE", "DEBUG", "INFO", "WARN", "ERROR", "FATAL"):
-            raise fail(f"faults.json: {entry['id']}: unknown min_severity {rule['min_severity']!r}")
         if not isinstance(entry.get("rare", False), bool):
             raise fail(f"faults.json: {entry['id']}: rare must be true or false")
-        if rule.get("body_regex"):
-            try:
-                re.compile(rule["body_regex"])
-            except re.error as exc:
-                raise fail(f"faults.json: {entry['id']}: bad body_regex: {exc}") from exc
+        check_mapping(entry["rule"], f"faults.json: {entry['id']}")
     return entries
+
+
+def check_mapping(rule: object, where: str, *, symptom: bool = False) -> None:
+    """A component rule, or one direct downstream symptom of it.
+
+    A symptom needs a body regex: a severity floor alone would label every line
+    of that service. A symptom does not name further symptoms.
+    """
+    if not isinstance(rule, dict):
+        raise fail(f"{where}: rule must be an object")
+    if symptom:
+        if not rule.get("service") or not rule.get("body_regex"):
+            raise fail(f"{where}: a symptom needs a service and a body_regex")
+        if rule.get("symptoms"):
+            raise fail(f"{where}: a symptom cannot name further symptoms")
+    elif not rule.get("service") or not (rule.get("body_regex") or rule.get("min_severity")):
+        raise fail(f"{where}: a rule needs a service and a body_regex or min_severity")
+    if rule.get("min_severity") not in (None, "TRACE", "DEBUG", "INFO", "WARN", "ERROR", "FATAL"):
+        raise fail(f"{where}: unknown min_severity {rule['min_severity']!r}")
+    if rule.get("body_regex"):
+        try:
+            re.compile(rule["body_regex"])
+        except re.error as exc:
+            raise fail(f"{where}: bad body_regex: {exc}") from exc
+    if symptom:
+        return
+    symptoms = rule.get("symptoms", [])
+    if not isinstance(symptoms, list):
+        raise fail(f"{where}: symptoms must be a list")
+    for index, item in enumerate(symptoms, start=1):
+        check_mapping(item, f"{where} symptom {index}", symptom=True)
 
 
 def parse_time(value: object, where: str) -> float:
