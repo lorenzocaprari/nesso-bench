@@ -1,0 +1,22 @@
+=== hdfs-2k-json ===
+engine   class       n   recall@10  MRR       nDCG@10
+-------  ----------  --  ---------  --------  --------
+ripgrep  cause       18  0.211111   0.288889  0.225327
+ripgrep  exact_id    18  1.000000   1.000000  1.000000
+ripgrep  paraphrase  18  0.094444   0.177778  0.107926
+ripgrep  overall     54  0.435185   0.488889  0.444418
+=== overall ===
+engine   class       n   recall@10  MRR       nDCG@10
+-------  ----------  --  ---------  --------  --------
+ripgrep  cause       18  0.211111   0.288889  0.225327
+ripgrep  exact_id    18  1.000000   1.000000  1.000000
+ripgrep  paraphrase  18  0.094444   0.177778  0.107926
+ripgrep  overall     54  0.435185   0.488889  0.444418
+=== measure ===
+platform=Linux-6.18.44-fc-v1478-x86_64-with-glibc2.39 cpu=Intel(R) Xeon(R) Processor @ 2.10GHz nproc=4 threads=None repeat=3
+tools: python=3.13.18 rg=ripgrep 15.2.0 (rev e89fff89ac)
+=== measure hdfs-2k-json ===
+engine   index_s  index_rss  index_bytes  ratio  q_wall_s  q_rss     q_p50_s   q_p95_s   ttfr_s
+-------  -------  ---------  -----------  -----  --------  --------  --------  --------  --------
+ripgrep  none     none       none         none   0.630000  37761024  0.009623  0.013802  0.180000
+wrote /home/user/nesso-bench/results/dev-scorecard/0.4.0+g866aff99ff2f/retrieval/raw/json/ripgrep.json

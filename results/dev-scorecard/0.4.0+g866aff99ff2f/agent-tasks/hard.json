@@ -1,0 +1,754 @@
+{
+  "development_only": true,
+  "inputs": {
+    "datasets": {
+      "bgl": {
+        "name": "BGL_loghub2_4100001_100000.log",
+        "sha256": "fbd0e8ead73f2980ebf2a691e0844c92cb815dd794e39b3c0b72a2c271af238a"
+      },
+      "otlp": {
+        "name": "otel_demo_otlp.jsonl",
+        "sha256": "fc3838d2639e238c9790e1ceece71867c98fbf5efefdc667ac6b3e48c98a2e4d"
+      }
+    },
+    "labels_source_sha256": "68605a41f54ba0cfb3223f576a568d2b484d45becdb6cd28712923af9a525525",
+    "tasks": [
+      {
+        "name": "hard_tasks.jsonl",
+        "sha256": "ae544bc8f6aa902bf18873146309c06320c0f35189b3430b6ffa1ae89597eb3b"
+      }
+    ]
+  },
+  "schema_version": 1,
+  "server": {
+    "exit_code": 0,
+    "info": {
+      "name": "nesso",
+      "version": "0.4.0+g866aff99ff2f"
+    },
+    "shutdown": "exited"
+  },
+  "split": "dev",
+  "summary": {
+    "grep": {
+      "errors": 0,
+      "median_bytes": 1798,
+      "tasks_with_fault_line": 1,
+      "total_bytes": 51231
+    },
+    "nesso": {
+      "errors": 0,
+      "median_bytes": 3375.5,
+      "tasks_with_fault_line": 9,
+      "total_bytes": 97320
+    },
+    "paired_nesso_vs_grep": {
+      "loss": 0,
+      "tie": 19,
+      "win": 9
+    },
+    "tasks": 28
+  },
+  "tasks": [
+    {
+      "dataset": "otlp",
+      "fault": "payment-failure",
+      "grep": {
+        "bytes": 3835,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "hard-para-01-otlp",
+      "nesso": {
+        "bytes": 3045,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "win",
+      "relevant_lines": 40,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "otlp",
+      "fault": "payment-failure",
+      "grep": {
+        "bytes": 3470,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "hard-para-02-otlp",
+      "nesso": {
+        "bytes": 3048,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "win",
+      "relevant_lines": 40,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "otlp",
+      "fault": "product-catalog-lock-contention",
+      "grep": {
+        "bytes": 356,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 1,
+        "status": "ok"
+      },
+      "id": "hard-para-03-otlp",
+      "nesso": {
+        "bytes": 3057,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "win",
+      "relevant_lines": 8,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "otlp",
+      "fault": "recommendation-cache-failure",
+      "grep": {
+        "bytes": 269,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 1,
+        "status": "ok"
+      },
+      "id": "hard-para-04-otlp",
+      "nesso": {
+        "bytes": 3362,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 450,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl",
+      "fault": "KERNNOETH",
+      "grep": {
+        "bytes": 1827,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "hard-para-06-bgl",
+      "nesso": {
+        "bytes": 3662,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "win",
+      "relevant_lines": 1,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl",
+      "fault": "KERNSTOR",
+      "grep": {
+        "bytes": 541,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 4,
+        "status": "ok"
+      },
+      "id": "hard-para-07-bgl",
+      "nesso": {
+        "bytes": 3285,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 2,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl",
+      "fault": "MONPOW",
+      "grep": {
+        "bytes": 1830,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "hard-para-08-bgl",
+      "nesso": {
+        "bytes": 5118,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 3,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl",
+      "fault": "MASABNORM",
+      "grep": {
+        "bytes": 668,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 5,
+        "status": "ok"
+      },
+      "id": "hard-para-09-bgl",
+      "nesso": {
+        "bytes": 3385,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 3,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl",
+      "fault": "KERNMC",
+      "grep": {
+        "bytes": 2324,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "hard-para-11-bgl",
+      "nesso": {
+        "bytes": 3444,
+        "fault_line_returned": true,
+        "first_fault_line_position": 7,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "win",
+      "relevant_lines": 20,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl",
+      "fault": "APPCHILD",
+      "grep": {
+        "bytes": 1127,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "hard-para-12-bgl",
+      "nesso": {
+        "bytes": 3287,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 32,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl",
+      "fault": "KERNRTSP",
+      "grep": {
+        "bytes": 1990,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "hard-para-13-bgl",
+      "nesso": {
+        "bytes": 3749,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 35,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl",
+      "fault": "KERNSOCK",
+      "grep": {
+        "bytes": 2845,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "hard-para-14-bgl",
+      "nesso": {
+        "bytes": 3358,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 46,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl",
+      "fault": "KERNMNTF",
+      "grep": {
+        "bytes": 1556,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "hard-para-16-bgl",
+      "nesso": {
+        "bytes": 3610,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 230,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl",
+      "fault": "KERNTERM",
+      "grep": {
+        "bytes": 668,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 5,
+        "status": "ok"
+      },
+      "id": "hard-para-17-bgl",
+      "nesso": {
+        "bytes": 3637,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 1341,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "otlp",
+      "fault": "payment-failure",
+      "grep": {
+        "bytes": 2683,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 2,
+        "status": "ok"
+      },
+      "id": "hard-cause-01-otlp",
+      "nesso": {
+        "bytes": 3079,
+        "fault_line_returned": true,
+        "first_fault_line_position": 3,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "win",
+      "relevant_lines": 40,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "otlp",
+      "fault": "payment-failure",
+      "grep": {
+        "bytes": 2683,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 2,
+        "status": "ok"
+      },
+      "id": "hard-cause-02-otlp",
+      "nesso": {
+        "bytes": 3130,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 40,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "otlp",
+      "fault": "product-catalog-lock-contention",
+      "grep": {
+        "bytes": 3826,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "hard-cause-03-otlp",
+      "nesso": {
+        "bytes": 3837,
+        "fault_line_returned": true,
+        "first_fault_line_position": 4,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "win",
+      "relevant_lines": 8,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "otlp",
+      "fault": "recommendation-cache-failure",
+      "grep": {
+        "bytes": 4128,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "hard-cause-04-otlp",
+      "nesso": {
+        "bytes": 3382,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 450,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl",
+      "fault": "KERNNOETH",
+      "grep": {
+        "bytes": 2845,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "hard-cause-06-bgl",
+      "nesso": {
+        "bytes": 3488,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 1,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl",
+      "fault": "KERNSTOR",
+      "grep": {
+        "bytes": 1769,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 7,
+        "status": "ok"
+      },
+      "id": "hard-cause-07-bgl",
+      "nesso": {
+        "bytes": 3447,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 2,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl",
+      "fault": "MONPOW",
+      "grep": {
+        "bytes": 2910,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "hard-cause-08-bgl",
+      "nesso": {
+        "bytes": 3476,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 3,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl",
+      "fault": "MASABNORM",
+      "grep": {
+        "bytes": 668,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 5,
+        "status": "ok"
+      },
+      "id": "hard-cause-09-bgl",
+      "nesso": {
+        "bytes": 3217,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 3,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl",
+      "fault": "KERNMC",
+      "grep": {
+        "bytes": 2292,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "hard-cause-11-bgl",
+      "nesso": {
+        "bytes": 3337,
+        "fault_line_returned": true,
+        "first_fault_line_position": 10,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "win",
+      "relevant_lines": 20,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl",
+      "fault": "APPCHILD",
+      "grep": {
+        "bytes": 1127,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "hard-cause-12-bgl",
+      "nesso": {
+        "bytes": 4013,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 32,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl",
+      "fault": "KERNRTSP",
+      "grep": {
+        "bytes": 668,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 5,
+        "status": "ok"
+      },
+      "id": "hard-cause-13-bgl",
+      "nesso": {
+        "bytes": 3158,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 35,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl",
+      "fault": "KERNSOCK",
+      "grep": {
+        "bytes": 1654,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "hard-cause-14-bgl",
+      "nesso": {
+        "bytes": 3369,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "win",
+      "relevant_lines": 46,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl",
+      "fault": "KERNMNTF",
+      "grep": {
+        "bytes": 270,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 2,
+        "status": "ok"
+      },
+      "id": "hard-cause-16-bgl",
+      "nesso": {
+        "bytes": 3345,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 230,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl",
+      "fault": "KERNTERM",
+      "grep": {
+        "bytes": 402,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 3,
+        "status": "ok"
+      },
+      "id": "hard-cause-17-bgl",
+      "nesso": {
+        "bytes": 3995,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 1341,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    }
+  ]
+}

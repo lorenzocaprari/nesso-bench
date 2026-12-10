@@ -1,0 +1,725 @@
+{
+  "development_only": true,
+  "inputs": {
+    "datasets": {
+      "bgl1m": {
+        "name": "BGL_loghub2_3200001_1000000.log",
+        "sha256": "df2665f262c49bc82034541109a3ebeffe51f3ba3a171eedc0830c25fb5c16b2"
+      }
+    },
+    "labels_source_sha256": "4fe30472311444711e0f171722ab50cd812b03a4e97aac3ad3f9dd151d79dc79",
+    "tasks": [
+      {
+        "name": "long_log_tasks.jsonl",
+        "sha256": "6fe9f63d9476775a22b1a301b3b530c94e8e6f88246828275c61034b47649dc1"
+      }
+    ]
+  },
+  "schema_version": 1,
+  "server": {
+    "exit_code": 0,
+    "info": {
+      "name": "nesso",
+      "version": "0.4.0+g866aff99ff2f"
+    },
+    "shutdown": "exited"
+  },
+  "split": "dev",
+  "summary": {
+    "grep": {
+      "errors": 0,
+      "median_bytes": 1380,
+      "tasks_with_fault_line": 1,
+      "total_bytes": 38088
+    },
+    "nesso": {
+      "errors": 0,
+      "median_bytes": 3440,
+      "tasks_with_fault_line": 8,
+      "total_bytes": 97888
+    },
+    "paired_nesso_vs_grep": {
+      "loss": 1,
+      "tie": 19,
+      "win": 7
+    },
+    "tasks": 27
+  },
+  "tasks": [
+    {
+      "dataset": "bgl1m",
+      "fault": "APPCHILD",
+      "grep": {
+        "bytes": 1130,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "appchild-sym-bgl1m",
+      "nesso": {
+        "bytes": 4010,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 32,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl1m",
+      "fault": "APPRES",
+      "grep": {
+        "bytes": 1888,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "appres-sym-bgl1m",
+      "nesso": {
+        "bytes": 3510,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 2256,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl1m",
+      "fault": "APPSEV",
+      "grep": {
+        "bytes": 1130,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "appsev-sym-bgl1m",
+      "nesso": {
+        "bytes": 3350,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 23632,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl1m",
+      "fault": "APPTO",
+      "grep": {
+        "bytes": 194,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 1,
+        "status": "ok"
+      },
+      "id": "appto-sym-bgl1m",
+      "nesso": {
+        "bytes": 3389,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 1991,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl1m",
+      "fault": "APPTORUS",
+      "grep": {
+        "bytes": 704,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 4,
+        "status": "ok"
+      },
+      "id": "apptorus-sym-bgl1m",
+      "nesso": {
+        "bytes": 3900,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 8,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl1m",
+      "fault": "KERNDTLB",
+      "grep": {
+        "bytes": 704,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 4,
+        "status": "ok"
+      },
+      "id": "kerndtlb-sym-bgl1m",
+      "nesso": {
+        "bytes": 3440,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 11,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl1m",
+      "fault": "KERNEXT",
+      "grep": {
+        "bytes": 2100,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "kernext-sym-bgl1m",
+      "nesso": {
+        "bytes": 4090,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 1,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl1m",
+      "fault": "KERNMC",
+      "grep": {
+        "bytes": 704,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 4,
+        "status": "ok"
+      },
+      "id": "kernmc-sym-bgl1m",
+      "nesso": {
+        "bytes": 3430,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 138,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl1m",
+      "fault": "KERNMICRO",
+      "grep": {
+        "bytes": 1340,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "kernmicro-sym-bgl1m",
+      "nesso": {
+        "bytes": 3180,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "loss",
+      "relevant_lines": 1057,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl1m",
+      "fault": "KERNMNT",
+      "grep": {
+        "bytes": 1380,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "kernmnt-sym-bgl1m",
+      "nesso": {
+        "bytes": 3370,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "win",
+      "relevant_lines": 80,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl1m",
+      "fault": "KERNMNTF",
+      "grep": {
+        "bytes": 408,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 3,
+        "status": "ok"
+      },
+      "id": "kernmntf-sym-bgl1m",
+      "nesso": {
+        "bytes": 3700,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 28619,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl1m",
+      "fault": "KERNNOETH",
+      "grep": {
+        "bytes": 1440,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "kernnoeth-sym-bgl1m",
+      "nesso": {
+        "bytes": 3278,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "win",
+      "relevant_lines": 7,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl1m",
+      "fault": "KERNPAN",
+      "grep": {
+        "bytes": 1428,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "kernpan-sym-bgl1m",
+      "nesso": {
+        "bytes": 3370,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 8,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl1m",
+      "fault": "KERNPOW",
+      "grep": {
+        "bytes": 1778,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 7,
+        "status": "ok"
+      },
+      "id": "kernpow-sym-bgl1m",
+      "nesso": {
+        "bytes": 3190,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "win",
+      "relevant_lines": 96,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl1m",
+      "fault": "KERNPROG",
+      "grep": {
+        "bytes": 1369,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "kernprog-sym-bgl1m",
+      "nesso": {
+        "bytes": 3519,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 4,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl1m",
+      "fault": "KERNREC",
+      "grep": {
+        "bytes": 408,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 2,
+        "status": "ok"
+      },
+      "id": "kernrec-sym-bgl1m",
+      "nesso": {
+        "bytes": 4070,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 6144,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl1m",
+      "fault": "KERNRTSP",
+      "grep": {
+        "bytes": 1130,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "kernrtsp-sym-bgl1m",
+      "nesso": {
+        "bytes": 3340,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 646,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl1m",
+      "fault": "KERNSERV",
+      "grep": {
+        "bytes": 2983,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "kernserv-sym-bgl1m",
+      "nesso": {
+        "bytes": 3905,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 79,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl1m",
+      "fault": "KERNSOCK",
+      "grep": {
+        "bytes": 2882,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "kernsock-sym-bgl1m",
+      "nesso": {
+        "bytes": 4420,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 78,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl1m",
+      "fault": "KERNSTOR",
+      "grep": {
+        "bytes": 1630,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "kernstor-sym-bgl1m",
+      "nesso": {
+        "bytes": 3439,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 3,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl1m",
+      "fault": "KERNTERM",
+      "grep": {
+        "bytes": 1755,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "kernterm-sym-bgl1m",
+      "nesso": {
+        "bytes": 4315,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 7238,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl1m",
+      "fault": "LINKBLL",
+      "grep": {
+        "bytes": 1834,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "linkbll-sym-bgl1m",
+      "nesso": {
+        "bytes": 3270,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "win",
+      "relevant_lines": 2,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl1m",
+      "fault": "LINKIAP",
+      "grep": {
+        "bytes": 408,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 2,
+        "status": "ok"
+      },
+      "id": "linkiap-sym-bgl1m",
+      "nesso": {
+        "bytes": 3780,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "win",
+      "relevant_lines": 152,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl1m",
+      "fault": "LINKPAP",
+      "grep": {
+        "bytes": 1834,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "linkpap-sym-bgl1m",
+      "nesso": {
+        "bytes": 4226,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "win",
+      "relevant_lines": 4,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl1m",
+      "fault": "MASABNORM",
+      "grep": {
+        "bytes": 2447,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "masabnorm-sym-bgl1m",
+      "nesso": {
+        "bytes": 3350,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 3,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl1m",
+      "fault": "MMCS",
+      "grep": {
+        "bytes": 704,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 4,
+        "status": "ok"
+      },
+      "id": "mmcs-sym-bgl1m",
+      "nesso": {
+        "bytes": 3349,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 1,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "bgl1m",
+      "fault": "MONPOW",
+      "grep": {
+        "bytes": 2376,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "monpow-sym-bgl1m",
+      "nesso": {
+        "bytes": 3698,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "win",
+      "relevant_lines": 10,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    }
+  ]
+}

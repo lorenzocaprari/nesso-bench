@@ -1,0 +1,84 @@
+{
+  "dataset": {
+    "id": "hdfs-2k",
+    "queries_used": 54,
+    "query_file_sha256": "df33d9b6a895236271ec8ef9cc0978bef9a1f4fbe95ed623b79c82ec2bfe9da8",
+    "split": "dev"
+  },
+  "development_only": true,
+  "engines": {
+    "nesso": {
+      "determinism": {
+        "differing_queries": 0,
+        "identical_bytes": true,
+        "identical_rankings": true,
+        "queries": 54
+      },
+      "install": {
+        "download_bytes": "not measured",
+        "installed_bytes": "not measured",
+        "installed_bytes_local": "not measured",
+        "reason": "no --container-image given and the repository pins no image",
+        "seconds_to_first_answer": "not measured",
+        "steps": "not measured"
+      },
+      "network": {
+        "loopback_listener": false,
+        "method": "strace",
+        "outbound_connection": false
+      }
+    },
+    "ripgrep": {
+      "determinism": {
+        "differing_queries": 0,
+        "identical_rankings": true,
+        "queries": 54
+      },
+      "install": {
+        "download_bytes": "not measured",
+        "installed_bytes": "not measured",
+        "installed_bytes_local": "not measured",
+        "reason": "no --container-image given and the repository pins no image",
+        "seconds_to_first_answer": "not measured",
+        "steps": "not measured"
+      },
+      "network": {
+        "loopback_listener": false,
+        "method": "strace",
+        "outbound_connection": false
+      }
+    },
+    "xerj": {
+      "determinism": {
+        "differing_queries": 0,
+        "identical_rankings": true,
+        "queries": 54
+      },
+      "install": {
+        "download_bytes": "not measured",
+        "installed_bytes": "not measured",
+        "installed_bytes_local": "not measured",
+        "reason": "no --container-image given and the repository pins no image",
+        "seconds_to_first_answer": "not measured",
+        "steps": "not measured"
+      },
+      "network": {
+        "loopback_listener": true,
+        "method": "strace",
+        "outbound_connection": false
+      }
+    }
+  },
+  "note": "Development-only one-off checks on the dev split; no verdict.",
+  "notes": {
+    "determinism": "Two runs of the same dev queries, each from a fresh index. identical_rankings compares the top-10 ranked lines per query; differing_queries counts the queries whose lists differ. identical_bytes (nesso only) compares the concatenated raw search output of the two runs.",
+    "install": "Measured inside a fresh container from the given image: steps is the number of commands from the clean container to a first answer (the list is in step_names), download_bytes is the network receive counter delta over the install step only, installed_bytes is the size of the install directory, seconds_to_first_answer runs from the first command to the answer. installed_bytes_local is the size of an already installed copy given with --install-dir; it is not a clean-install figure.",
+    "network": "loopback_listener: the process tree held a listening TCP socket (a local node listens on a loopback port; that is not an external connection). outbound_connection: the tree attempted a connection or sent a datagram to a non-loopback address. method strace records every traced call; method proc-sampling polls /proc/<pid>/net and the socket inodes under /proc/<pid>/fd, and sampling can miss short-lived sockets. 'not measured' means this host could not observe, which is not the same as false."
+  },
+  "schema_version": 1,
+  "versions": {
+    "nesso": "0.4.0+g866aff99ff2f",
+    "ripgrep": "ripgrep 15.2.0 (rev e89fff89ac)",
+    "xerj": "xerj v1.0.0-rc.104"
+  }
+}

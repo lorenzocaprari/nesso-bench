@@ -1,0 +1,23 @@
+=== hdfs-2k-json ===
+engine  class       n   recall@10  MRR       nDCG@10
+------  ----------  --  ---------  --------  --------
+xerj    cause       18  0.255556   0.166667  0.228868
+xerj    exact_id    18  1.000000   1.000000  1.000000
+xerj    paraphrase  18  0.577778   0.486111  0.548374
+xerj    overall     54  0.611111   0.550926  0.592414
+=== overall ===
+engine  class       n   recall@10  MRR       nDCG@10
+------  ----------  --  ---------  --------  --------
+xerj    cause       18  0.255556   0.166667  0.228868
+xerj    exact_id    18  1.000000   1.000000  1.000000
+xerj    paraphrase  18  0.577778   0.486111  0.548374
+xerj    overall     54  0.611111   0.550926  0.592414
+# hdfs-2k-json/xerj: xerj_version=xerj v1.0.0-rc.104 url_mode=spawned
+=== measure ===
+platform=Linux-6.18.44-fc-v1478-x86_64-with-glibc2.39 cpu=Intel(R) Xeon(R) Processor @ 2.10GHz nproc=4 threads=None repeat=3
+tools: python=3.13.18 xerj=xerj v1.0.0-rc.104
+=== measure hdfs-2k-json ===
+engine  index_s   index_rss  index_bytes  ratio     q_wall_s  q_rss     q_p50_s   q_p95_s   ttfr_s
+------  --------  ---------  -----------  --------  --------  --------  --------  --------  --------
+xerj    0.780000  77312000   910415       2.288349  0.128897  96784384  0.002272  0.003271  0.770000
+wrote /home/user/nesso-bench/results/dev-scorecard/0.4.0+g866aff99ff2f/retrieval/raw/json/xerj.json

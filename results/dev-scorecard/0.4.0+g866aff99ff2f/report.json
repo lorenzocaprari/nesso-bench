@@ -1,0 +1,268 @@
+{
+  "devSplitGuard": {
+    "findings": {},
+    "ok": true
+  },
+  "development_only": true,
+  "model_phases": {
+    "fallback": {
+      "arms": [
+        "nesso-builtin",
+        "builtin"
+      ],
+      "repeats": 1,
+      "sets": [
+        "standard"
+      ]
+    },
+    "opus": {
+      "arms": [],
+      "repeats": 0,
+      "sets": []
+    },
+    "sonnet": {
+      "arms": [
+        "nesso",
+        "grep",
+        "xerj"
+      ],
+      "repeats": 1,
+      "sets": [
+        "standard",
+        "hard"
+      ]
+    }
+  },
+  "nesso": {
+    "binary_sha256": "26c666d265d51125094e9e4fd87f23d899c349fb5e5f180e56b2b6f4aa6b7f3e",
+    "model": {
+      "dir": "nesso",
+      "model_onnx_bytes": 22972370,
+      "model_onnx_sha256": "afdb6f1a0e45b715d0bb9b11772f032c399babd23bfc31fed1c170afc848bdb1",
+      "vocab_bytes": 231508,
+      "vocab_sha256": "07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3"
+    },
+    "version_output": "0.4.0+g866aff99ff2f"
+  },
+  "nesso_bench": {
+    "commit": "b7c8c0b6bed99ad9db9de55d891621e4a2e5b14b",
+    "dirty": true
+  },
+  "phases": [
+    {
+      "group": "retrieval",
+      "name": "retrieval",
+      "outcome": "ok",
+      "reason": null,
+      "sub_reports": [
+        "retrieval/machine.json",
+        "retrieval/merged/2k.json",
+        "retrieval/merged/bgl-needle-100k.json",
+        "retrieval/merged/bgl-needle-1m.json",
+        "retrieval/merged/bundle.json",
+        "retrieval/merged/formats.json",
+        "retrieval/merged/json.json",
+        "retrieval/raw/2k/nesso.json",
+        "retrieval/raw/2k/ripgrep.json",
+        "retrieval/raw/2k/xerj.json",
+        "retrieval/raw/bgl-needle-100k/nesso.json",
+        "retrieval/raw/bgl-needle-100k/ripgrep.json",
+        "retrieval/raw/bgl-needle-100k/xerj.json",
+        "retrieval/raw/bgl-needle-1m/nesso.json",
+        "retrieval/raw/bgl-needle-1m/ripgrep.json",
+        "retrieval/raw/bgl-needle-1m/xerj.json",
+        "retrieval/raw/bundle/nesso.json",
+        "retrieval/raw/bundle/ripgrep.json",
+        "retrieval/raw/bundle/xerj.json",
+        "retrieval/raw/formats/nesso.json",
+        "retrieval/raw/formats/ripgrep.json",
+        "retrieval/raw/formats/xerj.json",
+        "retrieval/raw/json/nesso.json",
+        "retrieval/raw/json/ripgrep.json",
+        "retrieval/raw/json/xerj.json",
+        "retrieval/status.json"
+      ]
+    },
+    {
+      "group": "retrieval-otel-demo",
+      "name": "retrieval-otel-demo",
+      "outcome": "ok",
+      "reason": null,
+      "sub_reports": [
+        "retrieval-otel-demo/report.json"
+      ]
+    },
+    {
+      "group": "engine-checks",
+      "name": "engine-checks",
+      "outcome": "ok",
+      "reason": null,
+      "sub_reports": [
+        "engine-checks/engine-checks.json"
+      ]
+    },
+    {
+      "group": "agent-tasks",
+      "name": "agent-tasks.standard",
+      "outcome": "ok",
+      "reason": null,
+      "sub_reports": [
+        "agent-tasks/standard.json",
+        "agent-tasks/standard.md"
+      ]
+    },
+    {
+      "group": "agent-tasks",
+      "name": "agent-tasks.hard",
+      "outcome": "ok",
+      "reason": null,
+      "sub_reports": [
+        "agent-tasks/hard.json",
+        "agent-tasks/hard.md"
+      ]
+    },
+    {
+      "group": "agent-tasks",
+      "name": "agent-tasks.long-log",
+      "outcome": "ok",
+      "reason": null,
+      "sub_reports": [
+        "agent-tasks/long-log.json",
+        "agent-tasks/long-log.md"
+      ]
+    },
+    {
+      "arms": [
+        "nesso",
+        "grep",
+        "xerj"
+      ],
+      "group": "agent-llm",
+      "model": "sonnet",
+      "name": "agent-llm.standard.sonnet.mcp",
+      "outcome": "ok",
+      "reason": null,
+      "repeats": 1,
+      "set": "standard",
+      "sub_reports": [
+        "agent-llm/standard.sonnet.mcp.json",
+        "agent-llm/standard.sonnet.mcp.md"
+      ],
+      "usage_limit_sessions": 0
+    },
+    {
+      "arms": [
+        "nesso",
+        "grep",
+        "xerj"
+      ],
+      "group": "agent-llm",
+      "model": "sonnet",
+      "name": "agent-llm.hard.sonnet.mcp",
+      "outcome": "ok",
+      "reason": null,
+      "repeats": 1,
+      "set": "hard",
+      "sub_reports": [
+        "agent-llm/hard.sonnet.mcp.json",
+        "agent-llm/hard.sonnet.mcp.md"
+      ],
+      "usage_limit_sessions": 0
+    },
+    {
+      "arms": [
+        "nesso-builtin",
+        "builtin"
+      ],
+      "group": "agent-llm",
+      "model": "sonnet",
+      "name": "agent-llm.standard.sonnet.builtin",
+      "outcome": "ok",
+      "reason": null,
+      "repeats": 1,
+      "set": "standard",
+      "sub_reports": [
+        "agent-llm/standard.sonnet.builtin.json",
+        "agent-llm/standard.sonnet.builtin.md"
+      ],
+      "usage_limit_sessions": 0
+    }
+  ],
+  "profile": "lean",
+  "report_only": true,
+  "schema_version": 1,
+  "settings": {
+    "arms": {
+      "fallback": [
+        "nesso-builtin",
+        "builtin"
+      ],
+      "mcp": [
+        "nesso",
+        "grep",
+        "xerj"
+      ],
+      "opus": [
+        "nesso",
+        "grep"
+      ]
+    },
+    "container_image": null,
+    "development_flag": true,
+    "language_model_phases_enabled": true,
+    "max_turns": 12,
+    "model_sampling": "Claude Code has no seed or temperature setting: language-model sessions differ from run to run, so read every repeat. Every Python child runs with PYTHONHASHSEED=0.",
+    "models": {
+      "opus": "opus",
+      "sonnet": "sonnet"
+    },
+    "pythonhashseed": "0",
+    "repeats": {
+      "opus": 0,
+      "sonnet": 1
+    },
+    "retrieval": {
+      "engine_groups": [
+        "nesso",
+        "ripgrep",
+        "xerj"
+      ],
+      "repeat": null,
+      "suites": [
+        "2k",
+        "formats",
+        "json",
+        "bundle",
+        "bgl-needle-100k",
+        "bgl-needle-1m"
+      ]
+    },
+    "retrieval_otel_demo": {
+      "dataset": "all-otel-demo",
+      "engines": [
+        "nesso",
+        "xerj",
+        "ripgrep"
+      ],
+      "split": "dev"
+    },
+    "session_timeout_seconds": 300.0,
+    "sets": [
+      "standard",
+      "hard",
+      "long-log"
+    ],
+    "sets_fallback": [
+      "standard"
+    ],
+    "sets_opus": [],
+    "split": "dev"
+  },
+  "tools": {
+    "claude": "2.1.341 (Claude Code)",
+    "python": "3.13.18",
+    "ripgrep": "ripgrep 14.1.0",
+    "xerj": null
+  },
+  "usage_limit_sessions": 0
+}

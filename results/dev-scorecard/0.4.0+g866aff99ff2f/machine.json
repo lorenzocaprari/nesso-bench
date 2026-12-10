@@ -1,0 +1,63 @@
+{
+  "cpuGovernor": null,
+  "cpuModel": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+  "developmentOnly": true,
+  "developmentReasons": [
+    "the nesso-bench checkout has uncommitted changes"
+  ],
+  "development_only": true,
+  "diskFreeBytes": 62688169984,
+  "kernel": "6.18.44-fc-v1478",
+  "loadAverage1m": 0.2,
+  "lscpu": "Architecture:                            x86_64;CPU op-mode(s):                          32-bit, 64-bit;Address sizes:                           52 bits physical, 57 bits virtual;Byte Order:                              Little Endian;CPU(s):                                  4;On-line CPU(s) list:                     0-3;Vendor ID:                               GenuineIntel;Model name:                              Intel(R) Xeon(R) Processor @ 2.10GHz;CPU family:                              6;Model:                                   207;Thread(s) per core:                      1;Core(s) per socket:                      4;Socket(s):                               1;Stepping:                                2;BogoMIPS:                                4200.00;Flags:                                   fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ss ht syscall nx pdpe1gb rdtscp lm constant_tsc rep_good nopl xtopology nonstop_tsc cpuid tsc_known_freq pni pclmulqdq ssse3 fma cx16 pcid sse4_1 sse4_2 x2apic movbe popcnt tsc_deadline_timer aes xsave avx f16c rdrand hypervisor lahf_lm abm 3dnowprefetch cpuid_fault ssbd ibrs ibpb stibp ibrs_enhanced fsgsbase tsc_adjust bmi1 hle avx2 smep bmi2 erms invpcid rtm avx512f avx512dq rdseed adx smap avx512ifma clflushopt clwb avx512cd sha_ni avx512bw avx512vl xsaveopt xsavec xgetbv1 xsaves avx_vnni avx512_bf16 wbnoinvd arat avx512vbmi umip avx512_vbmi2 gfni vaes vpclmulqdq avx512_vnni avx512_bitalg avx512_vpopcntdq rdpid cldemote movdiri movdir64b fsrm md_clear serialize tsxldtrk amx_bf16 avx512_fp16 amx_tile amx_int8 arch_capabilities;Hypervisor vendor:                       KVM;Virtualization type:                     full;L1d cache:                               192 KiB (4 instances);L1i cache:                               128 KiB (4 instances);L2 cache:                                8 MiB (4 instances);L3 cache:                                260 MiB (1 instance);NUMA node(s):                            1;NUMA node0 CPU(s):                       0-3;Vulnerability Gather data sampling:      Not affected;Vulnerability Ghostwrite:                Not affected;Vulnerability Indirect target selection: Not affected;Vulnerability Itlb multihit:             Not affected;Vulnerability L1tf:                      Not affected;Vulnerability Mds:                       Not affected;Vulnerability Meltdown:                  Not affected;Vulnerability Mmio stale data:           Not affected;Vulnerability Old microcode:             Not affected;Vulnerability Reg file data sampling:    Not affected;Vulnerability Retbleed:                  Not affected;Vulnerability Spec rstack overflow:      Not affected;Vulnerability Spec store bypass:         Mitigation; Speculative Store Bypass disabled via prctl;Vulnerability Spectre v1:                Mitigation; usercopy/swapgs barriers and __user pointer sanitization;Vulnerability Spectre v2:                Mitigation; Enhanced / Automatic IBRS; IBPB conditional; PBRSB-eIBRS SW sequence; BHI Vulnerable;Vulnerability Srbds:                     Not affected;Vulnerability Tsa:                       Not affected;Vulnerability Tsx async abort:           Not affected;Vulnerability Vmscape:                   Not affected;",
+  "memTotalBytes": 16868720640,
+  "mitigations": {
+    "gather_data_sampling": "Not affected",
+    "ghostwrite": "Not affected",
+    "indirect_target_selection": "Not affected",
+    "itlb_multihit": "Not affected",
+    "l1tf": "Not affected",
+    "mds": "Not affected",
+    "meltdown": "Not affected",
+    "mmio_stale_data": "Not affected",
+    "old_microcode": "Not affected",
+    "reg_file_data_sampling": "Not affected",
+    "retbleed": "Not affected",
+    "spec_rstack_overflow": "Not affected",
+    "spec_store_bypass": "Mitigation: Speculative Store Bypass disabled via prctl",
+    "spectre_v1": "Mitigation: usercopy/swapgs barriers and __user pointer sanitization",
+    "spectre_v2": "Mitigation: Enhanced / Automatic IBRS; IBPB: conditional; PBRSB-eIBRS: SW sequence; BHI: Vulnerable",
+    "srbds": "Not affected",
+    "tsa": "Not affected",
+    "tsx_async_abort": "Not affected",
+    "vmscape": "Not affected"
+  },
+  "nessoBenchCommit": "b7c8c0b6bed99ad9db9de55d891621e4a2e5b14b",
+  "nessoBenchDirty": true,
+  "nessoBinarySha256": "26c666d265d51125094e9e4fd87f23d899c349fb5e5f180e56b2b6f4aa6b7f3e",
+  "nessoModel": {
+    "dir": "nesso",
+    "model_onnx_bytes": 22972370,
+    "model_onnx_sha256": "afdb6f1a0e45b715d0bb9b11772f032c399babd23bfc31fed1c170afc848bdb1",
+    "vocab_bytes": 231508,
+    "vocab_sha256": "07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3"
+  },
+  "nessoSource": "binary",
+  "nessoVersionOutput": "0.4.0+g866aff99ff2f",
+  "nproc": 4,
+  "os": [
+    "PRETTY_NAME=\"Ubuntu 24.04.5 LTS\"",
+    "NAME=\"Ubuntu\""
+  ],
+  "platform": "Linux-6.18.44-fc-v1478-x86_64-with-glibc2.39",
+  "smtActive": "0",
+  "startedAt": "2026-12-10T22:09:33Z",
+  "swapTotalBytes": 0,
+  "tools": {
+    "gnuTime": "time (GNU Time) UNKNOWN",
+    "grep": "grep (GNU grep) 3.11",
+    "python": "3.13.18",
+    "sqlite3": "3.53.1"
+  },
+  "wsl": false
+}

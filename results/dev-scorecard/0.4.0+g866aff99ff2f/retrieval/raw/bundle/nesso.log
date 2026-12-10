@@ -1,0 +1,39 @@
+=== support-bundle ===
+engine         class       n   recall@10  MRR       nDCG@10
+-------------  ----------  --  ---------  --------  --------
+nesso/auto     cause       12  0.583333   0.583333  0.583333
+nesso/auto     exact_id    12  1.000000   1.000000  1.000000
+nesso/auto     paraphrase  12  0.750000   0.791667  0.750000
+nesso/auto     overall     36  0.777778   0.791667  0.777778
+nesso/dense    cause       12  0.583333   0.583333  0.583333
+nesso/dense    exact_id    12  0.333333   0.277778  0.291667
+nesso/dense    paraphrase  12  0.700000   0.625000  0.671833
+nesso/dense    overall     36  0.538889   0.495370  0.515611
+nesso/lexical  cause       12  0.583333   0.625000  0.583333
+nesso/lexical  exact_id    12  1.000000   1.000000  1.000000
+nesso/lexical  paraphrase  12  0.733333   0.750000  0.729258
+nesso/lexical  overall     36  0.772222   0.791667  0.770864
+grep           cause       12  0.033333   0.083333  0.046982
+grep           exact_id    12  1.000000   0.902778  0.932786
+grep           paraphrase  12  0.083333   0.083333  0.083333
+grep           overall     36  0.372222   0.356481  0.354367
+=== overall ===
+engine         class       n   recall@10  MRR       nDCG@10
+-------------  ----------  --  ---------  --------  --------
+nesso/auto     cause       12  0.583333   0.583333  0.583333
+nesso/auto     exact_id    12  1.000000   1.000000  1.000000
+nesso/auto     paraphrase  12  0.750000   0.791667  0.750000
+nesso/auto     overall     36  0.777778   0.791667  0.777778
+nesso/dense    cause       12  0.583333   0.583333  0.583333
+nesso/dense    exact_id    12  0.333333   0.277778  0.291667
+nesso/dense    paraphrase  12  0.700000   0.625000  0.671833
+nesso/dense    overall     36  0.538889   0.495370  0.515611
+nesso/lexical  cause       12  0.583333   0.625000  0.583333
+nesso/lexical  exact_id    12  1.000000   1.000000  1.000000
+nesso/lexical  paraphrase  12  0.733333   0.750000  0.729258
+nesso/lexical  overall     36  0.772222   0.791667  0.770864
+grep           cause       12  0.033333   0.083333  0.046982
+grep           exact_id    12  1.000000   0.902778  0.932786
+grep           paraphrase  12  0.083333   0.083333  0.083333
+grep           overall     36  0.372222   0.356481  0.354367
+wrote /home/user/nesso-bench/results/dev-scorecard/0.4.0+g866aff99ff2f/retrieval/raw/bundle/nesso.json

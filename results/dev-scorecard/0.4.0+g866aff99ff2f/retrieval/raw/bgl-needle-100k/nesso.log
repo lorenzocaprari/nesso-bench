@@ -1,0 +1,51 @@
+eval-retrieval: bgl-needle-100k: 100000 lines, 34 queries
+eval-retrieval: bgl-needle-100k nesso: indexing
+eval-retrieval: bgl-needle-100k nesso: indexed in 3 s
+eval-retrieval: bgl-needle-100k nesso/auto: scored at 15 s
+eval-retrieval: bgl-needle-100k nesso/dense: scored at 25 s
+eval-retrieval: bgl-needle-100k nesso/lexical: scored at 34 s
+eval-retrieval: bgl-needle-100k grep: indexing
+eval-retrieval: bgl-needle-100k grep: indexed in 0 s
+eval-retrieval: bgl-needle-100k grep: scored at 1 s
+=== bgl-needle-100k (100000 lines, 17 alert categories, 21061 alert lines, 34 queries) ===
+engine         class    n   p@10   MRR    nDCG@10  found@100  median 1st  overlap
+-------------  -------  --  -----  -----  -------  ---------  ----------  -------
+nesso/auto     keyword  17  0.771  1.000  1.000    1.000      1           1.00
+nesso/auto     symptom  17  0.041  0.192  0.180    0.471      12          0.05
+nesso/auto     overall  34  0.406  0.596  0.590    0.735      1           0.52
+nesso/dense    keyword  17  0.741  0.944  0.934    1.000      1           1.00
+nesso/dense    symptom  17  0.041  0.192  0.180    0.471      12          0.05
+nesso/dense    overall  34  0.391  0.568  0.557    0.735      1           0.52
+nesso/lexical  keyword  17  0.771  1.000  1.000    1.000      1           1.00
+nesso/lexical  symptom  17  0.047  0.071  0.084    0.118      3           0.05
+nesso/lexical  overall  34  0.409  0.535  0.542    0.559      1           0.52
+grep           keyword  17  0.535  0.706  0.602    0.706      1           1.00
+grep           symptom  17  0.000  0.000  0.000    0.000      none        0.05
+grep           overall  34  0.268  0.353  0.301    0.353      1           0.52
+=== overall ===
+engine         class    n   p@10   MRR    nDCG@10  found@100  median 1st  overlap
+-------------  -------  --  -----  -----  -------  ---------  ----------  -------
+nesso/auto     keyword  17  0.771  1.000  1.000    1.000      1           1.00
+nesso/auto     symptom  17  0.041  0.192  0.180    0.471      12          0.05
+nesso/auto     overall  34  0.406  0.596  0.590    0.735      1           0.52
+nesso/dense    keyword  17  0.741  0.944  0.934    1.000      1           1.00
+nesso/dense    symptom  17  0.041  0.192  0.180    0.471      12          0.05
+nesso/dense    overall  34  0.391  0.568  0.557    0.735      1           0.52
+nesso/lexical  keyword  17  0.771  1.000  1.000    1.000      1           1.00
+nesso/lexical  symptom  17  0.047  0.071  0.084    0.118      3           0.05
+nesso/lexical  overall  34  0.409  0.535  0.542    0.559      1           0.52
+grep           keyword  17  0.535  0.706  0.602    0.706      1           1.00
+grep           symptom  17  0.000  0.000  0.000    0.000      none        0.05
+grep           overall  34  0.268  0.353  0.301    0.353      1           0.52
+=== measure ===
+platform=Linux-6.18.44-fc-v1478-x86_64-with-glibc2.39 cpu=Intel(R) Xeon(R) Processor @ 2.10GHz nproc=4 threads=None repeat=3
+tools: grep=grep (GNU grep) 3.11 nesso=0.4.0+g866aff99ff2f nesso-model=nesso onnx afdb6f1a0e45 22972370B python=3.13.18
+=== measure bgl-needle-100k ===
+engine         index_s   index_rss  index_bytes  ratio     q_wall_s   q_rss      q_p50_s   q_p95_s   ttfr_s
+-------------  --------  ---------  -----------  --------  ---------  ---------  --------  --------  --------
+nesso          3.530000  249110528  18759424     1.055527  -          -          -         -         2.250000
+nesso/auto     -         -          -            -         11.840000  146866176  0.340318  0.381757  -
+nesso/dense    -         -          -            -         10.890000  142692352  0.314409  0.341881  -
+nesso/lexical  -         -          -            -         8.210000   101978112  0.231746  0.268823  -
+grep           none      none       none         none      1.010000   76546048   0.024958  0.042411  0.210000
+wrote /home/user/nesso-bench/results/dev-scorecard/0.4.0+g866aff99ff2f/retrieval/raw/bgl-needle-100k/nesso.json

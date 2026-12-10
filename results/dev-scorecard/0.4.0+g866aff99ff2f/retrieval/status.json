@@ -1,0 +1,299 @@
+{
+  "devSplitGuard": {
+    "findings": {},
+    "ok": true
+  },
+  "finishedAt": "2026-12-10T21:23:52Z",
+  "merges": [
+    {
+      "inputs": 3,
+      "merged": "merged/2k.json",
+      "suite": "2k"
+    },
+    {
+      "inputs": 3,
+      "merged": "merged/formats.json",
+      "suite": "formats"
+    },
+    {
+      "inputs": 3,
+      "merged": "merged/json.json",
+      "suite": "json"
+    },
+    {
+      "inputs": 3,
+      "merged": "merged/bundle.json",
+      "suite": "bundle"
+    },
+    {
+      "inputs": 3,
+      "merged": "merged/bgl-needle-100k.json",
+      "suite": "bgl-needle-100k"
+    },
+    {
+      "inputs": 3,
+      "merged": "merged/bgl-needle-1m.json",
+      "suite": "bgl-needle-1m"
+    }
+  ],
+  "runs": [
+    {
+      "engines": [
+        "nesso",
+        "grep"
+      ],
+      "exitCode": 0,
+      "fp32": false,
+      "group": "nesso",
+      "merged": true,
+      "outcome": "ok",
+      "report": "raw/2k/nesso.json",
+      "suite": "2k",
+      "threads": null,
+      "wallSeconds": 340.2
+    },
+    {
+      "engines": [
+        "ripgrep"
+      ],
+      "exitCode": 0,
+      "fp32": false,
+      "group": "ripgrep",
+      "merged": true,
+      "outcome": "ok",
+      "report": "raw/2k/ripgrep.json",
+      "suite": "2k",
+      "threads": null,
+      "wallSeconds": 14.1
+    },
+    {
+      "engines": [
+        "xerj"
+      ],
+      "exitCode": 0,
+      "fp32": false,
+      "group": "xerj",
+      "merged": true,
+      "outcome": "ok",
+      "report": "raw/2k/xerj.json",
+      "suite": "2k",
+      "threads": null,
+      "wallSeconds": 43.4
+    },
+    {
+      "engines": [
+        "nesso",
+        "grep"
+      ],
+      "exitCode": 0,
+      "fp32": false,
+      "group": "nesso",
+      "merged": true,
+      "outcome": "ok",
+      "report": "raw/formats/nesso.json",
+      "suite": "formats",
+      "threads": null,
+      "wallSeconds": 92.2
+    },
+    {
+      "engines": [
+        "ripgrep"
+      ],
+      "exitCode": 0,
+      "fp32": false,
+      "group": "ripgrep",
+      "merged": true,
+      "outcome": "ok",
+      "report": "raw/formats/ripgrep.json",
+      "suite": "formats",
+      "threads": null,
+      "wallSeconds": 5.4
+    },
+    {
+      "engines": [
+        "xerj"
+      ],
+      "exitCode": 0,
+      "fp32": false,
+      "group": "xerj",
+      "merged": true,
+      "outcome": "ok",
+      "report": "raw/formats/xerj.json",
+      "suite": "formats",
+      "threads": null,
+      "wallSeconds": 20.9
+    },
+    {
+      "engines": [
+        "nesso",
+        "grep"
+      ],
+      "exitCode": 0,
+      "fp32": false,
+      "group": "nesso",
+      "merged": true,
+      "outcome": "ok",
+      "report": "raw/json/nesso.json",
+      "suite": "json",
+      "threads": null,
+      "wallSeconds": 56.2
+    },
+    {
+      "engines": [
+        "ripgrep"
+      ],
+      "exitCode": 0,
+      "fp32": false,
+      "group": "ripgrep",
+      "merged": true,
+      "outcome": "ok",
+      "report": "raw/json/ripgrep.json",
+      "suite": "json",
+      "threads": null,
+      "wallSeconds": 3.2
+    },
+    {
+      "engines": [
+        "xerj"
+      ],
+      "exitCode": 0,
+      "fp32": false,
+      "group": "xerj",
+      "merged": true,
+      "outcome": "ok",
+      "report": "raw/json/xerj.json",
+      "suite": "json",
+      "threads": null,
+      "wallSeconds": 8.5
+    },
+    {
+      "engines": [
+        "nesso",
+        "grep"
+      ],
+      "exitCode": 0,
+      "fp32": false,
+      "group": "nesso",
+      "merged": true,
+      "outcome": "ok",
+      "report": "raw/bundle/nesso.json",
+      "suite": "bundle",
+      "threads": null,
+      "wallSeconds": 14.5
+    },
+    {
+      "engines": [
+        "ripgrep"
+      ],
+      "exitCode": 0,
+      "fp32": false,
+      "group": "ripgrep",
+      "merged": true,
+      "outcome": "ok",
+      "report": "raw/bundle/ripgrep.json",
+      "suite": "bundle",
+      "threads": null,
+      "wallSeconds": 0.7
+    },
+    {
+      "engines": [
+        "xerj"
+      ],
+      "exitCode": 0,
+      "fp32": false,
+      "group": "xerj",
+      "merged": true,
+      "outcome": "ok",
+      "report": "raw/bundle/xerj.json",
+      "suite": "bundle",
+      "threads": null,
+      "wallSeconds": 1.4
+    },
+    {
+      "engines": [
+        "nesso",
+        "grep"
+      ],
+      "exitCode": 0,
+      "fp32": false,
+      "group": "nesso",
+      "merged": true,
+      "outcome": "ok",
+      "report": "raw/bgl-needle-100k/nesso.json",
+      "suite": "bgl-needle-100k",
+      "threads": null,
+      "wallSeconds": 148.4
+    },
+    {
+      "engines": [
+        "ripgrep"
+      ],
+      "exitCode": 0,
+      "fp32": false,
+      "group": "ripgrep",
+      "merged": true,
+      "outcome": "ok",
+      "report": "raw/bgl-needle-100k/ripgrep.json",
+      "suite": "bgl-needle-100k",
+      "threads": null,
+      "wallSeconds": 5.5
+    },
+    {
+      "engines": [
+        "xerj"
+      ],
+      "exitCode": 0,
+      "fp32": false,
+      "group": "xerj",
+      "merged": true,
+      "outcome": "ok",
+      "report": "raw/bgl-needle-100k/xerj.json",
+      "suite": "bgl-needle-100k",
+      "threads": null,
+      "wallSeconds": 60.1
+    },
+    {
+      "engines": [
+        "nesso",
+        "grep"
+      ],
+      "exitCode": 0,
+      "fp32": false,
+      "group": "nesso",
+      "merged": true,
+      "outcome": "ok",
+      "report": "raw/bgl-needle-1m/nesso.json",
+      "suite": "bgl-needle-1m",
+      "threads": null,
+      "wallSeconds": 844.7
+    },
+    {
+      "engines": [
+        "ripgrep"
+      ],
+      "exitCode": 0,
+      "fp32": false,
+      "group": "ripgrep",
+      "merged": true,
+      "outcome": "ok",
+      "report": "raw/bgl-needle-1m/ripgrep.json",
+      "suite": "bgl-needle-1m",
+      "threads": null,
+      "wallSeconds": 65.0
+    },
+    {
+      "engines": [
+        "xerj"
+      ],
+      "exitCode": 0,
+      "fp32": false,
+      "group": "xerj",
+      "merged": true,
+      "outcome": "ok",
+      "report": "raw/bgl-needle-1m/xerj.json",
+      "suite": "bgl-needle-1m",
+      "threads": null,
+      "wallSeconds": 165.7
+    }
+  ]
+}

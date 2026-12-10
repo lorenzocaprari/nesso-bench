@@ -1,0 +1,9 @@
+engine-checks (development-only; no verdict)
+engine   loopback listener  outbound conn  identical rankings  steps         download B    installed B   s to first answer
+nesso    no                 no             yes                 not measured  not measured  not measured  not measured
+ripgrep  no                 no             yes                 not measured  not measured  not measured  not measured
+xerj     yes                no             yes                 not measured  not measured  not measured  not measured
+network method: strace; sampling can miss short-lived sockets
+nesso install: no --container-image given and the repository pins no image
+ripgrep install: no --container-image given and the repository pins no image
+xerj install: no --container-image given and the repository pins no image

@@ -1,0 +1,6 @@
+{"window":"100k","trace":{"peakRssBytes":266153984,"stages":[{"name":"parse","us":917916},{"name":"query-embed","us":4725},{"name":"embed","us":534150},{"name":"lexical","us":1493632},{"name":"rank","us":55640}]}}
+{"window":"100k","trace":{"peakRssBytes":269045760,"stages":[{"name":"parse","us":1154741},{"name":"query-embed","us":4586},{"name":"embed","us":587372},{"name":"lexical","us":1444687},{"name":"rank","us":47540}]}}
+{"window":"100k","trace":{"peakRssBytes":268742656,"stages":[{"name":"parse","us":946989},{"name":"query-embed","us":4558},{"name":"embed","us":513583},{"name":"lexical","us":1221802},{"name":"rank","us":43318}]}}
+{"window":"1m","trace":{"peakRssBytes":958476288,"stages":[{"name":"parse","us":10644325},{"name":"query-embed","us":5373},{"name":"embed","us":1024266},{"name":"lexical","us":12577456},{"name":"rank","us":538059}]}}
+{"window":"1m","trace":{"peakRssBytes":954884096,"stages":[{"name":"parse","us":9671367},{"name":"query-embed","us":14026},{"name":"embed","us":1033744},{"name":"lexical","us":13465944},{"name":"rank","us":587501}]}}
+{"window":"1m","trace":{"peakRssBytes":954834944,"stages":[{"name":"parse","us":7231545},{"name":"query-embed","us":12536},{"name":"embed","us":848181},{"name":"lexical","us":13940585},{"name":"rank","us":584864}]}}

@@ -215,6 +215,19 @@ class RunTest(RunnerTest):
         for name in ("agent-llm/standard.sonnet.mcp.json", "agent-llm/hard.opus.mcp.json", "agent-llm/hard.sonnet.builtin.md"):
             self.assertTrue((self.out / name).is_file(), name)
 
+    def test_builtin_phases_keep_build_corpora_when_the_corpora_are_current(self) -> None:
+        # corpora_current says every set was built by this binary, so only the built-in phases keep the flag:
+        # their sandbox copies are written by nothing else.
+        self.run_main(GATE)
+        llm = [call for call in self.fakes.calls if call[1].endswith("eval-agent-llm")]
+        builtin = [call for call in llm if "builtin" in call]
+        self.assertTrue(builtin)
+        for call in builtin:
+            self.assertIn("--build-corpora", call)
+        for call in llm:
+            if "builtin" not in call:
+                self.assertNotIn("--build-corpora", call)
+
     def test_no_model_and_phase_selection(self) -> None:
         self.run_main("--no-model")
         self.assertFalse(any(call[1].endswith("eval-agent-llm") for call in self.fakes.calls))

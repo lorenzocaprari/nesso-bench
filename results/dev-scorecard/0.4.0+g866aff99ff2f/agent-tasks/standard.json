@@ -1,0 +1,1004 @@
+{
+  "development_only": true,
+  "inputs": {
+    "datasets": {
+      "containers": {
+        "name": "otel_demo_containers.log",
+        "sha256": "bb8094421b94c41eebc68976c7527ffeb836e91535c103e28537576097784b75"
+      },
+      "otlp": {
+        "name": "otel_demo_otlp.jsonl",
+        "sha256": "fc3838d2639e238c9790e1ceece71867c98fbf5efefdc667ac6b3e48c98a2e4d"
+      }
+    },
+    "labels_source_sha256": "78f33619c90030de23a3fad6402035fcebddd1f45507e011a8449e2ce4b7eaed",
+    "tasks": [
+      {
+        "name": "agent_tasks.jsonl",
+        "sha256": "412b87e5ad99574bc86040a8d1bc69bbbb10a0e508b950787b2fa7702e2630da"
+      }
+    ]
+  },
+  "schema_version": 1,
+  "server": {
+    "exit_code": 0,
+    "info": {
+      "name": "nesso",
+      "version": "0.4.0+g866aff99ff2f"
+    },
+    "shutdown": "exited"
+  },
+  "split": "dev",
+  "summary": {
+    "grep": {
+      "errors": 0,
+      "median_bytes": 2593,
+      "tasks_with_fault_line": 17,
+      "total_bytes": 118034
+    },
+    "nesso": {
+      "errors": 0,
+      "median_bytes": 3374,
+      "tasks_with_fault_line": 28,
+      "total_bytes": 129995
+    },
+    "paired_nesso_vs_grep": {
+      "loss": 11,
+      "tie": 9,
+      "win": 18
+    },
+    "tasks": 38
+  },
+  "tasks": [
+    {
+      "dataset": "otlp",
+      "fault": "recommendation-cache-failure",
+      "grep": {
+        "bytes": 4102,
+        "fault_line_returned": true,
+        "first_fault_line_position": 4,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "exact-01-otlp",
+      "nesso": {
+        "bytes": 2134,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 7,
+        "status": "ok"
+      },
+      "paired": "win",
+      "relevant_lines": 2,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "containers",
+      "fault": "recommendation-cache-failure",
+      "grep": {
+        "bytes": 966,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 3,
+        "status": "ok"
+      },
+      "id": "exact-01-containers",
+      "nesso": {
+        "bytes": 1349,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 3,
+        "status": "ok"
+      },
+      "paired": "loss",
+      "relevant_lines": 1,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "otlp",
+      "fault": "payment-failure",
+      "grep": {
+        "bytes": 4274,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "exact-02-otlp",
+      "nesso": {
+        "bytes": 2739,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 2,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "containers",
+      "fault": "payment-failure",
+      "grep": {
+        "bytes": 3725,
+        "fault_line_returned": true,
+        "first_fault_line_position": 8,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "exact-02-containers",
+      "nesso": {
+        "bytes": 5424,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "loss",
+      "relevant_lines": 2,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "otlp",
+      "fault": "product-catalog-lock-contention",
+      "grep": {
+        "bytes": 1672,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 8,
+        "status": "ok"
+      },
+      "id": "exact-03-otlp",
+      "nesso": {
+        "bytes": 3434,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "loss",
+      "relevant_lines": 8,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "otlp",
+      "fault": "recommendation-cache-failure",
+      "grep": {
+        "bytes": 4095,
+        "fault_line_returned": true,
+        "first_fault_line_position": 4,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "exact-04-otlp",
+      "nesso": {
+        "bytes": 2134,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 7,
+        "status": "ok"
+      },
+      "paired": "win",
+      "relevant_lines": 2,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "containers",
+      "fault": "recommendation-cache-failure",
+      "grep": {
+        "bytes": 966,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 3,
+        "status": "ok"
+      },
+      "id": "exact-04-containers",
+      "nesso": {
+        "bytes": 1349,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 3,
+        "status": "ok"
+      },
+      "paired": "loss",
+      "relevant_lines": 1,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "otlp",
+      "fault": "ad-manual-gc",
+      "grep": {
+        "bytes": 3516,
+        "fault_line_returned": true,
+        "first_fault_line_position": 6,
+        "rows_returned": 9,
+        "status": "ok"
+      },
+      "id": "exact-06-otlp",
+      "nesso": {
+        "bytes": 2442,
+        "fault_line_returned": true,
+        "first_fault_line_position": 3,
+        "rows_returned": 8,
+        "status": "ok"
+      },
+      "paired": "win",
+      "relevant_lines": 3,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "containers",
+      "fault": "ad-manual-gc",
+      "grep": {
+        "bytes": 1257,
+        "fault_line_returned": true,
+        "first_fault_line_position": 2,
+        "rows_returned": 5,
+        "status": "ok"
+      },
+      "id": "exact-06-containers",
+      "nesso": {
+        "bytes": 2002,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 5,
+        "status": "ok"
+      },
+      "paired": "loss",
+      "relevant_lines": 3,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "otlp",
+      "fault": "payment-unreachable",
+      "grep": {
+        "bytes": 4595,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "exact-07-otlp",
+      "nesso": {
+        "bytes": 2731,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 1,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "containers",
+      "fault": "payment-unreachable",
+      "grep": {
+        "bytes": 3336,
+        "fault_line_returned": true,
+        "first_fault_line_position": 3,
+        "rows_returned": 4,
+        "status": "ok"
+      },
+      "id": "exact-07-containers",
+      "nesso": {
+        "bytes": 3970,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 4,
+        "status": "ok"
+      },
+      "paired": "loss",
+      "relevant_lines": 1,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "otlp",
+      "fault": "cart-failure",
+      "grep": {
+        "bytes": 4590,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "exact-08-otlp",
+      "nesso": {
+        "bytes": 2636,
+        "fault_line_returned": true,
+        "first_fault_line_position": 3,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "win",
+      "relevant_lines": 1,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "otlp",
+      "fault": "payment-failure",
+      "grep": {
+        "bytes": 3835,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "para-01-otlp",
+      "nesso": {
+        "bytes": 3325,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "win",
+      "relevant_lines": 40,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "containers",
+      "fault": "payment-failure",
+      "grep": {
+        "bytes": 291,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 2,
+        "status": "ok"
+      },
+      "id": "para-01-containers",
+      "nesso": {
+        "bytes": 5900,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "win",
+      "relevant_lines": 40,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "otlp",
+      "fault": "recommendation-cache-failure",
+      "grep": {
+        "bytes": 269,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 1,
+        "status": "ok"
+      },
+      "id": "para-02-otlp",
+      "nesso": {
+        "bytes": 3476,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "win",
+      "relevant_lines": 450,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "containers",
+      "fault": "recommendation-cache-failure",
+      "grep": {
+        "bytes": 154,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 1,
+        "status": "ok"
+      },
+      "id": "para-02-containers",
+      "nesso": {
+        "bytes": 3960,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "win",
+      "relevant_lines": 228,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "otlp",
+      "fault": "product-catalog-lock-contention",
+      "grep": {
+        "bytes": 1672,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 8,
+        "status": "ok"
+      },
+      "id": "para-03-otlp",
+      "nesso": {
+        "bytes": 3303,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "loss",
+      "relevant_lines": 8,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "otlp",
+      "fault": "recommendation-cache-failure",
+      "grep": {
+        "bytes": 5781,
+        "fault_line_returned": true,
+        "first_fault_line_position": 5,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "para-04-otlp",
+      "nesso": {
+        "bytes": 3330,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "win",
+      "relevant_lines": 450,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "containers",
+      "fault": "recommendation-cache-failure",
+      "grep": {
+        "bytes": 11977,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "para-04-containers",
+      "nesso": {
+        "bytes": 3970,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "win",
+      "relevant_lines": 228,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "otlp",
+      "fault": "ad-manual-gc",
+      "grep": {
+        "bytes": 2090,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "para-06-otlp",
+      "nesso": {
+        "bytes": 3317,
+        "fault_line_returned": true,
+        "first_fault_line_position": 9,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "loss",
+      "relevant_lines": 162,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "containers",
+      "fault": "ad-manual-gc",
+      "grep": {
+        "bytes": 2503,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "para-06-containers",
+      "nesso": {
+        "bytes": 3742,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "loss",
+      "relevant_lines": 162,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "otlp",
+      "fault": "payment-unreachable",
+      "grep": {
+        "bytes": 1589,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 1,
+        "status": "ok"
+      },
+      "id": "para-07-otlp",
+      "nesso": {
+        "bytes": 3017,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "win",
+      "relevant_lines": 10,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "containers",
+      "fault": "payment-unreachable",
+      "grep": {
+        "bytes": 168,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 1,
+        "status": "ok"
+      },
+      "id": "para-07-containers",
+      "nesso": {
+        "bytes": 4404,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 10,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "otlp",
+      "fault": "cart-failure",
+      "grep": {
+        "bytes": 4128,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "para-08-otlp",
+      "nesso": {
+        "bytes": 3841,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 17,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "containers",
+      "fault": "cart-failure",
+      "grep": {
+        "bytes": 4377,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "para-08-containers",
+      "nesso": {
+        "bytes": 2890,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 34,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "otlp",
+      "fault": "payment-failure",
+      "grep": {
+        "bytes": 634,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 1,
+        "status": "ok"
+      },
+      "id": "cause-01-otlp",
+      "nesso": {
+        "bytes": 3111,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "win",
+      "relevant_lines": 40,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "containers",
+      "fault": "payment-failure",
+      "grep": {
+        "bytes": 5619,
+        "fault_line_returned": true,
+        "first_fault_line_position": 3,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "cause-01-containers",
+      "nesso": {
+        "bytes": 5900,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "loss",
+      "relevant_lines": 40,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "otlp",
+      "fault": "recommendation-cache-failure",
+      "grep": {
+        "bytes": 8040,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "cause-02-otlp",
+      "nesso": {
+        "bytes": 3542,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 450,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "containers",
+      "fault": "recommendation-cache-failure",
+      "grep": {
+        "bytes": 1617,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "cause-02-containers",
+      "nesso": {
+        "bytes": 3970,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "win",
+      "relevant_lines": 228,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "otlp",
+      "fault": "product-catalog-lock-contention",
+      "grep": {
+        "bytes": 1672,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 8,
+        "status": "ok"
+      },
+      "id": "cause-03-otlp",
+      "nesso": {
+        "bytes": 3559,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "loss",
+      "relevant_lines": 8,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "otlp",
+      "fault": "recommendation-cache-failure",
+      "grep": {
+        "bytes": 5781,
+        "fault_line_returned": true,
+        "first_fault_line_position": 5,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "cause-04-otlp",
+      "nesso": {
+        "bytes": 3418,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "win",
+      "relevant_lines": 450,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "containers",
+      "fault": "recommendation-cache-failure",
+      "grep": {
+        "bytes": 9006,
+        "fault_line_returned": true,
+        "first_fault_line_position": 10,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "cause-04-containers",
+      "nesso": {
+        "bytes": 3970,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "win",
+      "relevant_lines": 228,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "otlp",
+      "fault": "ad-manual-gc",
+      "grep": {
+        "bytes": 522,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 2,
+        "status": "ok"
+      },
+      "id": "cause-06-otlp",
+      "nesso": {
+        "bytes": 3316,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "win",
+      "relevant_lines": 162,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "containers",
+      "fault": "ad-manual-gc",
+      "grep": {
+        "bytes": 976,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 7,
+        "status": "ok"
+      },
+      "id": "cause-06-containers",
+      "nesso": {
+        "bytes": 4080,
+        "fault_line_returned": true,
+        "first_fault_line_position": 1,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "win",
+      "relevant_lines": 162,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "otlp",
+      "fault": "payment-unreachable",
+      "grep": {
+        "bytes": 5214,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "id": "cause-07-otlp",
+      "nesso": {
+        "bytes": 3168,
+        "fault_line_returned": true,
+        "first_fault_line_position": 4,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "win",
+      "relevant_lines": 10,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "containers",
+      "fault": "payment-unreachable",
+      "grep": {
+        "bytes": 138,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 1,
+        "status": "ok"
+      },
+      "id": "cause-07-containers",
+      "nesso": {
+        "bytes": 4402,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 10,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "otlp",
+      "fault": "cart-failure",
+      "grep": {
+        "bytes": 2683,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 2,
+        "status": "ok"
+      },
+      "id": "cause-08-otlp",
+      "nesso": {
+        "bytes": 3920,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 17,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    },
+    {
+      "dataset": "containers",
+      "fault": "cart-failure",
+      "grep": {
+        "bytes": 204,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 1,
+        "status": "ok"
+      },
+      "id": "cause-08-containers",
+      "nesso": {
+        "bytes": 2820,
+        "fault_line_returned": false,
+        "first_fault_line_position": null,
+        "rows_returned": 10,
+        "status": "ok"
+      },
+      "paired": "tie",
+      "relevant_lines": 34,
+      "split": "dev",
+      "steps": [
+        "search"
+      ]
+    }
+  ]
+}
