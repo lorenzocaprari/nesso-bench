@@ -1,0 +1,104 @@
+=== hadoop-2k ===
+engine         class       n   recall@10  MRR       nDCG@10
+-------------  ----------  --  ---------  --------  --------
+nesso/auto     cause       8   0.600000   0.479167  0.533997
+nesso/auto     exact_id    8   1.000000   1.000000  0.971252
+nesso/auto     paraphrase  8   1.000000   1.000000  1.000000
+nesso/auto     overall     24  0.866667   0.826389  0.835083
+nesso/dense    cause       8   0.612500   0.500000  0.551355
+nesso/dense    exact_id    8   0.087500   0.166667  0.097841
+nesso/dense    paraphrase  8   1.000000   0.916667  0.956674
+nesso/dense    overall     24  0.566667   0.527778  0.535290
+nesso/lexical  cause       8   0.450000   0.204167  0.278160
+nesso/lexical  exact_id    8   1.000000   1.000000  0.971252
+nesso/lexical  paraphrase  8   0.850000   0.687500  0.773843
+nesso/lexical  overall     24  0.766667   0.630556  0.674418
+grep           cause       8   0.000000   0.000000  0.000000
+grep           exact_id    8   1.000000   1.000000  1.000000
+grep           paraphrase  8   0.000000   0.000000  0.000000
+grep           overall     24  0.333333   0.333333  0.333333
+=== openstack-2k ===
+engine         class       n   recall@10  MRR       nDCG@10
+-------------  ----------  --  ---------  --------  --------
+nesso/auto     cause       8   0.250000   0.250000  0.250000
+nesso/auto     exact_id    8   1.000000   1.000000  1.000000
+nesso/auto     paraphrase  8   1.000000   1.000000  1.000000
+nesso/auto     overall     24  0.750000   0.750000  0.750000
+nesso/dense    cause       8   0.250000   0.250000  0.250000
+nesso/dense    exact_id    8   0.000000   0.000000  0.000000
+nesso/dense    paraphrase  8   0.875000   0.875000  0.875000
+nesso/dense    overall     24  0.375000   0.375000  0.375000
+nesso/lexical  cause       8   0.112500   0.142857  0.103446
+nesso/lexical  exact_id    8   1.000000   1.000000  1.000000
+nesso/lexical  paraphrase  8   0.987500   0.937500  0.972489
+nesso/lexical  overall     24  0.700000   0.693452  0.691978
+grep           cause       8   0.025000   0.034722  0.018082
+grep           exact_id    8   1.000000   1.000000  1.000000
+grep           paraphrase  8   0.175000   0.209524  0.168369
+grep           overall     24  0.400000   0.414749  0.395483
+=== healthapp-2k ===
+engine         class       n   recall@10  MRR       nDCG@10
+-------------  ----------  --  ---------  --------  --------
+nesso/auto     cause       8   0.750000   0.650000  0.696770
+nesso/auto     exact_id    8   1.000000   0.916667  0.937500
+nesso/auto     paraphrase  8   1.000000   1.000000  1.000000
+nesso/auto     overall     24  0.916667   0.855556  0.878090
+nesso/dense    cause       8   0.750000   0.650000  0.696770
+nesso/dense    exact_id    8   0.000000   0.000000  0.000000
+nesso/dense    paraphrase  8   0.987500   0.854167  0.932578
+nesso/dense    overall     24  0.579167   0.501389  0.543116
+nesso/lexical  cause       8   0.187500   0.137500  0.147155
+nesso/lexical  exact_id    8   1.000000   1.000000  1.000000
+nesso/lexical  paraphrase  8   1.000000   1.000000  1.000000
+nesso/lexical  overall     24  0.729167   0.712500  0.715718
+grep           cause       8   0.125000   0.125000  0.125000
+grep           exact_id    8   1.000000   1.000000  1.000000
+grep           paraphrase  8   0.050000   0.166667  0.072381
+grep           overall     24  0.391667   0.430556  0.399127
+=== overall ===
+engine         class       n   recall@10  MRR       nDCG@10
+-------------  ----------  --  ---------  --------  --------
+nesso/auto     cause       24  0.533333   0.459722  0.493589
+nesso/auto     exact_id    24  1.000000   0.972222  0.969584
+nesso/auto     paraphrase  24  1.000000   1.000000  1.000000
+nesso/auto     overall     72  0.844444   0.810648  0.821058
+nesso/dense    cause       24  0.537500   0.466667  0.499375
+nesso/dense    exact_id    24  0.029167   0.055556  0.032614
+nesso/dense    paraphrase  24  0.954167   0.881944  0.921417
+nesso/dense    overall     72  0.506944   0.468056  0.484469
+nesso/lexical  cause       24  0.250000   0.161508  0.176254
+nesso/lexical  exact_id    24  1.000000   1.000000  0.990417
+nesso/lexical  paraphrase  24  0.945833   0.875000  0.915444
+nesso/lexical  overall     72  0.731944   0.678836  0.694038
+grep           cause       24  0.050000   0.053241  0.047694
+grep           exact_id    24  1.000000   1.000000  1.000000
+grep           paraphrase  24  0.075000   0.125397  0.080250
+grep           overall     72  0.375000   0.392879  0.375981
+=== measure ===
+platform=Linux-6.18.44-fc-v1478-x86_64-with-glibc2.39 cpu=Intel(R) Xeon(R) Processor @ 2.10GHz nproc=4 threads=None repeat=3
+tools: grep=grep (GNU grep) 3.11 nesso=0.4.0+g866aff99ff2f nesso-model=nesso onnx afdb6f1a0e45 22972370B python=3.13.18
+=== measure hadoop-2k ===
+engine         index_s   index_rss  index_bytes  ratio     q_wall_s  q_rss     q_p50_s   q_p95_s   ttfr_s
+-------------  --------  ---------  -----------  --------  --------  --------  --------  --------  --------
+nesso          0.890000  202551296  506048       1.314588  -         -         -         -         0.160000
+nesso/auto     -         -          -            -         2.170000  72024064  0.117613  0.130989  -
+nesso/dense    -         -          -            -         3.290000  72060928  0.125968  0.149307  -
+nesso/lexical  -         -          -            -         0.390000  36986880  0.009749  0.011845  -
+grep           none      none       none         none      0.300000  37990400  0.006691  0.008504  0.160000
+=== measure openstack-2k ===
+engine         index_s   index_rss  index_bytes  ratio     q_wall_s  q_rss     q_p50_s   q_p95_s   ttfr_s
+-------------  --------  ---------  -----------  --------  --------  --------  --------  --------  --------
+nesso          0.890000  209211392  589824       0.991103  -         -         -         -         0.860000
+nesso/auto     -         -          -            -         2.830000  72867840  0.126046  0.137655  -
+nesso/dense    -         -          -            -         3.190000  72941568  0.123224  0.141994  -
+nesso/lexical  -         -          -            -         0.430000  37212160  0.011669  0.013657  -
+grep           none      none       none         none      0.300000  39211008  0.006866  0.009549  0.150000
+=== measure healthapp-2k ===
+engine         index_s   index_rss  index_bytes  ratio     q_wall_s  q_rss     q_p50_s   q_p95_s   ttfr_s
+-------------  --------  ---------  -----------  --------  --------  --------  --------  --------  --------
+nesso          0.600000  192565248  421312       2.247525  -         -         -         -         0.580000
+nesso/auto     -         -          -            -         2.860000  71884800  0.120124  0.133865  -
+nesso/dense    -         -          -            -         3.010000  71909376  0.117599  0.132544  -
+nesso/lexical  -         -          -            -         0.360000  36118528  0.008111  0.010697  -
+grep           none      none       none         none      0.240000  36630528  0.004343  0.007981  0.140000
+wrote /home/user/nesso-bench/results/dev-scorecard/0.4.0+g866aff99ff2f/retrieval/raw/formats/nesso.json

@@ -1,0 +1,79 @@
+scorecard: development-only run: the nesso-bench checkout has uncommitted changes
+scorecard: development-only run: nesso is a binary built outside a pinned release (0.4.0+g866aff99ff2f)
+install-competitors: xerj
+xerj v1.0.0-rc.104
+install-competitors: ripgrep
+ripgrep 15.2.0 (rev e89fff89ac)
+fetch-loghub: cached /home/user/nesso-bench/build/bench/HDFS_2k.log
+fetch-loghub: cached /home/user/nesso-bench/build/bench/HDFS_2k.log_structured.csv
+fetch-loghub: wrote /home/user/nesso-bench/build/bench/BGL_2k.log
+fetch-loghub: wrote /home/user/nesso-bench/build/bench/BGL_2k.log_structured.csv
+fetch-loghub: wrote /home/user/nesso-bench/build/bench/Thunderbird_2k.log
+fetch-loghub: wrote /home/user/nesso-bench/build/bench/Thunderbird_2k.log_structured.csv
+fetch-loghub: wrote /home/user/nesso-bench/build/bench/OpenSSH_2k.log
+fetch-loghub: wrote /home/user/nesso-bench/build/bench/OpenSSH_2k.log_structured.csv
+fetch-loghub: wrote /home/user/nesso-bench/build/bench/Linux_2k.log
+fetch-loghub: wrote /home/user/nesso-bench/build/bench/Linux_2k.log_structured.csv
+fetch-loghub: wrote /home/user/nesso-bench/build/bench/Apache_2k.log
+fetch-loghub: wrote /home/user/nesso-bench/build/bench/Apache_2k.log_structured.csv
+fetch-loghub: wrote /home/user/nesso-bench/build/bench/Hadoop_2k.log
+fetch-loghub: wrote /home/user/nesso-bench/build/bench/Hadoop_2k.log_structured.csv
+fetch-loghub: wrote /home/user/nesso-bench/build/bench/OpenStack_2k.log
+fetch-loghub: wrote /home/user/nesso-bench/build/bench/OpenStack_2k.log_structured.csv
+fetch-loghub: wrote /home/user/nesso-bench/build/bench/HealthApp_2k.log
+fetch-loghub: wrote /home/user/nesso-bench/build/bench/HealthApp_2k.log_structured.csv
+fetch-loghub: cached /home/user/nesso-bench/build/bench/HDFS_2k.log
+fetch-loghub: cached /home/user/nesso-bench/build/bench/HDFS_2k.log_structured.csv
+derive-json: 2000 lines in /home/user/nesso-bench/build/bench/HDFS_2k_json.jsonl
+fetch-loghub: cached /home/user/nesso-bench/build/bench/HDFS_2k.log
+fetch-loghub: cached /home/user/nesso-bench/build/bench/HDFS_2k.log_structured.csv
+fetch-loghub: cached /home/user/nesso-bench/build/bench/BGL_2k.log
+fetch-loghub: cached /home/user/nesso-bench/build/bench/BGL_2k.log_structured.csv
+fetch-loghub: cached /home/user/nesso-bench/build/bench/Thunderbird_2k.log
+fetch-loghub: cached /home/user/nesso-bench/build/bench/Thunderbird_2k.log_structured.csv
+fetch-loghub: cached /home/user/nesso-bench/build/bench/OpenSSH_2k.log
+fetch-loghub: cached /home/user/nesso-bench/build/bench/OpenSSH_2k.log_structured.csv
+fetch-loghub: cached /home/user/nesso-bench/build/bench/Linux_2k.log
+fetch-loghub: cached /home/user/nesso-bench/build/bench/Linux_2k.log_structured.csv
+fetch-loghub: cached /home/user/nesso-bench/build/bench/Apache_2k.log
+fetch-loghub: cached /home/user/nesso-bench/build/bench/Apache_2k.log_structured.csv
+build-bundle: 6 sources, 12000 lines in /home/user/nesso-bench/build/bench/bundle
+fetch-loghub: cached /home/user/nesso-bench/build/bench/BGL_loghub2_4100001_100000.log
+fetch-loghub: cached /home/user/nesso-bench/build/bench/BGL_loghub2_3200001_1000000.log
+scorecard: 2k nesso: start
+scorecard: 2k nesso: ok in 340.2 s
+scorecard: 2k ripgrep: start
+scorecard: 2k ripgrep: ok in 14.1 s
+scorecard: 2k xerj: start
+scorecard: 2k xerj: ok in 43.4 s
+scorecard: formats nesso: start
+scorecard: formats nesso: ok in 92.2 s
+scorecard: formats ripgrep: start
+scorecard: formats ripgrep: ok in 5.4 s
+scorecard: formats xerj: start
+scorecard: formats xerj: ok in 20.9 s
+scorecard: json nesso: start
+scorecard: json nesso: ok in 56.2 s
+scorecard: json ripgrep: start
+scorecard: json ripgrep: ok in 3.2 s
+scorecard: json xerj: start
+scorecard: json xerj: ok in 8.5 s
+scorecard: bundle nesso: start
+scorecard: bundle nesso: ok in 14.5 s
+scorecard: bundle ripgrep: start
+scorecard: bundle ripgrep: ok in 0.7 s
+scorecard: bundle xerj: start
+scorecard: bundle xerj: ok in 1.4 s
+scorecard: bgl-needle-100k nesso: start
+scorecard: bgl-needle-100k nesso: ok in 148.4 s
+scorecard: bgl-needle-100k ripgrep: start
+scorecard: bgl-needle-100k ripgrep: ok in 5.5 s
+scorecard: bgl-needle-100k xerj: start
+scorecard: bgl-needle-100k xerj: ok in 60.1 s
+scorecard: bgl-needle-1m nesso: start
+scorecard: bgl-needle-1m nesso: ok in 844.7 s
+scorecard: bgl-needle-1m ripgrep: start
+scorecard: bgl-needle-1m ripgrep: ok in 65.0 s
+scorecard: bgl-needle-1m xerj: start
+scorecard: bgl-needle-1m xerj: ok in 165.7 s
+scorecard: 18 of 18 runs ok; results in /home/user/nesso-bench/results/dev-scorecard/0.4.0+g866aff99ff2f/retrieval

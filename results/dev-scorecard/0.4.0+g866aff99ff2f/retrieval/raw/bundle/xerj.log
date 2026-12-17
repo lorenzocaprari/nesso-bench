@@ -1,0 +1,16 @@
+=== support-bundle ===
+engine  class       n   recall@10  MRR       nDCG@10
+------  ----------  --  ---------  --------  --------
+xerj    cause       12  0.558333   0.562500  0.544250
+xerj    exact_id    12  1.000000   1.000000  1.000000
+xerj    paraphrase  12  0.675000   0.750000  0.685008
+xerj    overall     36  0.744444   0.770833  0.743086
+=== overall ===
+engine  class       n   recall@10  MRR       nDCG@10
+------  ----------  --  ---------  --------  --------
+xerj    cause       12  0.558333   0.562500  0.544250
+xerj    exact_id    12  1.000000   1.000000  1.000000
+xerj    paraphrase  12  0.675000   0.750000  0.685008
+xerj    overall     36  0.744444   0.770833  0.743086
+# support-bundle/xerj: xerj_version=xerj v1.0.0-rc.104 url_mode=spawned
+wrote /home/user/nesso-bench/results/dev-scorecard/0.4.0+g866aff99ff2f/retrieval/raw/bundle/xerj.json

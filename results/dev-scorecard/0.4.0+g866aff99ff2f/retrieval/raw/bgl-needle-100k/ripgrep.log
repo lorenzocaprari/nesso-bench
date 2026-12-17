@@ -1,0 +1,24 @@
+eval-retrieval: bgl-needle-100k: 100000 lines, 34 queries
+eval-retrieval: bgl-needle-100k ripgrep: indexing
+eval-retrieval: bgl-needle-100k ripgrep: indexed in 0 s
+eval-retrieval: bgl-needle-100k ripgrep: scored at 1 s
+=== bgl-needle-100k (100000 lines, 17 alert categories, 21061 alert lines, 34 queries) ===
+engine   class    n   p@10   MRR    nDCG@10  found@100  median 1st  overlap
+-------  -------  --  -----  -----  -------  ---------  ----------  -------
+ripgrep  keyword  17  0.771  1.000  1.000    1.000      1           1.00
+ripgrep  symptom  17  0.000  0.000  0.000    0.000      none        0.05
+ripgrep  overall  34  0.385  0.500  0.500    0.500      1           0.52
+=== overall ===
+engine   class    n   p@10   MRR    nDCG@10  found@100  median 1st  overlap
+-------  -------  --  -----  -----  -------  ---------  ----------  -------
+ripgrep  keyword  17  0.771  1.000  1.000    1.000      1           1.00
+ripgrep  symptom  17  0.000  0.000  0.000    0.000      none        0.05
+ripgrep  overall  34  0.385  0.500  0.500    0.500      1           0.52
+=== measure ===
+platform=Linux-6.18.44-fc-v1478-x86_64-with-glibc2.39 cpu=Intel(R) Xeon(R) Processor @ 2.10GHz nproc=4 threads=None repeat=3
+tools: python=3.13.18 rg=ripgrep 15.2.0 (rev e89fff89ac)
+=== measure bgl-needle-100k ===
+engine   index_s  index_rss  index_bytes  ratio  q_wall_s  q_rss     q_p50_s   q_p95_s   ttfr_s
+-------  -------  ---------  -----------  -----  --------  --------  --------  --------  --------
+ripgrep  none     none       none         none   1.110000  88522752  0.026395  0.064453  0.210000
+wrote /home/user/nesso-bench/results/dev-scorecard/0.4.0+g866aff99ff2f/retrieval/raw/bgl-needle-100k/ripgrep.json

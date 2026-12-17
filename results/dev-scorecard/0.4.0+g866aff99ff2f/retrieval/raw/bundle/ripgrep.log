@@ -1,0 +1,15 @@
+=== support-bundle ===
+engine   class       n   recall@10  MRR       nDCG@10
+-------  ----------  --  ---------  --------  --------
+ripgrep  cause       12  0.033333   0.083333  0.046982
+ripgrep  exact_id    12  1.000000   0.902778  0.932786
+ripgrep  paraphrase  12  0.083333   0.083333  0.083333
+ripgrep  overall     36  0.372222   0.356481  0.354367
+=== overall ===
+engine   class       n   recall@10  MRR       nDCG@10
+-------  ----------  --  ---------  --------  --------
+ripgrep  cause       12  0.033333   0.083333  0.046982
+ripgrep  exact_id    12  1.000000   0.902778  0.932786
+ripgrep  paraphrase  12  0.083333   0.083333  0.083333
+ripgrep  overall     36  0.372222   0.356481  0.354367
+wrote /home/user/nesso-bench/results/dev-scorecard/0.4.0+g866aff99ff2f/retrieval/raw/bundle/ripgrep.json

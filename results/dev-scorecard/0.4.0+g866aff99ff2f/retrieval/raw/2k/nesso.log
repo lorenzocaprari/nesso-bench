@@ -1,0 +1,185 @@
+=== hdfs-2k ===
+engine         class       n   recall@10  MRR       nDCG@10
+-------------  ----------  --  ---------  --------  --------
+nesso/auto     cause       18  0.311111   0.288889  0.302012
+nesso/auto     exact_id    18  1.000000   1.000000  1.000000
+nesso/auto     paraphrase  18  0.600000   0.574074  0.591169
+nesso/auto     overall     54  0.637037   0.620988  0.631060
+nesso/dense    cause       18  0.311111   0.288889  0.302012
+nesso/dense    exact_id    18  0.000000   0.000000  0.000000
+nesso/dense    paraphrase  18  0.544444   0.518519  0.535614
+nesso/dense    overall     54  0.285185   0.269136  0.279208
+nesso/lexical  cause       18  0.366667   0.277778  0.339980
+nesso/lexical  exact_id    18  1.000000   1.000000  1.000000
+nesso/lexical  paraphrase  18  0.677778   0.566667  0.641991
+nesso/lexical  overall     54  0.681481   0.614815  0.660657
+grep           cause       18  0.211111   0.288889  0.225327
+grep           exact_id    18  1.000000   1.000000  1.000000
+grep           paraphrase  18  0.094444   0.177778  0.107926
+grep           overall     54  0.435185   0.488889  0.444418
+=== bgl-2k ===
+engine         class       n   recall@10  MRR       nDCG@10
+-------------  ----------  --  ---------  --------  --------
+nesso/auto     cause       18  0.643210   0.518056  0.589648
+nesso/auto     exact_id    18  1.000000   0.958333  0.968371
+nesso/auto     paraphrase  18  0.961111   0.972222  0.956844
+nesso/auto     overall     54  0.868107   0.816204  0.838288
+nesso/dense    cause       18  0.659877   0.534722  0.608742
+nesso/dense    exact_id    18  0.166667   0.129630  0.138889
+nesso/dense    paraphrase  18  0.911111   0.886574  0.892419
+nesso/dense    overall     54  0.579218   0.516975  0.546683
+nesso/lexical  cause       18  0.366667   0.345833  0.352091
+nesso/lexical  exact_id    18  1.000000   1.000000  1.000000
+nesso/lexical  paraphrase  18  0.833333   0.861111  0.830531
+nesso/lexical  overall     54  0.733333   0.735648  0.727541
+grep           cause       18  0.027778   0.062500  0.035179
+grep           exact_id    18  1.000000   1.000000  1.000000
+grep           paraphrase  18  0.222222   0.196296  0.209303
+grep           overall     54  0.416667   0.419599  0.414827
+=== thunderbird-2k ===
+engine         class       n   recall@10  MRR       nDCG@10
+-------------  ----------  --  ---------  --------  --------
+nesso/auto     cause       18  0.672222   0.496914  0.552318
+nesso/auto     exact_id    18  1.000000   1.000000  1.000000
+nesso/auto     paraphrase  18  0.811111   0.861111  0.812290
+nesso/auto     overall     54  0.827778   0.786008  0.788203
+nesso/dense    cause       18  0.666667   0.496914  0.548783
+nesso/dense    exact_id    18  0.361111   0.214815  0.247859
+nesso/dense    paraphrase  18  0.794444   0.768519  0.783583
+nesso/dense    overall     54  0.607407   0.493416  0.526742
+nesso/lexical  cause       18  0.561111   0.535714  0.510242
+nesso/lexical  exact_id    18  1.000000   1.000000  1.000000
+nesso/lexical  paraphrase  18  0.927160   0.879630  0.906980
+nesso/lexical  overall     54  0.829424   0.805115  0.805741
+grep           cause       18  0.077778   0.111111  0.080659
+grep           exact_id    18  0.944444   0.902778  0.912815
+grep           paraphrase  18  0.055556   0.101852  0.055556
+grep           overall     54  0.359259   0.371914  0.349677
+=== openssh-2k ===
+engine         class       n   recall@10  MRR       nDCG@10
+-------------  ----------  --  ---------  --------  --------
+nesso/auto     cause       18  0.500000   0.500000  0.500000
+nesso/auto     exact_id    18  1.000000   1.000000  1.000000
+nesso/auto     paraphrase  18  0.694444   0.658951  0.680082
+nesso/auto     overall     54  0.731481   0.719650  0.726694
+nesso/dense    cause       18  0.500000   0.500000  0.500000
+nesso/dense    exact_id    18  0.146825   0.277778  0.170379
+nesso/dense    paraphrase  18  0.711111   0.636111  0.682572
+nesso/dense    overall     54  0.452646   0.471296  0.450984
+nesso/lexical  cause       18  0.333333   0.305556  0.312829
+nesso/lexical  exact_id    18  1.000000   1.000000  1.000000
+nesso/lexical  paraphrase  18  0.605556   0.538889  0.568640
+nesso/lexical  overall     54  0.646296   0.614815  0.627156
+grep           cause       18  0.094444   0.135185  0.067409
+grep           exact_id    18  1.000000   1.000000  1.000000
+grep           paraphrase  18  0.072222   0.170833  0.072550
+grep           overall     54  0.388889   0.435340  0.379986
+=== linux-2k ===
+engine         class       n   recall@10  MRR       nDCG@10
+-------------  ----------  --  ---------  --------  --------
+nesso/auto     cause       18  0.833333   0.751852  0.780186
+nesso/auto     exact_id    18  1.000000   1.000000  1.000000
+nesso/auto     paraphrase  18  0.827778   0.768519  0.785859
+nesso/auto     overall     54  0.887037   0.840123  0.855348
+nesso/dense    cause       18  0.833333   0.761111  0.787460
+nesso/dense    exact_id    18  0.055556   0.055556  0.055556
+nesso/dense    paraphrase  18  0.833333   0.805556  0.812829
+nesso/dense    overall     54  0.574074   0.540741  0.551948
+nesso/lexical  cause       18  0.466667   0.321517  0.375267
+nesso/lexical  exact_id    18  1.000000   1.000000  1.000000
+nesso/lexical  paraphrase  18  0.733333   0.708333  0.719030
+nesso/lexical  overall     54  0.733333   0.676617  0.698099
+grep           cause       18  0.005556   0.027778  0.007715
+grep           exact_id    18  1.000000   1.000000  1.000000
+grep           paraphrase  18  0.055556   0.055556  0.049456
+grep           overall     54  0.353704   0.361111  0.352390
+=== apache-2k ===
+engine         class       n   recall@10  MRR       nDCG@10
+-------------  ----------  --  ---------  --------  --------
+nesso/auto     cause       14  0.614286   0.642857  0.623381
+nesso/auto     exact_id    18  1.000000   1.000000  1.000000
+nesso/auto     paraphrase  14  0.785714   0.785714  0.785714
+nesso/auto     overall     46  0.817391   0.826087  0.820159
+nesso/dense    cause       14  0.614286   0.642857  0.623381
+nesso/dense    exact_id    18  0.166667   0.085185  0.104825
+nesso/dense    paraphrase  14  0.785714   0.785714  0.785714
+nesso/dense    overall     46  0.491304   0.468116  0.469874
+nesso/lexical  cause       14  0.500000   0.500000  0.500000
+nesso/lexical  exact_id    18  1.000000   1.000000  1.000000
+nesso/lexical  paraphrase  14  0.785714   0.785714  0.785714
+nesso/lexical  overall     46  0.782609   0.782609  0.782609
+grep           cause       14  0.135714   0.178571  0.126247
+grep           exact_id    18  1.000000   1.000000  1.000000
+grep           paraphrase  14  0.228571   0.404762  0.235400
+grep           overall     46  0.502174   0.568841  0.501371
+=== overall ===
+engine         class       n    recall@10  MRR       nDCG@10
+-------------  ----------  ---  ---------  --------  --------
+nesso/auto     cause       104  0.594979   0.528873  0.555407
+nesso/auto     exact_id    108  1.000000   0.993056  0.994728
+nesso/auto     paraphrase  104  0.779808   0.769498  0.768004
+nesso/auto     overall     316  0.794233   0.766711  0.775523
+nesso/dense    cause       104  0.596902   0.533360  0.559359
+nesso/dense    exact_id    108  0.149471   0.127160  0.119585
+nesso/dense    paraphrase  104  0.762500   0.731490  0.747368
+nesso/dense    overall     316  0.498483   0.459740  0.470933
+nesso/lexical  cause       104  0.429808   0.376492  0.394494
+nesso/lexical  exact_id    108  1.000000   1.000000  1.000000
+nesso/lexical  paraphrase  104  0.759509   0.720994  0.740472
+nesso/lexical  overall     316  0.733193   0.702970  0.715305
+grep           cause       104  0.090385   0.132292  0.089045
+grep           exact_id    108  0.990741   0.983796  0.985469
+grep           paraphrase  104  0.117308   0.176042  0.117325
+grep           overall     316  0.406962   0.437711  0.404725
+=== measure ===
+platform=Linux-6.18.44-fc-v1478-x86_64-with-glibc2.39 cpu=Intel(R) Xeon(R) Processor @ 2.10GHz nproc=4 threads=None repeat=3
+tools: grep=grep (GNU grep) 3.11 nesso=0.4.0+g866aff99ff2f nesso-model=nesso onnx afdb6f1a0e45 22972370B python=3.13.18
+=== measure hdfs-2k ===
+engine         index_s   index_rss  index_bytes  ratio     q_wall_s  q_rss     q_p50_s   q_p95_s   ttfr_s
+-------------  --------  ---------  -----------  --------  --------  --------  --------  --------  --------
+nesso          0.630000  199553024  404800       1.406298  -         -         -         -         0.170000
+nesso/auto     -         -          -            -         5.130000  72617984  0.118593  0.156199  -
+nesso/dense    -         -          -            -         7.060000  72531968  0.125793  0.152815  -
+nesso/lexical  -         -          -            -         0.770000  72126464  0.008933  0.013481  -
+grep           none      none       none         none      0.400000  37363712  0.005716  0.007858  0.140000
+=== measure bgl-2k ===
+engine         index_s   index_rss  index_bytes  ratio     q_wall_s  q_rss     q_p50_s   q_p95_s   ttfr_s
+-------------  --------  ---------  -----------  --------  --------  --------  --------  --------  --------
+nesso          0.800000  200138752  659520       2.079521  -         -         -         -         0.160000
+nesso/auto     -         -          -            -         5.560000  72876032  0.120036  0.138501  -
+nesso/dense    -         -          -            -         6.990000  72871936  0.126829  0.148198  -
+nesso/lexical  -         -          -            -         0.760000  36552704  0.010831  0.013886  -
+grep           none      none       none         none      0.390000  37490688  0.004737  0.007679  0.140000
+=== measure thunderbird-2k ===
+engine         index_s   index_rss  index_bytes  ratio     q_wall_s  q_rss     q_p50_s   q_p95_s   ttfr_s
+-------------  --------  ---------  -----------  --------  --------  --------  --------  --------  --------
+nesso          0.890000  203075584  668288       2.055057  -         -         -         -         0.190000
+nesso/auto     -         -          -            -         5.080000  72708096  0.120678  0.140960  -
+nesso/dense    -         -          -            -         6.990000  72740864  0.126772  0.148259  -
+nesso/lexical  -         -          -            -         0.870000  69955584  0.010563  0.014378  -
+grep           none      none       none         none      0.440000  37519360  0.005935  0.008750  0.160000
+=== measure openssh-2k ===
+engine         index_s   index_rss  index_bytes  ratio     q_wall_s  q_rss     q_p50_s   q_p95_s   ttfr_s
+-------------  --------  ---------  -----------  --------  --------  --------  --------  --------  --------
+nesso          0.850000  193097728  547712       2.431941  -         -         -         -         0.170000
+nesso/auto     -         -          -            -         5.320000  72105984  0.124309  0.157367  -
+nesso/dense    -         -          -            -         7.310000  72101888  0.130565  0.157340  -
+nesso/lexical  -         -          -            -         0.940000  72187904  0.009397  0.014404  -
+grep           none      none       none         none      0.420000  37023744  0.005319  0.007665  0.150000
+=== measure linux-2k ===
+engine         index_s   index_rss  index_bytes  ratio     q_wall_s  q_rss     q_p50_s   q_p95_s   ttfr_s
+-------------  --------  ---------  -----------  --------  --------  --------  --------  --------  --------
+nesso          0.730000  192970752  480064       2.217539  -         -         -         -         0.180000
+nesso/auto     -         -          -            -         4.720000  72073216  0.118117  0.144050  -
+nesso/dense    -         -          -            -         6.930000  72073216  0.124897  0.149099  -
+nesso/lexical  -         -          -            -         0.610000  36233216  0.008053  0.011216  -
+grep           none      none       none         none      0.410000  36904960  0.004829  0.007218  0.150000
+=== measure apache-2k ===
+engine         index_s   index_rss  index_bytes  ratio     q_wall_s  q_rss     q_p50_s   q_p95_s   ttfr_s
+-------------  --------  ---------  -----------  --------  --------  --------  --------  --------  --------
+nesso          0.550000  191819776  232768       1.359317  -         -         -         -         0.150000
+nesso/auto     -         -          -            -         3.810000  71585792  0.116961  0.141721  -
+nesso/dense    -         -          -            -         5.940000  71770112  0.125351  0.146750  -
+nesso/lexical  -         -          -            -         0.760000  70721536  0.007064  0.011131  -
+grep           none      none       none         none      0.330000  36675584  0.004865  0.006401  0.140000
+wrote /home/user/nesso-bench/results/dev-scorecard/0.4.0+g866aff99ff2f/retrieval/raw/2k/nesso.json

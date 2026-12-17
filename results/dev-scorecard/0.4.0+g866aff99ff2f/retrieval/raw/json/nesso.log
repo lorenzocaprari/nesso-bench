@@ -1,0 +1,50 @@
+=== hdfs-2k-json ===
+engine         class       n   recall@10  MRR       nDCG@10
+-------------  ----------  --  ---------  --------  --------
+nesso/auto     cause       18  0.377778   0.333333  0.364434
+nesso/auto     exact_id    18  1.000000   1.000000  1.000000
+nesso/auto     paraphrase  18  0.650000   0.583333  0.629985
+nesso/auto     overall     54  0.675926   0.638889  0.664806
+nesso/dense    cause       18  0.377778   0.333333  0.364434
+nesso/dense    exact_id    18  0.000000   0.000000  0.000000
+nesso/dense    paraphrase  18  0.594444   0.527778  0.574429
+nesso/dense    overall     54  0.324074   0.287037  0.312954
+nesso/lexical  cause       18  0.366667   0.277778  0.339980
+nesso/lexical  exact_id    18  1.000000   1.000000  1.000000
+nesso/lexical  paraphrase  18  0.677778   0.566667  0.641991
+nesso/lexical  overall     54  0.681481   0.614815  0.660657
+grep           cause       18  0.211111   0.288889  0.225327
+grep           exact_id    18  1.000000   1.000000  1.000000
+grep           paraphrase  18  0.094444   0.177778  0.107926
+grep           overall     54  0.435185   0.488889  0.444418
+=== overall ===
+engine         class       n   recall@10  MRR       nDCG@10
+-------------  ----------  --  ---------  --------  --------
+nesso/auto     cause       18  0.377778   0.333333  0.364434
+nesso/auto     exact_id    18  1.000000   1.000000  1.000000
+nesso/auto     paraphrase  18  0.650000   0.583333  0.629985
+nesso/auto     overall     54  0.675926   0.638889  0.664806
+nesso/dense    cause       18  0.377778   0.333333  0.364434
+nesso/dense    exact_id    18  0.000000   0.000000  0.000000
+nesso/dense    paraphrase  18  0.594444   0.527778  0.574429
+nesso/dense    overall     54  0.324074   0.287037  0.312954
+nesso/lexical  cause       18  0.366667   0.277778  0.339980
+nesso/lexical  exact_id    18  1.000000   1.000000  1.000000
+nesso/lexical  paraphrase  18  0.677778   0.566667  0.641991
+nesso/lexical  overall     54  0.681481   0.614815  0.660657
+grep           cause       18  0.211111   0.288889  0.225327
+grep           exact_id    18  1.000000   1.000000  1.000000
+grep           paraphrase  18  0.094444   0.177778  0.107926
+grep           overall     54  0.435185   0.488889  0.444418
+=== measure ===
+platform=Linux-6.18.44-fc-v1478-x86_64-with-glibc2.39 cpu=Intel(R) Xeon(R) Processor @ 2.10GHz nproc=4 threads=None repeat=3
+tools: grep=grep (GNU grep) 3.11 nesso=0.4.0+g866aff99ff2f nesso-model=nesso onnx afdb6f1a0e45 22972370B python=3.13.18
+=== measure hdfs-2k-json ===
+engine         index_s   index_rss  index_bytes  ratio     q_wall_s  q_rss     q_p50_s   q_p95_s   ttfr_s
+-------------  --------  ---------  -----------  --------  --------  --------  --------  --------  --------
+nesso          0.630000  199618560  466048       1.171422  -         -         -         -         0.200000
+nesso/auto     -         -          -            -         4.860000  72847360  0.119316  0.143738  -
+nesso/dense    -         -          -            -         7.000000  72806400  0.126112  0.147750  -
+nesso/lexical  -         -          -            -         0.830000  70615040  0.011010  0.015663  -
+grep           none      none       none         none      0.450000  37662720  0.006571  0.009299  0.170000
+wrote /home/user/nesso-bench/results/dev-scorecard/0.4.0+g866aff99ff2f/retrieval/raw/json/nesso.json

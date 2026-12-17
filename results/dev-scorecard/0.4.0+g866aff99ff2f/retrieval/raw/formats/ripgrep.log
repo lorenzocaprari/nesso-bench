@@ -1,0 +1,44 @@
+=== hadoop-2k ===
+engine   class       n   recall@10  MRR       nDCG@10
+-------  ----------  --  ---------  --------  --------
+ripgrep  cause       8   0.000000   0.000000  0.000000
+ripgrep  exact_id    8   1.000000   1.000000  1.000000
+ripgrep  paraphrase  8   0.000000   0.000000  0.000000
+ripgrep  overall     24  0.333333   0.333333  0.333333
+=== openstack-2k ===
+engine   class       n   recall@10  MRR       nDCG@10
+-------  ----------  --  ---------  --------  --------
+ripgrep  cause       8   0.025000   0.034722  0.018082
+ripgrep  exact_id    8   1.000000   1.000000  1.000000
+ripgrep  paraphrase  8   0.175000   0.209524  0.168369
+ripgrep  overall     24  0.400000   0.414749  0.395483
+=== healthapp-2k ===
+engine   class       n   recall@10  MRR       nDCG@10
+-------  ----------  --  ---------  --------  --------
+ripgrep  cause       8   0.125000   0.125000  0.125000
+ripgrep  exact_id    8   1.000000   1.000000  1.000000
+ripgrep  paraphrase  8   0.050000   0.166667  0.072381
+ripgrep  overall     24  0.391667   0.430556  0.399127
+=== overall ===
+engine   class       n   recall@10  MRR       nDCG@10
+-------  ----------  --  ---------  --------  --------
+ripgrep  cause       24  0.050000   0.053241  0.047694
+ripgrep  exact_id    24  1.000000   1.000000  1.000000
+ripgrep  paraphrase  24  0.075000   0.125397  0.080250
+ripgrep  overall     72  0.375000   0.392879  0.375981
+=== measure ===
+platform=Linux-6.18.44-fc-v1478-x86_64-with-glibc2.39 cpu=Intel(R) Xeon(R) Processor @ 2.10GHz nproc=4 threads=None repeat=3
+tools: python=3.13.18 rg=ripgrep 15.2.0 (rev e89fff89ac)
+=== measure hadoop-2k ===
+engine   index_s  index_rss  index_bytes  ratio  q_wall_s  q_rss     q_p50_s   q_p95_s   ttfr_s
+-------  -------  ---------  -----------  -----  --------  --------  --------  --------  --------
+ripgrep  none     none       none         none   0.330000  38072320  0.009398  0.012227  0.170000
+=== measure openstack-2k ===
+engine   index_s  index_rss  index_bytes  ratio  q_wall_s  q_rss     q_p50_s   q_p95_s   ttfr_s
+-------  -------  ---------  -----------  -----  --------  --------  --------  --------  --------
+ripgrep  none     none       none         none   0.380000  39362560  0.010669  0.014767  0.170000
+=== measure healthapp-2k ===
+engine   index_s  index_rss  index_bytes  ratio  q_wall_s  q_rss     q_p50_s   q_p95_s   ttfr_s
+-------  -------  ---------  -----------  -----  --------  --------  --------  --------  --------
+ripgrep  none     none       none         none   0.310000  36687872  0.007040  0.010498  0.160000
+wrote /home/user/nesso-bench/results/dev-scorecard/0.4.0+g866aff99ff2f/retrieval/raw/formats/ripgrep.json

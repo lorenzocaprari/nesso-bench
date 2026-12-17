@@ -409,7 +409,9 @@ def build_plan(cfg: Config) -> list[Phase]:
         phases.append(Phase(
             phase_name, "agent-llm", argv, f"agent-llm/{stem}.json",
             (f"agent-llm/{stem}.json", f"agent-llm/{stem}.md"), needs=needs, llm=True,
-            tools=("xerj",) if "xerj" in arms else (), needs_claude=True, corpus_set=name,
+            # The built-in arms read sandbox copies that only their own --build-corpora writes (and nothing else
+            # builds), so they keep the flag even when this binary already built the set's nesso corpora.
+            tools=("xerj",) if "xerj" in arms else (), needs_claude=True, corpus_set=None if group == "builtin" else name,
             detail={"set": name, "model": alias, "arms": list(arms), "repeats": repeats},
             sessions=dev_task_count(name) * len(arms) * repeats,
         ))

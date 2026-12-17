@@ -1,0 +1,83 @@
+=== hdfs-2k ===
+engine  class       n   recall@10  MRR       nDCG@10
+------  ----------  --  ---------  --------  --------
+xerj    cause       18  0.255556   0.166667  0.228868
+xerj    exact_id    18  1.000000   1.000000  1.000000
+xerj    paraphrase  18  0.572222   0.486111  0.544839
+xerj    overall     54  0.609259   0.550926  0.591236
+=== bgl-2k ===
+engine  class       n   recall@10  MRR       nDCG@10
+------  ----------  --  ---------  --------  --------
+xerj    cause       18  0.361111   0.351389  0.348557
+xerj    exact_id    18  1.000000   1.000000  1.000000
+xerj    paraphrase  18  0.816049   0.807407  0.807878
+xerj    overall     54  0.725720   0.719599  0.718812
+=== thunderbird-2k ===
+engine  class       n   recall@10  MRR       nDCG@10
+------  ----------  --  ---------  --------  --------
+xerj    cause       18  0.500000   0.443122  0.435185
+xerj    exact_id    18  0.944444   0.944444  0.944444
+xerj    paraphrase  18  0.855556   0.816667  0.834456
+xerj    overall     54  0.766667   0.734744  0.738028
+=== openssh-2k ===
+engine  class       n   recall@10  MRR       nDCG@10
+------  ----------  --  ---------  --------  --------
+xerj    cause       18  0.238889   0.148148  0.187777
+xerj    exact_id    18  0.944444   0.944444  0.944444
+xerj    paraphrase  18  0.511111   0.488426  0.486251
+xerj    overall     54  0.564815   0.527006  0.539491
+=== linux-2k ===
+engine  class       n   recall@10  MRR       nDCG@10
+------  ----------  --  ---------  --------  --------
+xerj    cause       18  0.455556   0.287566  0.358229
+xerj    exact_id    18  1.000000   1.000000  1.000000
+xerj    paraphrase  18  0.738889   0.708333  0.723385
+xerj    overall     54  0.731481   0.665300  0.693871
+=== apache-2k ===
+engine  class       n   recall@10  MRR       nDCG@10
+------  ----------  --  ---------  --------  --------
+xerj    cause       14  0.357143   0.357143  0.357143
+xerj    exact_id    18  1.000000   1.000000  1.000000
+xerj    paraphrase  14  0.714286   0.714286  0.714286
+xerj    overall     46  0.717391   0.717391  0.717391
+=== overall ===
+engine  class       n    recall@10  MRR       nDCG@10
+------  ----------  ---  ---------  --------  --------
+xerj    cause       104  0.361538   0.289847  0.317838
+xerj    exact_id    108  0.981481   0.981481  0.981481
+xerj    paraphrase  104  0.700855   0.668510  0.684063
+xerj    overall     316  0.685091   0.650851  0.665182
+# hdfs-2k/xerj: xerj_version=xerj v1.0.0-rc.104 url_mode=spawned
+# bgl-2k/xerj: xerj_version=xerj v1.0.0-rc.104 url_mode=spawned
+# thunderbird-2k/xerj: xerj_version=xerj v1.0.0-rc.104 url_mode=spawned
+# openssh-2k/xerj: xerj_version=xerj v1.0.0-rc.104 url_mode=spawned
+# linux-2k/xerj: xerj_version=xerj v1.0.0-rc.104 url_mode=spawned
+# apache-2k/xerj: xerj_version=xerj v1.0.0-rc.104 url_mode=spawned
+=== measure ===
+platform=Linux-6.18.44-fc-v1478-x86_64-with-glibc2.39 cpu=Intel(R) Xeon(R) Processor @ 2.10GHz nproc=4 threads=None repeat=3
+tools: python=3.13.18 xerj=xerj v1.0.0-rc.104
+=== measure hdfs-2k ===
+engine  index_s   index_rss  index_bytes  ratio     q_wall_s  q_rss     q_p50_s   q_p95_s   ttfr_s
+------  --------  ---------  -----------  --------  --------  --------  --------  --------  --------
+xerj    0.680000  76439552   764756       2.656805  0.123072  95612928  0.002179  0.003294  0.700000
+=== measure bgl-2k ===
+engine  index_s   index_rss  index_bytes  ratio     q_wall_s  q_rss     q_p50_s   q_p95_s   ttfr_s
+------  --------  ---------  -----------  --------  --------  --------  --------  --------  --------
+xerj    0.700000  76881920   808950       2.550686  0.117517  96342016  0.002014  0.003875  0.710000
+=== measure thunderbird-2k ===
+engine  index_s   index_rss  index_bytes  ratio     q_wall_s  q_rss     q_p50_s   q_p95_s   ttfr_s
+------  --------  ---------  -----------  --------  --------  --------  --------  --------  --------
+xerj    0.710000  75509760   740138       2.276003  0.116258  96370688  0.002093  0.002887  0.720000
+=== measure openssh-2k ===
+engine  index_s   index_rss  index_bytes  ratio     q_wall_s  q_rss     q_p50_s   q_p95_s   ttfr_s
+------  --------  ---------  -----------  --------  --------  --------  --------  --------  --------
+xerj    0.690000  72777728   590444       2.621679  0.113596  92000256  0.001949  0.003328  0.700000
+=== measure linux-2k ===
+engine  index_s   index_rss  index_bytes  ratio     q_wall_s  q_rss     q_p50_s   q_p95_s   ttfr_s
+------  --------  ---------  -----------  --------  --------  --------  --------  --------  --------
+xerj    0.740000  73244672   589451       2.722826  0.115236  92172288  0.002044  0.003092  0.740000
+=== measure apache-2k ===
+engine  index_s   index_rss  index_bytes  ratio     q_wall_s  q_rss     q_p50_s   q_p95_s   ttfr_s
+------  --------  ---------  -----------  --------  --------  --------  --------  --------  --------
+xerj    0.730000  71913472   513719       3.000012  0.095234  87298048  0.002045  0.002926  0.760000
+wrote /home/user/nesso-bench/results/dev-scorecard/0.4.0+g866aff99ff2f/retrieval/raw/2k/xerj.json

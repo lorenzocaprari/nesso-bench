@@ -1,0 +1,52 @@
+eval-retrieval: otel-demo-otlp: 21 queries scored, 0 skipped (empty relevant set)
+eval-retrieval: otel-demo-containers: 17 queries scored, 4 skipped (empty relevant set)
+=== otel-demo-otlp ===
+not scored here (empty relevant set): 0
+engine      class       n   recall@10  MRR       nDCG@10
+----------  ----------  --  ---------  --------  --------
+nesso/auto  cause       7   0.571429   0.571429  0.571429
+nesso/auto  exact_id    7   0.714286   0.492857  0.527442
+nesso/auto  paraphrase  7   0.714286   0.714286  0.714286
+nesso/auto  overall     21  0.666667   0.592857  0.604385
+xerj        cause       7   0.500000   0.452381  0.478724
+xerj        exact_id    7   0.714286   0.480159  0.527326
+xerj        paraphrase  7   0.428571   0.428571  0.428571
+xerj        overall     21  0.547619   0.453704  0.478207
+ripgrep     cause       7   0.000000   0.000000  0.000000
+ripgrep     exact_id    7   0.571429   0.238095  0.353451
+ripgrep     paraphrase  7   0.000000   0.000000  0.000000
+ripgrep     overall     21  0.190476   0.079365  0.117817
+=== otel-demo-containers ===
+not scored here (empty relevant set): 4 cause_03, exact_03, exact_08, para_03
+engine      class       n   recall@10  MRR       nDCG@10
+----------  ----------  --  ---------  --------  --------
+nesso/auto  cause       6   0.666667   0.666667  0.666667
+nesso/auto  exact_id    5   1.000000   1.000000  1.000000
+nesso/auto  paraphrase  6   0.500000   0.500000  0.500000
+nesso/auto  overall     17  0.705882   0.705882  0.705882
+xerj        cause       6   0.316667   0.140476  0.248132
+xerj        exact_id    5   1.000000   0.572222  0.705064
+xerj        paraphrase  6   0.333333   0.333333  0.333333
+xerj        overall     17  0.523529   0.335528  0.412595
+ripgrep     cause       6   0.000000   0.000000  0.000000
+ripgrep     exact_id    5   1.000000   0.591667  0.722166
+ripgrep     paraphrase  6   0.000000   0.000000  0.000000
+ripgrep     overall     17  0.294118   0.174020  0.212402
+=== overall ===
+engine      class       n   recall@10  MRR       nDCG@10
+----------  ----------  --  ---------  --------  --------
+nesso/auto  cause       13  0.615385   0.615385  0.615385
+nesso/auto  exact_id    12  0.833333   0.704167  0.724341
+nesso/auto  paraphrase  13  0.615385   0.615385  0.615385
+nesso/auto  overall     38  0.684211   0.643421  0.649792
+xerj        cause       13  0.415385   0.308425  0.372297
+xerj        exact_id    12  0.833333   0.518518  0.601384
+xerj        paraphrase  13  0.384615   0.384615  0.384615
+xerj        overall     38  0.536842   0.400835  0.448854
+ripgrep     cause       13  0.000000   0.000000  0.000000
+ripgrep     exact_id    12  0.750000   0.385417  0.507083
+ripgrep     paraphrase  13  0.000000   0.000000  0.000000
+ripgrep     overall     38  0.236842   0.121711  0.160131
+# otel-demo-otlp/xerj: xerj_version=xerj v1.0.0-rc.104 url_mode=spawned
+# otel-demo-containers/xerj: xerj_version=xerj v1.0.0-rc.104 url_mode=spawned
+wrote /home/user/nesso-bench/results/dev-scorecard/0.4.0+g866aff99ff2f/retrieval-otel-demo/report.json

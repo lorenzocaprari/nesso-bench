@@ -1,0 +1,77 @@
+=== hdfs-2k ===
+engine   class       n   recall@10  MRR       nDCG@10
+-------  ----------  --  ---------  --------  --------
+ripgrep  cause       18  0.211111   0.288889  0.225327
+ripgrep  exact_id    18  1.000000   1.000000  1.000000
+ripgrep  paraphrase  18  0.094444   0.177778  0.107926
+ripgrep  overall     54  0.435185   0.488889  0.444418
+=== bgl-2k ===
+engine   class       n   recall@10  MRR       nDCG@10
+-------  ----------  --  ---------  --------  --------
+ripgrep  cause       18  0.027778   0.062500  0.035179
+ripgrep  exact_id    18  1.000000   1.000000  1.000000
+ripgrep  paraphrase  18  0.222222   0.196296  0.209303
+ripgrep  overall     54  0.416667   0.419599  0.414827
+=== thunderbird-2k ===
+engine   class       n   recall@10  MRR       nDCG@10
+-------  ----------  --  ---------  --------  --------
+ripgrep  cause       18  0.077778   0.111111  0.080659
+ripgrep  exact_id    18  0.944444   0.902778  0.912815
+ripgrep  paraphrase  18  0.055556   0.101852  0.055556
+ripgrep  overall     54  0.359259   0.371914  0.349677
+=== openssh-2k ===
+engine   class       n   recall@10  MRR       nDCG@10
+-------  ----------  --  ---------  --------  --------
+ripgrep  cause       18  0.094444   0.135185  0.067409
+ripgrep  exact_id    18  1.000000   1.000000  1.000000
+ripgrep  paraphrase  18  0.072222   0.170833  0.072550
+ripgrep  overall     54  0.388889   0.435340  0.379986
+=== linux-2k ===
+engine   class       n   recall@10  MRR       nDCG@10
+-------  ----------  --  ---------  --------  --------
+ripgrep  cause       18  0.005556   0.027778  0.007715
+ripgrep  exact_id    18  1.000000   1.000000  1.000000
+ripgrep  paraphrase  18  0.055556   0.055556  0.049456
+ripgrep  overall     54  0.353704   0.361111  0.352390
+=== apache-2k ===
+engine   class       n   recall@10  MRR       nDCG@10
+-------  ----------  --  ---------  --------  --------
+ripgrep  cause       14  0.135714   0.178571  0.126247
+ripgrep  exact_id    18  1.000000   1.000000  1.000000
+ripgrep  paraphrase  14  0.228571   0.404762  0.235400
+ripgrep  overall     46  0.502174   0.568841  0.501371
+=== overall ===
+engine   class       n    recall@10  MRR       nDCG@10
+-------  ----------  ---  ---------  --------  --------
+ripgrep  cause       104  0.090385   0.132292  0.089045
+ripgrep  exact_id    108  0.990741   0.983796  0.985469
+ripgrep  paraphrase  104  0.117308   0.176042  0.117325
+ripgrep  overall     316  0.406962   0.437711  0.404725
+=== measure ===
+platform=Linux-6.18.44-fc-v1478-x86_64-with-glibc2.39 cpu=Intel(R) Xeon(R) Processor @ 2.10GHz nproc=4 threads=None repeat=3
+tools: python=3.13.18 rg=ripgrep 15.2.0 (rev e89fff89ac)
+=== measure hdfs-2k ===
+engine   index_s  index_rss  index_bytes  ratio  q_wall_s  q_rss     q_p50_s   q_p95_s   ttfr_s
+-------  -------  ---------  -----------  -----  --------  --------  --------  --------  --------
+ripgrep  none     none       none         none   0.520000  37429248  0.008180  0.010438  0.150000
+=== measure bgl-2k ===
+engine   index_s  index_rss  index_bytes  ratio  q_wall_s  q_rss     q_p50_s   q_p95_s   ttfr_s
+-------  -------  ---------  -----------  -----  --------  --------  --------  --------  --------
+ripgrep  none     none       none         none   0.500000  37646336  0.007203  0.010897  0.150000
+=== measure thunderbird-2k ===
+engine   index_s  index_rss  index_bytes  ratio  q_wall_s  q_rss     q_p50_s   q_p95_s   ttfr_s
+-------  -------  ---------  -----------  -----  --------  --------  --------  --------  --------
+ripgrep  none     none       none         none   0.520000  37769216  0.008162  0.011563  0.150000
+=== measure openssh-2k ===
+engine   index_s  index_rss  index_bytes  ratio  q_wall_s  q_rss     q_p50_s   q_p95_s   ttfr_s
+-------  -------  ---------  -----------  -----  --------  --------  --------  --------  --------
+ripgrep  none     none       none         none   0.530000  37019648  0.007938  0.010344  0.160000
+=== measure linux-2k ===
+engine   index_s  index_rss  index_bytes  ratio  q_wall_s  q_rss     q_p50_s   q_p95_s   ttfr_s
+-------  -------  ---------  -----------  -----  --------  --------  --------  --------  --------
+ripgrep  none     none       none         none   0.480000  37019648  0.007273  0.009690  0.140000
+=== measure apache-2k ===
+engine   index_s  index_rss  index_bytes  ratio  q_wall_s  q_rss     q_p50_s   q_p95_s   ttfr_s
+-------  -------  ---------  -----------  -----  --------  --------  --------  --------  --------
+ripgrep  none     none       none         none   0.420000  36917248  0.007511  0.010132  0.140000
+wrote /home/user/nesso-bench/results/dev-scorecard/0.4.0+g866aff99ff2f/retrieval/raw/2k/ripgrep.json
