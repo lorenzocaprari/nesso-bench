@@ -1,0 +1,250 @@
+{
+  "devSplitGuard": {
+    "findings": {},
+    "ok": true
+  },
+  "development_only": true,
+  "model_phases": {
+    "fallback": {
+      "arms": [
+        "nesso-builtin",
+        "builtin"
+      ],
+      "repeats": 3,
+      "sets": [
+        "standard",
+        "hard"
+      ]
+    },
+    "opus": {
+      "arms": [
+        "nesso",
+        "grep"
+      ],
+      "repeats": 1,
+      "sets": [
+        "hard"
+      ]
+    },
+    "sonnet": {
+      "arms": [
+        "nesso",
+        "grep"
+      ],
+      "repeats": 3,
+      "sets": [
+        "standard",
+        "hard"
+      ]
+    }
+  },
+  "nesso": {
+    "binary_sha256": "940a62df36e006b83601092e6d732b2828cb7a0f04cf58cd9f294c3f1ce78bdf",
+    "model": {
+      "dir": "nesso",
+      "model_onnx_bytes": 22972370,
+      "model_onnx_sha256": "afdb6f1a0e45b715d0bb9b11772f032c399babd23bfc31fed1c170afc848bdb1",
+      "vocab_bytes": 231508,
+      "vocab_sha256": "07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3"
+    },
+    "version_output": "0.4.0+g470d4e36f00b"
+  },
+  "nesso_bench": {
+    "commit": "af97595e2cd2babf5cc0f9f6f45f61811b751a31",
+    "dirty": false
+  },
+  "phases": [
+    {
+      "group": "retrieval",
+      "name": "retrieval",
+      "outcome": "skipped",
+      "reason": "not selected",
+      "sub_reports": []
+    },
+    {
+      "group": "retrieval-otel-demo",
+      "name": "retrieval-otel-demo",
+      "outcome": "skipped",
+      "reason": "not selected",
+      "sub_reports": []
+    },
+    {
+      "group": "engine-checks",
+      "name": "engine-checks",
+      "outcome": "skipped",
+      "reason": "not selected",
+      "sub_reports": []
+    },
+    {
+      "group": "agent-tasks",
+      "name": "agent-tasks.standard",
+      "outcome": "skipped",
+      "reason": "not selected",
+      "sub_reports": []
+    },
+    {
+      "group": "agent-tasks",
+      "name": "agent-tasks.hard",
+      "outcome": "skipped",
+      "reason": "not selected",
+      "sub_reports": []
+    },
+    {
+      "arms": [
+        "nesso",
+        "grep"
+      ],
+      "group": "agent-llm",
+      "model": "sonnet",
+      "name": "agent-llm.standard.sonnet.mcp",
+      "outcome": "ok",
+      "reason": null,
+      "repeats": 3,
+      "set": "standard",
+      "sub_reports": [
+        "agent-llm/standard.sonnet.mcp.json",
+        "agent-llm/standard.sonnet.mcp.md"
+      ],
+      "usage_limit_sessions": 0
+    },
+    {
+      "arms": [
+        "nesso",
+        "grep"
+      ],
+      "group": "agent-llm",
+      "model": "sonnet",
+      "name": "agent-llm.hard.sonnet.mcp",
+      "outcome": "ok",
+      "reason": null,
+      "repeats": 3,
+      "set": "hard",
+      "sub_reports": [
+        "agent-llm/hard.sonnet.mcp.json",
+        "agent-llm/hard.sonnet.mcp.md"
+      ],
+      "usage_limit_sessions": 0
+    },
+    {
+      "arms": [
+        "nesso",
+        "grep"
+      ],
+      "group": "agent-llm",
+      "model": "opus",
+      "name": "agent-llm.hard.opus.mcp",
+      "outcome": "skipped",
+      "reason": "not selected",
+      "repeats": 1,
+      "set": "hard",
+      "sub_reports": [],
+      "usage_limit_sessions": 0
+    },
+    {
+      "arms": [
+        "nesso-builtin",
+        "builtin"
+      ],
+      "group": "agent-llm",
+      "model": "sonnet",
+      "name": "agent-llm.standard.sonnet.builtin",
+      "outcome": "skipped",
+      "reason": "not selected",
+      "repeats": 3,
+      "set": "standard",
+      "sub_reports": [],
+      "usage_limit_sessions": 0
+    },
+    {
+      "arms": [
+        "nesso-builtin",
+        "builtin"
+      ],
+      "group": "agent-llm",
+      "model": "sonnet",
+      "name": "agent-llm.hard.sonnet.builtin",
+      "outcome": "skipped",
+      "reason": "not selected",
+      "repeats": 3,
+      "set": "hard",
+      "sub_reports": [],
+      "usage_limit_sessions": 0
+    }
+  ],
+  "profile": "full",
+  "report_only": true,
+  "schema_version": 1,
+  "settings": {
+    "arms": {
+      "fallback": [
+        "nesso-builtin",
+        "builtin"
+      ],
+      "mcp": [
+        "nesso",
+        "grep"
+      ],
+      "opus": [
+        "nesso",
+        "grep"
+      ]
+    },
+    "container_image": null,
+    "development_flag": true,
+    "language_model_phases_enabled": true,
+    "max_turns": 12,
+    "model_sampling": "Claude Code has no seed or temperature setting: language-model sessions differ from run to run, so read every repeat. Every Python child runs with PYTHONHASHSEED=0.",
+    "models": {
+      "opus": "opus",
+      "sonnet": "sonnet"
+    },
+    "pythonhashseed": "0",
+    "repeats": {
+      "opus": 1,
+      "sonnet": 3
+    },
+    "retrieval": {
+      "engine_groups": [
+        "nesso",
+        "ripgrep",
+        "xerj"
+      ],
+      "repeat": null,
+      "suites": [
+        "2k",
+        "formats",
+        "json",
+        "bundle",
+        "bgl-needle-100k",
+        "bgl-needle-1m"
+      ]
+    },
+    "retrieval_otel_demo": {
+      "dataset": "all-otel-demo",
+      "engines": [
+        "nesso",
+        "xerj",
+        "ripgrep"
+      ],
+      "split": "dev"
+    },
+    "session_timeout_seconds": 300.0,
+    "sets": [
+      "standard",
+      "hard"
+    ],
+    "sets_fallback": [
+      "standard",
+      "hard"
+    ],
+    "sets_opus": [
+      "hard"
+    ],
+    "split": "dev"
+  },
+  "tools": {
+    "claude": "2.1.351 (Claude Code)",
+    "python": "3.13.18"
+  },
+  "usage_limit_sessions": 0
+}
