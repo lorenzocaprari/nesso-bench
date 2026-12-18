@@ -568,7 +568,7 @@ The report is development-only and report-only: `"development_only": true`, no p
 
 **Limits.** One machine and, by default, one pass; run on a quiet machine, because a shared machine's timings are noisy. The probe measures the calls of a scripted sequence, not an agent, and the sequence models the repeat pattern of the committed reports without replaying it. It works with any nesso build that has `nesso mcp` and `nesso index`.
 
-**A recorded run.** [`results/mcp-session-probe-dev/0.4.0+g866aff99ff2f/`](../results/mcp-session-probe-dev/0.4.0+g866aff99ff2f/README.md) holds the probe at 100k and 1M lines with 3 passes on a nesso `main` build, in a 4-CPU cloud container, and a `NESSO_TRACE=1` split of one `grep` call per window into parse, embed, lexical and rank. It is development-only.
+**A recorded run.** [`results/mcp-session-probe-dev/0.4.0+g866aff99ff2f/`](../results/mcp-session-probe-dev/0.4.0+g866aff99ff2f/README.md) holds the probe at 100k and 1M lines with 3 passes on a nesso `main` build, in a 4-CPU cloud container, and a `NESSO_TRACE=1` split of one `grep` call per window into parse, embed, lexical and rank. It is development-only. [`results/mcp-session-probe-dev/0.5.0+g5031f89faf73/`](../results/mcp-session-probe-dev/0.5.0+g5031f89faf73/README.md) runs the probe on the same machine before and after the `grep` cold-path changes, with the build before as its baseline.
 
 ### Dev-split scorecard
 
