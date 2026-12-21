@@ -36,12 +36,14 @@ Sums of the per-call medians (call seconds):
 
 How much memory a kept, prepared `grep` state would take, measured once on nesso `main` at `b31f84b` (0.5.0 code plus #451 to #454) with a temporary, uncommitted probe in `Nesso::Grep`. The probe read the heap in use (`mallinfo2().uordblks`) just before and just after the read pass (`ScanFiles`), and counted the lines kept, the distinct texts and their bytes. In hybrid and lexical mode the read pass keeps every line and builds the BM25 index, so that heap difference is the query-independent state a later call could reuse, without the vectors. The vectors are the distinct count times 384 floats of 4 bytes. Same 4-CPU container as above, one run each.
 
+> **Correction.** The column "lines, texts and BM25 index" below under-counts. `mallinfo2().uordblks` leaves out blocks that malloc maps with `mmap` (`hblkhd`), and the large BM25 vectors are such blocks. Measured again around `Nesso::PrepareGrep` on the nesso change that keeps this state between calls ([nesso #458](https://github.com/lorenzocaprari/nesso/pull/458)), with `uordblks + hblkhd`, a prepared BGL state holds **75.2 MB at 100k lines and 654.1 MB at 1M lines**. The state's own size estimate (`PreparedGrep::ApproxBytes`) gives 74.2 MB and 641.4 MB. At 1M lines the BM25 index alone is 411 MB: 1,835,077 distinct terms, and 28.9 million postings in a buffer of 33.5 million. The OTLP row was not measured again and under-counts in the same way. The original table stays as recorded.
+
 | input | lines | distinct texts | lines, texts and BM25 index (hybrid, lexical) | vectors | dense-mode cold path keeps | peak RSS of a hybrid call |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| BGL 100k | 100,000 | 278 | 41.6 MB | 0.4 MB | 0.5 MB (1,224 lines) | 245 MB |
-| BGL 1m | 1,000,000 | 431 | 255.6 MB | 0.7 MB | 0.7 MB (2,040 lines) | 767 MB |
-| OpenTelemetry demo OTLP (`--json-field body`) | 83,219 | 257 | 55.6 MB | 0.4 MB | 4.0 MB (893 lines) | 333 MB |
+| BGL 100k | 100,000 | 278 | 41.6 MB (corrected: 75.2 MB) | 0.4 MB | 0.5 MB (1,224 lines) | 245 MB |
+| BGL 1m | 1,000,000 | 431 | 255.6 MB (corrected: 654.1 MB) | 0.7 MB | 0.7 MB (2,040 lines) | 767 MB |
+| OpenTelemetry demo OTLP (`--json-field body`) | 83,219 | 257 | 55.6 MB (under-counted, not measured again) | 0.4 MB | 4.0 MB (893 lines) | 333 MB |
 
-- The state is per line, not per distinct text: about 256 bytes per line at 1M BGL lines (each kept line is a 64-byte record, plus its text and its BM25 postings). The vectors are under 1 MB on all three inputs, because the masked templates deduplicate these logs to a few hundred distinct texts. A log of mostly unique texts would add about 1.5 KB of vectors per distinct text.
-- A kept state at 1M lines is about a third of a hybrid call's peak RSS, which is about the 160 MB the resident process already grows by over a session without reusing anything.
+- The state is per line, not per distinct text: about 650 bytes per line at 1M BGL lines, counting mapped blocks. Each kept line is a 64-byte record plus its text and its BM25 postings, and BGL's many numeric and hex tokens make a large BM25 vocabulary. The vectors are under 1 MB on all three inputs, because the masked templates deduplicate these logs to a few hundred distinct texts. A log of mostly unique texts would add about 1.5 KB of vectors per distinct text.
+- With the corrected size, a kept state at 1M lines is close to the peak RSS of a hybrid call (767 MB), not a third of it. Most of the peak is the state itself, and it stays resident after the call.
 - Every-line keeping costs the most after a dense call, whose cold path keeps only its candidates (0.5 to 4.0 MB here).
