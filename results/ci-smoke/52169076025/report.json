@@ -1,0 +1,1878 @@
+{
+  "schema": 1,
+  "developmentOnly": true,
+  "hostedRunners": true,
+  "runId": "52169076025",
+  "runUrl": "https://github.com/lorenzocaprari/nesso-bench/actions/runs/52169076025",
+  "event": "schedule",
+  "headSha": "a74673187a0cb81a15b88f3fdb276da88f68af4c",
+  "createdAt": "2026-12-27T21:53:41Z",
+  "nessoRelease": "0.3.1",
+  "nessoMain": {
+    "version": "0.5.0+g22fe288cb0c7",
+    "packageRunId": "52096636442",
+    "packageRunUrl": "https://github.com/lorenzocaprari/nesso/actions/runs/52096636442",
+    "headSha": "22fe288cb0c7adaa143afd2c2e4ca11a7ead4c53"
+  },
+  "inJob": {
+    "comparable": true,
+    "cpus": [
+      "AMD EPYC 9V74 80-Core Processor"
+    ],
+    "ratios": [
+      {
+        "suite": "2k",
+        "engine": "ripgrep",
+        "indexWallSeconds": null,
+        "queryP50Seconds": 0.005814,
+        "indexRatio": {
+          "nessoMain": null,
+          "nessoRelease": null,
+          "grep": null,
+          "ripgrep": null
+        },
+        "queryRatio": {
+          "nessoMain": 0.059343,
+          "nessoRelease": 0.023349,
+          "grep": 1.388269,
+          "ripgrep": null
+        }
+      },
+      {
+        "suite": "2k",
+        "engine": "bm25",
+        "indexWallSeconds": 0.73,
+        "queryP50Seconds": 0.000463,
+        "indexRatio": {
+          "nessoMain": 0.25614,
+          "nessoRelease": 0.058635,
+          "grep": null,
+          "ripgrep": null
+        },
+        "queryRatio": {
+          "nessoMain": 0.004707,
+          "nessoRelease": 0.00181,
+          "grep": 0.112992,
+          "ripgrep": 0.082575
+        }
+      },
+      {
+        "suite": "2k",
+        "engine": "opensearch",
+        "indexWallSeconds": 100.71,
+        "queryP50Seconds": 0.005541,
+        "indexRatio": {
+          "nessoMain": 35.336842,
+          "nessoRelease": 8.089157,
+          "grep": null,
+          "ripgrep": null
+        },
+        "queryRatio": {
+          "nessoMain": 0.057108,
+          "nessoRelease": 0.022279,
+          "grep": 1.348777,
+          "ripgrep": 0.985241
+        }
+      },
+      {
+        "suite": "2k",
+        "engine": "xerj",
+        "indexWallSeconds": 4.05,
+        "queryP50Seconds": 0.000995,
+        "indexRatio": {
+          "nessoMain": 1.421053,
+          "nessoRelease": 0.325301,
+          "grep": null,
+          "ripgrep": null
+        },
+        "queryRatio": {
+          "nessoMain": 0.01035,
+          "nessoRelease": 0.004011,
+          "grep": 0.252983,
+          "ripgrep": 0.170968
+        }
+      },
+      {
+        "suite": "formats",
+        "engine": "ripgrep",
+        "indexWallSeconds": null,
+        "queryP50Seconds": 0.006925,
+        "indexRatio": {
+          "nessoMain": null,
+          "nessoRelease": null,
+          "grep": null,
+          "ripgrep": null
+        },
+        "queryRatio": {
+          "nessoMain": 0.071212,
+          "nessoRelease": 0.02776,
+          "grep": 1.46986,
+          "ripgrep": null
+        }
+      },
+      {
+        "suite": "formats",
+        "engine": "bm25",
+        "indexWallSeconds": 0.37,
+        "queryP50Seconds": 0.000578,
+        "indexRatio": {
+          "nessoMain": 0.201087,
+          "nessoRelease": 0.118211,
+          "grep": null,
+          "ripgrep": null
+        },
+        "queryRatio": {
+          "nessoMain": 0.005944,
+          "nessoRelease": 0.002317,
+          "grep": 0.119917,
+          "ripgrep": 0.083146
+        }
+      },
+      {
+        "suite": "formats",
+        "engine": "opensearch",
+        "indexWallSeconds": 51.23,
+        "queryP50Seconds": 0.007087,
+        "indexRatio": {
+          "nessoMain": 27.842391,
+          "nessoRelease": 16.367412,
+          "grep": null,
+          "ripgrep": null
+        },
+        "queryRatio": {
+          "nessoMain": 0.072878,
+          "nessoRelease": 0.028409,
+          "grep": 1.470332,
+          "ripgrep": 1.023394
+        }
+      },
+      {
+        "suite": "formats",
+        "engine": "xerj",
+        "indexWallSeconds": 1.79,
+        "queryP50Seconds": 0.001025,
+        "indexRatio": {
+          "nessoMain": 0.972826,
+          "nessoRelease": 0.571885,
+          "grep": null,
+          "ripgrep": null
+        },
+        "queryRatio": {
+          "nessoMain": 0.01054,
+          "nessoRelease": 0.004109,
+          "grep": 0.212656,
+          "ripgrep": 0.148014
+        }
+      },
+      {
+        "suite": "json",
+        "engine": "ripgrep",
+        "indexWallSeconds": null,
+        "queryP50Seconds": 0.006874,
+        "indexRatio": {
+          "nessoMain": null,
+          "nessoRelease": null,
+          "grep": null,
+          "ripgrep": null
+        },
+        "queryRatio": {
+          "nessoMain": 0.070862,
+          "nessoRelease": 0.027733,
+          "grep": 1.4297,
+          "ripgrep": null
+        }
+      },
+      {
+        "suite": "json",
+        "engine": "bm25",
+        "indexWallSeconds": 0.12,
+        "queryP50Seconds": 0.001236,
+        "indexRatio": {
+          "nessoMain": 0.266667,
+          "nessoRelease": 0.1875,
+          "grep": null,
+          "ripgrep": null
+        },
+        "queryRatio": {
+          "nessoMain": 0.012741,
+          "nessoRelease": 0.004987,
+          "grep": 0.257072,
+          "ripgrep": 0.179808
+        }
+      },
+      {
+        "suite": "json",
+        "engine": "opensearch",
+        "indexWallSeconds": 17.2,
+        "queryP50Seconds": 0.005408,
+        "indexRatio": {
+          "nessoMain": 38.222222,
+          "nessoRelease": 26.875,
+          "grep": null,
+          "ripgrep": null
+        },
+        "queryRatio": {
+          "nessoMain": 0.055749,
+          "nessoRelease": 0.021818,
+          "grep": 1.124792,
+          "ripgrep": 0.786733
+        }
+      },
+      {
+        "suite": "json",
+        "engine": "xerj",
+        "indexWallSeconds": 0.63,
+        "queryP50Seconds": 0.001085,
+        "indexRatio": {
+          "nessoMain": 1.4,
+          "nessoRelease": 0.984375,
+          "grep": null,
+          "ripgrep": null
+        },
+        "queryRatio": {
+          "nessoMain": 0.011185,
+          "nessoRelease": 0.004377,
+          "grep": 0.225666,
+          "ripgrep": 0.157841
+        }
+      },
+      {
+        "suite": "bgl-needle-100k",
+        "engine": "ripgrep",
+        "indexWallSeconds": null,
+        "queryP50Seconds": 0.016718,
+        "indexRatio": {
+          "nessoMain": null,
+          "nessoRelease": null,
+          "grep": null,
+          "ripgrep": null
+        },
+        "queryRatio": {
+          "nessoMain": 0.058863,
+          "nessoRelease": 0.030314,
+          "grep": 0.908044,
+          "ripgrep": null
+        }
+      },
+      {
+        "suite": "bgl-needle-100k",
+        "engine": "bm25",
+        "indexWallSeconds": 0.8,
+        "queryP50Seconds": 0.006863,
+        "indexRatio": {
+          "nessoMain": 0.301887,
+          "nessoRelease": 0.009221,
+          "grep": null,
+          "ripgrep": null
+        },
+        "queryRatio": {
+          "nessoMain": 0.024164,
+          "nessoRelease": 0.012444,
+          "grep": 0.372766,
+          "ripgrep": 0.410516
+        }
+      },
+      {
+        "suite": "bgl-needle-100k",
+        "engine": "opensearch",
+        "indexWallSeconds": 21.16,
+        "queryP50Seconds": 0.007748,
+        "indexRatio": {
+          "nessoMain": 7.984906,
+          "nessoRelease": 0.243891,
+          "grep": null,
+          "ripgrep": null
+        },
+        "queryRatio": {
+          "nessoMain": 0.02728,
+          "nessoRelease": 0.014049,
+          "grep": 0.420835,
+          "ripgrep": 0.463453
+        }
+      },
+      {
+        "suite": "bgl-needle-100k",
+        "engine": "xerj",
+        "indexWallSeconds": 4.2,
+        "queryP50Seconds": 0.001205,
+        "indexRatio": {
+          "nessoMain": 1.584906,
+          "nessoRelease": 0.048409,
+          "grep": null,
+          "ripgrep": null
+        },
+        "queryRatio": {
+          "nessoMain": 0.004243,
+          "nessoRelease": 0.002185,
+          "grep": 0.06545,
+          "ripgrep": 0.072078
+        }
+      }
+    ]
+  },
+  "embeddings": {
+    "diy-faiss": {
+      "cpuModel": "AMD EPYC 7763 64-Core Processor",
+      "suites": {
+        "2k": {
+          "indexWallSeconds": 231.0,
+          "queryP50Seconds": 0.012457,
+          "cpuModel": "AMD EPYC 7763 64-Core Processor"
+        },
+        "json": {
+          "indexWallSeconds": 67.66,
+          "queryP50Seconds": 0.012838,
+          "cpuModel": "AMD EPYC 7763 64-Core Processor"
+        },
+        "formats": {
+          "indexWallSeconds": 197.17,
+          "queryP50Seconds": 0.013727,
+          "cpuModel": "AMD EPYC 7763 64-Core Processor"
+        }
+      }
+    },
+    "opensearch-knn": {
+      "cpuModel": "AMD EPYC 9V74 80-Core Processor",
+      "suites": {
+        "2k": {
+          "indexWallSeconds": 330.84,
+          "queryP50Seconds": 0.017793,
+          "cpuModel": "AMD EPYC 9V74 80-Core Processor"
+        },
+        "json": {
+          "indexWallSeconds": 81.55,
+          "queryP50Seconds": 0.018277,
+          "cpuModel": "AMD EPYC 9V74 80-Core Processor"
+        },
+        "formats": {
+          "indexWallSeconds": 241.62,
+          "queryP50Seconds": 0.020425,
+          "cpuModel": "AMD EPYC 9V74 80-Core Processor"
+        }
+      }
+    },
+    "xerj-neural": {
+      "cpuModel": "INTEL(R) XEON(R) PLATINUM 8573C",
+      "suites": {
+        "2k": {
+          "indexWallSeconds": 350.04,
+          "queryP50Seconds": 0.01522,
+          "cpuModel": "INTEL(R) XEON(R) PLATINUM 8573C"
+        },
+        "json": {
+          "indexWallSeconds": 98.4,
+          "queryP50Seconds": 0.016819,
+          "cpuModel": "INTEL(R) XEON(R) PLATINUM 8573C"
+        },
+        "formats": {
+          "indexWallSeconds": 309.41,
+          "queryP50Seconds": 0.016447,
+          "cpuModel": "INTEL(R) XEON(R) PLATINUM 8573C"
+        }
+      }
+    },
+    "xerj-semantic": {
+      "cpuModel": "AMD EPYC 7763 64-Core Processor",
+      "suites": {
+        "2k": {
+          "indexWallSeconds": 5.85,
+          "queryP50Seconds": 0.002641,
+          "cpuModel": "AMD EPYC 7763 64-Core Processor"
+        },
+        "json": {
+          "indexWallSeconds": 0.96,
+          "queryP50Seconds": 0.002583,
+          "cpuModel": "AMD EPYC 7763 64-Core Processor"
+        },
+        "formats": {
+          "indexWallSeconds": 2.8,
+          "queryP50Seconds": 0.002567,
+          "cpuModel": "AMD EPYC 7763 64-Core Processor"
+        },
+        "bgl-needle-100k": {
+          "indexWallSeconds": 24.29,
+          "queryP50Seconds": 0.003178,
+          "cpuModel": "AMD EPYC 7763 64-Core Processor"
+        }
+      }
+    },
+    "vecgrep": {
+      "cpuModel": "AMD EPYC 9V74 80-Core Processor",
+      "suites": {
+        "2k": {
+          "indexWallSeconds": 69.8,
+          "queryP50Seconds": 0.25786,
+          "cpuModel": "AMD EPYC 9V74 80-Core Processor"
+        },
+        "json": {
+          "indexWallSeconds": 22.66,
+          "queryP50Seconds": 0.260059,
+          "cpuModel": "AMD EPYC 9V74 80-Core Processor"
+        },
+        "formats": {
+          "indexWallSeconds": 48.63,
+          "queryP50Seconds": 0.258963,
+          "cpuModel": "AMD EPYC 9V74 80-Core Processor"
+        }
+      }
+    }
+  },
+  "margins": {
+    "main": [
+      {
+        "suite": "2k",
+        "system": "hdfs-2k",
+        "class": "cause",
+        "n": 25,
+        "margin": -0.141111,
+        "nessoMrr": 0.248,
+        "bestOther": "vecgrep",
+        "otherMrr": 0.389111,
+        "verdict": "loss"
+      },
+      {
+        "suite": "2k",
+        "system": "hdfs-2k",
+        "class": "exact_id",
+        "n": 25,
+        "margin": 0.0,
+        "nessoMrr": 1.0,
+        "bestOther": "xerj",
+        "otherMrr": 1.0,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "hdfs-2k",
+        "class": "paraphrase",
+        "n": 25,
+        "margin": -0.04399999999999993,
+        "nessoMrr": 0.52,
+        "bestOther": "xerj-neural",
+        "otherMrr": 0.564,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "hdfs-2k",
+        "class": "overall",
+        "n": 75,
+        "margin": 0.04222199999999998,
+        "nessoMrr": 0.589333,
+        "bestOther": "bm25",
+        "otherMrr": 0.547111,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "bgl-2k",
+        "class": "cause",
+        "n": 25,
+        "margin": -0.002666999999999975,
+        "nessoMrr": 0.513,
+        "bestOther": "xerj-neural",
+        "otherMrr": 0.515667,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "bgl-2k",
+        "class": "exact_id",
+        "n": 25,
+        "margin": -0.030000000000000027,
+        "nessoMrr": 0.97,
+        "bestOther": "ripgrep",
+        "otherMrr": 1.0,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "bgl-2k",
+        "class": "paraphrase",
+        "n": 25,
+        "margin": 0.040000000000000036,
+        "nessoMrr": 0.98,
+        "bestOther": "xerj-semantic",
+        "otherMrr": 0.94,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "bgl-2k",
+        "class": "overall",
+        "n": 75,
+        "margin": 0.08866699999999994,
+        "nessoMrr": 0.821,
+        "bestOther": "bm25",
+        "otherMrr": 0.732333,
+        "verdict": "win"
+      },
+      {
+        "suite": "2k",
+        "system": "thunderbird-2k",
+        "class": "cause",
+        "n": 25,
+        "margin": -0.137666,
+        "nessoMrr": 0.469778,
+        "bestOther": "xerj-neural",
+        "otherMrr": 0.607444,
+        "verdict": "loss"
+      },
+      {
+        "suite": "2k",
+        "system": "thunderbird-2k",
+        "class": "exact_id",
+        "n": 25,
+        "margin": 0.0,
+        "nessoMrr": 1.0,
+        "bestOther": "bm25",
+        "otherMrr": 1.0,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "thunderbird-2k",
+        "class": "paraphrase",
+        "n": 25,
+        "margin": -0.03333300000000006,
+        "nessoMrr": 0.86,
+        "bestOther": "bm25",
+        "otherMrr": 0.893333,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "thunderbird-2k",
+        "class": "overall",
+        "n": 75,
+        "margin": 0.012465999999999977,
+        "nessoMrr": 0.776593,
+        "bestOther": "bm25",
+        "otherMrr": 0.764127,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "openssh-2k",
+        "class": "cause",
+        "n": 25,
+        "margin": 0.08071400000000001,
+        "nessoMrr": 0.405714,
+        "bestOther": "xerj-neural",
+        "otherMrr": 0.325,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "openssh-2k",
+        "class": "exact_id",
+        "n": 25,
+        "margin": -0.030000000000000027,
+        "nessoMrr": 0.97,
+        "bestOther": "xerj-semantic",
+        "otherMrr": 1.0,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "openssh-2k",
+        "class": "paraphrase",
+        "n": 25,
+        "margin": -0.09755599999999998,
+        "nessoMrr": 0.662444,
+        "bestOther": "xerj-neural",
+        "otherMrr": 0.76,
+        "verdict": "loss"
+      },
+      {
+        "suite": "2k",
+        "system": "openssh-2k",
+        "class": "overall",
+        "n": 75,
+        "margin": 0.07671900000000009,
+        "nessoMrr": 0.679386,
+        "bestOther": "bm25",
+        "otherMrr": 0.602667,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "linux-2k",
+        "class": "cause",
+        "n": 25,
+        "margin": 0.101333,
+        "nessoMrr": 0.801333,
+        "bestOther": "xerj-neural",
+        "otherMrr": 0.7,
+        "verdict": "win"
+      },
+      {
+        "suite": "2k",
+        "system": "linux-2k",
+        "class": "exact_id",
+        "n": 25,
+        "margin": -0.020000000000000018,
+        "nessoMrr": 0.98,
+        "bestOther": "ripgrep",
+        "otherMrr": 1.0,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "linux-2k",
+        "class": "paraphrase",
+        "n": 25,
+        "margin": -0.040000000000000036,
+        "nessoMrr": 0.833333,
+        "bestOther": "xerj-neural",
+        "otherMrr": 0.873333,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "linux-2k",
+        "class": "overall",
+        "n": 75,
+        "margin": 0.17617000000000005,
+        "nessoMrr": 0.871556,
+        "bestOther": "bm25",
+        "otherMrr": 0.695386,
+        "verdict": "win"
+      },
+      {
+        "suite": "2k",
+        "system": "apache-2k",
+        "class": "cause",
+        "n": 17,
+        "margin": 0.009804000000000035,
+        "nessoMrr": 0.529412,
+        "bestOther": "vecgrep",
+        "otherMrr": 0.519608,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "apache-2k",
+        "class": "exact_id",
+        "n": 25,
+        "margin": 0.0,
+        "nessoMrr": 1.0,
+        "bestOther": "xerj",
+        "otherMrr": 1.0,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "apache-2k",
+        "class": "paraphrase",
+        "n": 17,
+        "margin": -0.10924299999999998,
+        "nessoMrr": 0.714286,
+        "bestOther": "bm25",
+        "otherMrr": 0.823529,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "apache-2k",
+        "class": "overall",
+        "n": 59,
+        "margin": 0.0363190000000001,
+        "nessoMrr": 0.782082,
+        "bestOther": "bm25",
+        "otherMrr": 0.745763,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "overall",
+        "class": "cause",
+        "n": 142,
+        "margin": 0.005935999999999997,
+        "nessoMrr": 0.492575,
+        "bestOther": "xerj-neural",
+        "otherMrr": 0.486639,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "overall",
+        "class": "exact_id",
+        "n": 150,
+        "margin": -0.01333300000000004,
+        "nessoMrr": 0.986667,
+        "bestOther": "bm25",
+        "otherMrr": 1.0,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "overall",
+        "class": "paraphrase",
+        "n": 142,
+        "margin": -0.011827000000000032,
+        "nessoMrr": 0.764347,
+        "bestOther": "xerj-neural",
+        "otherMrr": 0.776174,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "overall",
+        "class": "overall",
+        "n": 434,
+        "margin": 0.07341299999999995,
+        "nessoMrr": 0.752265,
+        "bestOther": "bm25",
+        "otherMrr": 0.678852,
+        "verdict": "win"
+      },
+      {
+        "suite": "formats",
+        "system": "hadoop-2k",
+        "class": "cause",
+        "n": 12,
+        "margin": -0.168651,
+        "nessoMrr": 0.431349,
+        "bestOther": "diy-faiss",
+        "otherMrr": 0.6,
+        "verdict": "tie"
+      },
+      {
+        "suite": "formats",
+        "system": "hadoop-2k",
+        "class": "exact_id",
+        "n": 12,
+        "margin": 0.0,
+        "nessoMrr": 1.0,
+        "bestOther": "xerj",
+        "otherMrr": 1.0,
+        "verdict": "tie"
+      },
+      {
+        "suite": "formats",
+        "system": "hadoop-2k",
+        "class": "paraphrase",
+        "n": 12,
+        "margin": 0.04861099999999996,
+        "nessoMrr": 0.9375,
+        "bestOther": "xerj-neural",
+        "otherMrr": 0.888889,
+        "verdict": "tie"
+      },
+      {
+        "suite": "formats",
+        "system": "hadoop-2k",
+        "class": "overall",
+        "n": 36,
+        "margin": 0.12526399999999993,
+        "nessoMrr": 0.789616,
+        "bestOther": "bm25",
+        "otherMrr": 0.664352,
+        "verdict": "tie"
+      },
+      {
+        "suite": "formats",
+        "system": "openstack-2k",
+        "class": "cause",
+        "n": 12,
+        "margin": 0.08333400000000002,
+        "nessoMrr": 0.416667,
+        "bestOther": "xerj-neural",
+        "otherMrr": 0.333333,
+        "verdict": "tie"
+      },
+      {
+        "suite": "formats",
+        "system": "openstack-2k",
+        "class": "exact_id",
+        "n": 12,
+        "margin": 0.0,
+        "nessoMrr": 1.0,
+        "bestOther": "ripgrep",
+        "otherMrr": 1.0,
+        "verdict": "tie"
+      },
+      {
+        "suite": "formats",
+        "system": "openstack-2k",
+        "class": "paraphrase",
+        "n": 12,
+        "margin": 0.04166700000000001,
+        "nessoMrr": 1.0,
+        "bestOther": "bm25",
+        "otherMrr": 0.958333,
+        "verdict": "tie"
+      },
+      {
+        "suite": "formats",
+        "system": "openstack-2k",
+        "class": "overall",
+        "n": 36,
+        "margin": 0.09259300000000004,
+        "nessoMrr": 0.805556,
+        "bestOther": "bm25",
+        "otherMrr": 0.712963,
+        "verdict": "win"
+      },
+      {
+        "suite": "formats",
+        "system": "healthapp-2k",
+        "class": "cause",
+        "n": 12,
+        "margin": 0.04444400000000004,
+        "nessoMrr": 0.697222,
+        "bestOther": "xerj-neural",
+        "otherMrr": 0.652778,
+        "verdict": "tie"
+      },
+      {
+        "suite": "formats",
+        "system": "healthapp-2k",
+        "class": "exact_id",
+        "n": 12,
+        "margin": -0.05555600000000005,
+        "nessoMrr": 0.944444,
+        "bestOther": "xerj",
+        "otherMrr": 1.0,
+        "verdict": "tie"
+      },
+      {
+        "suite": "formats",
+        "system": "healthapp-2k",
+        "class": "paraphrase",
+        "n": 12,
+        "margin": 0.12222200000000005,
+        "nessoMrr": 1.0,
+        "bestOther": "xerj-neural",
+        "otherMrr": 0.877778,
+        "verdict": "tie"
+      },
+      {
+        "suite": "formats",
+        "system": "healthapp-2k",
+        "class": "overall",
+        "n": 36,
+        "margin": 0.264815,
+        "nessoMrr": 0.880556,
+        "bestOther": "bm25",
+        "otherMrr": 0.615741,
+        "verdict": "win"
+      },
+      {
+        "suite": "formats",
+        "system": "overall",
+        "class": "cause",
+        "n": 36,
+        "margin": -0.013624999999999998,
+        "nessoMrr": 0.515079,
+        "bestOther": "diy-faiss",
+        "otherMrr": 0.528704,
+        "verdict": "tie"
+      },
+      {
+        "suite": "formats",
+        "system": "overall",
+        "class": "exact_id",
+        "n": 36,
+        "margin": -0.018518999999999952,
+        "nessoMrr": 0.981481,
+        "bestOther": "ripgrep",
+        "otherMrr": 1.0,
+        "verdict": "tie"
+      },
+      {
+        "suite": "formats",
+        "system": "overall",
+        "class": "paraphrase",
+        "n": 36,
+        "margin": 0.08472299999999999,
+        "nessoMrr": 0.979167,
+        "bestOther": "xerj-neural",
+        "otherMrr": 0.894444,
+        "verdict": "win"
+      },
+      {
+        "suite": "formats",
+        "system": "overall",
+        "class": "overall",
+        "n": 108,
+        "margin": 0.16088999999999998,
+        "nessoMrr": 0.825242,
+        "bestOther": "bm25",
+        "otherMrr": 0.664352,
+        "verdict": "win"
+      },
+      {
+        "suite": "json",
+        "system": "hdfs-2k-json",
+        "class": "cause",
+        "n": 25,
+        "margin": -0.09999999999999998,
+        "nessoMrr": 0.28,
+        "bestOther": "opensearch-knn",
+        "otherMrr": 0.38,
+        "verdict": "tie"
+      },
+      {
+        "suite": "json",
+        "system": "hdfs-2k-json",
+        "class": "exact_id",
+        "n": 25,
+        "margin": 0.0,
+        "nessoMrr": 1.0,
+        "bestOther": "xerj",
+        "otherMrr": 1.0,
+        "verdict": "tie"
+      },
+      {
+        "suite": "json",
+        "system": "hdfs-2k-json",
+        "class": "paraphrase",
+        "n": 25,
+        "margin": -0.010666999999999982,
+        "nessoMrr": 0.54,
+        "bestOther": "vecgrep",
+        "otherMrr": 0.550667,
+        "verdict": "tie"
+      },
+      {
+        "suite": "json",
+        "system": "hdfs-2k-json",
+        "class": "overall",
+        "n": 75,
+        "margin": 0.05955599999999994,
+        "nessoMrr": 0.606667,
+        "bestOther": "bm25",
+        "otherMrr": 0.547111,
+        "verdict": "tie"
+      },
+      {
+        "suite": "json",
+        "system": "overall",
+        "class": "cause",
+        "n": 25,
+        "margin": -0.09999999999999998,
+        "nessoMrr": 0.28,
+        "bestOther": "opensearch-knn",
+        "otherMrr": 0.38,
+        "verdict": "tie"
+      },
+      {
+        "suite": "json",
+        "system": "overall",
+        "class": "exact_id",
+        "n": 25,
+        "margin": 0.0,
+        "nessoMrr": 1.0,
+        "bestOther": "xerj",
+        "otherMrr": 1.0,
+        "verdict": "tie"
+      },
+      {
+        "suite": "json",
+        "system": "overall",
+        "class": "paraphrase",
+        "n": 25,
+        "margin": -0.010666999999999982,
+        "nessoMrr": 0.54,
+        "bestOther": "vecgrep",
+        "otherMrr": 0.550667,
+        "verdict": "tie"
+      },
+      {
+        "suite": "json",
+        "system": "overall",
+        "class": "overall",
+        "n": 75,
+        "margin": 0.05955599999999994,
+        "nessoMrr": 0.606667,
+        "bestOther": "bm25",
+        "otherMrr": 0.547111,
+        "verdict": "tie"
+      },
+      {
+        "suite": "bundle",
+        "system": "support-bundle",
+        "class": "cause",
+        "n": 18,
+        "margin": -0.12539699999999998,
+        "nessoMrr": 0.563492,
+        "bestOther": "vecgrep",
+        "otherMrr": 0.688889,
+        "verdict": "tie"
+      },
+      {
+        "suite": "bundle",
+        "system": "support-bundle",
+        "class": "exact_id",
+        "n": 18,
+        "margin": 0.0,
+        "nessoMrr": 1.0,
+        "bestOther": "xerj",
+        "otherMrr": 1.0,
+        "verdict": "tie"
+      },
+      {
+        "suite": "bundle",
+        "system": "support-bundle",
+        "class": "paraphrase",
+        "n": 18,
+        "margin": 0.05555599999999994,
+        "nessoMrr": 0.777778,
+        "bestOther": "xerj-neural",
+        "otherMrr": 0.722222,
+        "verdict": "tie"
+      },
+      {
+        "suite": "bundle",
+        "system": "support-bundle",
+        "class": "overall",
+        "n": 54,
+        "margin": 0.035053,
+        "nessoMrr": 0.780423,
+        "bestOther": "xerj",
+        "otherMrr": 0.74537,
+        "verdict": "tie"
+      },
+      {
+        "suite": "bundle",
+        "system": "overall",
+        "class": "cause",
+        "n": 18,
+        "margin": -0.12539699999999998,
+        "nessoMrr": 0.563492,
+        "bestOther": "vecgrep",
+        "otherMrr": 0.688889,
+        "verdict": "tie"
+      },
+      {
+        "suite": "bundle",
+        "system": "overall",
+        "class": "exact_id",
+        "n": 18,
+        "margin": 0.0,
+        "nessoMrr": 1.0,
+        "bestOther": "xerj",
+        "otherMrr": 1.0,
+        "verdict": "tie"
+      },
+      {
+        "suite": "bundle",
+        "system": "overall",
+        "class": "paraphrase",
+        "n": 18,
+        "margin": 0.05555599999999994,
+        "nessoMrr": 0.777778,
+        "bestOther": "xerj-neural",
+        "otherMrr": 0.722222,
+        "verdict": "tie"
+      },
+      {
+        "suite": "bundle",
+        "system": "overall",
+        "class": "overall",
+        "n": 54,
+        "margin": 0.035053,
+        "nessoMrr": 0.780423,
+        "bestOther": "xerj",
+        "otherMrr": 0.74537,
+        "verdict": "tie"
+      },
+      {
+        "suite": "bgl-needle-100k",
+        "system": "bgl-needle-100k",
+        "class": "keyword",
+        "n": 17,
+        "margin": 0.0,
+        "nessoMrr": 1.0,
+        "bestOther": "xerj",
+        "otherMrr": 1.0,
+        "verdict": "tie"
+      },
+      {
+        "suite": "bgl-needle-100k",
+        "system": "bgl-needle-100k",
+        "class": "symptom",
+        "n": 17,
+        "margin": 0.126545,
+        "nessoMrr": 0.191904,
+        "bestOther": "bm25",
+        "otherMrr": 0.065359,
+        "verdict": "win"
+      },
+      {
+        "suite": "bgl-needle-100k",
+        "system": "bgl-needle-100k",
+        "class": "overall",
+        "n": 34,
+        "margin": 0.063272,
+        "nessoMrr": 0.595952,
+        "bestOther": "bm25",
+        "otherMrr": 0.53268,
+        "verdict": "win"
+      },
+      {
+        "suite": "bgl-needle-100k",
+        "system": "overall",
+        "class": "keyword",
+        "n": 17,
+        "margin": 0.0,
+        "nessoMrr": 1.0,
+        "bestOther": "xerj",
+        "otherMrr": 1.0,
+        "verdict": "tie"
+      },
+      {
+        "suite": "bgl-needle-100k",
+        "system": "overall",
+        "class": "symptom",
+        "n": 17,
+        "margin": 0.126545,
+        "nessoMrr": 0.191904,
+        "bestOther": "bm25",
+        "otherMrr": 0.065359,
+        "verdict": "win"
+      },
+      {
+        "suite": "bgl-needle-100k",
+        "system": "overall",
+        "class": "overall",
+        "n": 34,
+        "margin": 0.063272,
+        "nessoMrr": 0.595952,
+        "bestOther": "bm25",
+        "otherMrr": 0.53268,
+        "verdict": "win"
+      }
+    ],
+    "release": [
+      {
+        "suite": "2k",
+        "system": "hdfs-2k",
+        "class": "cause",
+        "n": 25,
+        "margin": -0.099111,
+        "nessoMrr": 0.29,
+        "bestOther": "vecgrep",
+        "otherMrr": 0.389111,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "hdfs-2k",
+        "class": "exact_id",
+        "n": 25,
+        "margin": 0.0,
+        "nessoMrr": 1.0,
+        "bestOther": "xerj",
+        "otherMrr": 1.0,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "hdfs-2k",
+        "class": "paraphrase",
+        "n": 25,
+        "margin": 0.026000000000000023,
+        "nessoMrr": 0.59,
+        "bestOther": "xerj-neural",
+        "otherMrr": 0.564,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "hdfs-2k",
+        "class": "overall",
+        "n": 75,
+        "margin": 0.07955599999999996,
+        "nessoMrr": 0.626667,
+        "bestOther": "bm25",
+        "otherMrr": 0.547111,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "bgl-2k",
+        "class": "cause",
+        "n": 25,
+        "margin": 0.04242800000000002,
+        "nessoMrr": 0.558095,
+        "bestOther": "xerj-neural",
+        "otherMrr": 0.515667,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "bgl-2k",
+        "class": "exact_id",
+        "n": 25,
+        "margin": 0.0,
+        "nessoMrr": 1.0,
+        "bestOther": "ripgrep",
+        "otherMrr": 1.0,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "bgl-2k",
+        "class": "paraphrase",
+        "n": 25,
+        "margin": 0.0,
+        "nessoMrr": 0.94,
+        "bestOther": "xerj-semantic",
+        "otherMrr": 0.94,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "bgl-2k",
+        "class": "overall",
+        "n": 75,
+        "margin": 0.10036500000000004,
+        "nessoMrr": 0.832698,
+        "bestOther": "bm25",
+        "otherMrr": 0.732333,
+        "verdict": "win"
+      },
+      {
+        "suite": "2k",
+        "system": "thunderbird-2k",
+        "class": "cause",
+        "n": 25,
+        "margin": 0.03460399999999997,
+        "nessoMrr": 0.642048,
+        "bestOther": "xerj-neural",
+        "otherMrr": 0.607444,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "thunderbird-2k",
+        "class": "exact_id",
+        "n": 25,
+        "margin": 0.0,
+        "nessoMrr": 1.0,
+        "bestOther": "bm25",
+        "otherMrr": 1.0,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "thunderbird-2k",
+        "class": "paraphrase",
+        "n": 25,
+        "margin": 0.03866700000000001,
+        "nessoMrr": 0.932,
+        "bestOther": "bm25",
+        "otherMrr": 0.893333,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "thunderbird-2k",
+        "class": "overall",
+        "n": 75,
+        "margin": 0.093889,
+        "nessoMrr": 0.858016,
+        "bestOther": "bm25",
+        "otherMrr": 0.764127,
+        "verdict": "win"
+      },
+      {
+        "suite": "2k",
+        "system": "openssh-2k",
+        "class": "cause",
+        "n": 25,
+        "margin": -0.069,
+        "nessoMrr": 0.256,
+        "bestOther": "xerj-neural",
+        "otherMrr": 0.325,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "openssh-2k",
+        "class": "exact_id",
+        "n": 25,
+        "margin": 0.0,
+        "nessoMrr": 1.0,
+        "bestOther": "xerj-semantic",
+        "otherMrr": 1.0,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "openssh-2k",
+        "class": "paraphrase",
+        "n": 25,
+        "margin": -0.119286,
+        "nessoMrr": 0.640714,
+        "bestOther": "xerj-neural",
+        "otherMrr": 0.76,
+        "verdict": "loss"
+      },
+      {
+        "suite": "2k",
+        "system": "openssh-2k",
+        "class": "overall",
+        "n": 75,
+        "margin": 0.029571000000000014,
+        "nessoMrr": 0.632238,
+        "bestOther": "bm25",
+        "otherMrr": 0.602667,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "linux-2k",
+        "class": "cause",
+        "n": 25,
+        "margin": -0.006285999999999903,
+        "nessoMrr": 0.693714,
+        "bestOther": "xerj-neural",
+        "otherMrr": 0.7,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "linux-2k",
+        "class": "exact_id",
+        "n": 25,
+        "margin": -0.020000000000000018,
+        "nessoMrr": 0.98,
+        "bestOther": "ripgrep",
+        "otherMrr": 1.0,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "linux-2k",
+        "class": "paraphrase",
+        "n": 25,
+        "margin": -0.03200000000000003,
+        "nessoMrr": 0.841333,
+        "bestOther": "xerj-neural",
+        "otherMrr": 0.873333,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "linux-2k",
+        "class": "overall",
+        "n": 75,
+        "margin": 0.14296300000000006,
+        "nessoMrr": 0.838349,
+        "bestOther": "bm25",
+        "otherMrr": 0.695386,
+        "verdict": "win"
+      },
+      {
+        "suite": "2k",
+        "system": "apache-2k",
+        "class": "cause",
+        "n": 17,
+        "margin": 0.009804000000000035,
+        "nessoMrr": 0.529412,
+        "bestOther": "vecgrep",
+        "otherMrr": 0.519608,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "apache-2k",
+        "class": "exact_id",
+        "n": 25,
+        "margin": 0.0,
+        "nessoMrr": 1.0,
+        "bestOther": "xerj",
+        "otherMrr": 1.0,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "apache-2k",
+        "class": "paraphrase",
+        "n": 17,
+        "margin": -0.05882299999999996,
+        "nessoMrr": 0.764706,
+        "bestOther": "bm25",
+        "otherMrr": 0.823529,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "apache-2k",
+        "class": "overall",
+        "n": 59,
+        "margin": 0.05084700000000009,
+        "nessoMrr": 0.79661,
+        "bestOther": "bm25",
+        "otherMrr": 0.745763,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "overall",
+        "class": "cause",
+        "n": 142,
+        "margin": 0.006294000000000022,
+        "nessoMrr": 0.492933,
+        "bestOther": "xerj-neural",
+        "otherMrr": 0.486639,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "overall",
+        "class": "exact_id",
+        "n": 150,
+        "margin": -0.0033330000000000304,
+        "nessoMrr": 0.996667,
+        "bestOther": "bm25",
+        "otherMrr": 1.0,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "overall",
+        "class": "paraphrase",
+        "n": 142,
+        "margin": 0.009749999999999925,
+        "nessoMrr": 0.785924,
+        "bestOther": "xerj-neural",
+        "otherMrr": 0.776174,
+        "verdict": "tie"
+      },
+      {
+        "suite": "2k",
+        "system": "overall",
+        "class": "overall",
+        "n": 434,
+        "margin": 0.08404599999999995,
+        "nessoMrr": 0.762898,
+        "bestOther": "bm25",
+        "otherMrr": 0.678852,
+        "verdict": "win"
+      },
+      {
+        "suite": "formats",
+        "system": "hadoop-2k",
+        "class": "cause",
+        "n": 12,
+        "margin": -0.05833299999999997,
+        "nessoMrr": 0.541667,
+        "bestOther": "diy-faiss",
+        "otherMrr": 0.6,
+        "verdict": "tie"
+      },
+      {
+        "suite": "formats",
+        "system": "hadoop-2k",
+        "class": "exact_id",
+        "n": 12,
+        "margin": -0.5,
+        "nessoMrr": 0.5,
+        "bestOther": "xerj",
+        "otherMrr": 1.0,
+        "verdict": "loss"
+      },
+      {
+        "suite": "formats",
+        "system": "hadoop-2k",
+        "class": "paraphrase",
+        "n": 12,
+        "margin": -0.004630000000000023,
+        "nessoMrr": 0.884259,
+        "bestOther": "xerj-neural",
+        "otherMrr": 0.888889,
+        "verdict": "tie"
+      },
+      {
+        "suite": "formats",
+        "system": "hadoop-2k",
+        "class": "overall",
+        "n": 36,
+        "margin": -0.02237700000000009,
+        "nessoMrr": 0.641975,
+        "bestOther": "bm25",
+        "otherMrr": 0.664352,
+        "verdict": "tie"
+      },
+      {
+        "suite": "formats",
+        "system": "openstack-2k",
+        "class": "cause",
+        "n": 12,
+        "margin": 0.020238000000000034,
+        "nessoMrr": 0.353571,
+        "bestOther": "xerj-neural",
+        "otherMrr": 0.333333,
+        "verdict": "tie"
+      },
+      {
+        "suite": "formats",
+        "system": "openstack-2k",
+        "class": "exact_id",
+        "n": 12,
+        "margin": 0.0,
+        "nessoMrr": 1.0,
+        "bestOther": "ripgrep",
+        "otherMrr": 1.0,
+        "verdict": "tie"
+      },
+      {
+        "suite": "formats",
+        "system": "openstack-2k",
+        "class": "paraphrase",
+        "n": 12,
+        "margin": 0.04166700000000001,
+        "nessoMrr": 1.0,
+        "bestOther": "bm25",
+        "otherMrr": 0.958333,
+        "verdict": "tie"
+      },
+      {
+        "suite": "formats",
+        "system": "openstack-2k",
+        "class": "overall",
+        "n": 36,
+        "margin": 0.07156099999999999,
+        "nessoMrr": 0.784524,
+        "bestOther": "bm25",
+        "otherMrr": 0.712963,
+        "verdict": "win"
+      },
+      {
+        "suite": "formats",
+        "system": "healthapp-2k",
+        "class": "cause",
+        "n": 12,
+        "margin": 0.05208299999999999,
+        "nessoMrr": 0.704861,
+        "bestOther": "xerj-neural",
+        "otherMrr": 0.652778,
+        "verdict": "tie"
+      },
+      {
+        "suite": "formats",
+        "system": "healthapp-2k",
+        "class": "exact_id",
+        "n": 12,
+        "margin": 0.0,
+        "nessoMrr": 1.0,
+        "bestOther": "xerj",
+        "otherMrr": 1.0,
+        "verdict": "tie"
+      },
+      {
+        "suite": "formats",
+        "system": "healthapp-2k",
+        "class": "paraphrase",
+        "n": 12,
+        "margin": 0.12222200000000005,
+        "nessoMrr": 1.0,
+        "bestOther": "xerj-neural",
+        "otherMrr": 0.877778,
+        "verdict": "tie"
+      },
+      {
+        "suite": "formats",
+        "system": "healthapp-2k",
+        "class": "overall",
+        "n": 36,
+        "margin": 0.285879,
+        "nessoMrr": 0.90162,
+        "bestOther": "bm25",
+        "otherMrr": 0.615741,
+        "verdict": "win"
+      },
+      {
+        "suite": "formats",
+        "system": "overall",
+        "class": "cause",
+        "n": 36,
+        "margin": 0.004662000000000055,
+        "nessoMrr": 0.533366,
+        "bestOther": "diy-faiss",
+        "otherMrr": 0.528704,
+        "verdict": "tie"
+      },
+      {
+        "suite": "formats",
+        "system": "overall",
+        "class": "exact_id",
+        "n": 36,
+        "margin": -0.166667,
+        "nessoMrr": 0.833333,
+        "bestOther": "ripgrep",
+        "otherMrr": 1.0,
+        "verdict": "loss"
+      },
+      {
+        "suite": "formats",
+        "system": "overall",
+        "class": "paraphrase",
+        "n": 36,
+        "margin": 0.06697600000000004,
+        "nessoMrr": 0.96142,
+        "bestOther": "xerj-neural",
+        "otherMrr": 0.894444,
+        "verdict": "tie"
+      },
+      {
+        "suite": "formats",
+        "system": "overall",
+        "class": "overall",
+        "n": 108,
+        "margin": 0.1116879999999999,
+        "nessoMrr": 0.77604,
+        "bestOther": "bm25",
+        "otherMrr": 0.664352,
+        "verdict": "win"
+      },
+      {
+        "suite": "json",
+        "system": "hdfs-2k-json",
+        "class": "cause",
+        "n": 25,
+        "margin": -0.08000000000000002,
+        "nessoMrr": 0.3,
+        "bestOther": "opensearch-knn",
+        "otherMrr": 0.38,
+        "verdict": "tie"
+      },
+      {
+        "suite": "json",
+        "system": "hdfs-2k-json",
+        "class": "exact_id",
+        "n": 25,
+        "margin": 0.0,
+        "nessoMrr": 1.0,
+        "bestOther": "xerj",
+        "otherMrr": 1.0,
+        "verdict": "tie"
+      },
+      {
+        "suite": "json",
+        "system": "hdfs-2k-json",
+        "class": "paraphrase",
+        "n": 25,
+        "margin": 0.05933299999999997,
+        "nessoMrr": 0.61,
+        "bestOther": "vecgrep",
+        "otherMrr": 0.550667,
+        "verdict": "tie"
+      },
+      {
+        "suite": "json",
+        "system": "hdfs-2k-json",
+        "class": "overall",
+        "n": 75,
+        "margin": 0.08955599999999997,
+        "nessoMrr": 0.636667,
+        "bestOther": "bm25",
+        "otherMrr": 0.547111,
+        "verdict": "tie"
+      },
+      {
+        "suite": "json",
+        "system": "overall",
+        "class": "cause",
+        "n": 25,
+        "margin": -0.08000000000000002,
+        "nessoMrr": 0.3,
+        "bestOther": "opensearch-knn",
+        "otherMrr": 0.38,
+        "verdict": "tie"
+      },
+      {
+        "suite": "json",
+        "system": "overall",
+        "class": "exact_id",
+        "n": 25,
+        "margin": 0.0,
+        "nessoMrr": 1.0,
+        "bestOther": "xerj",
+        "otherMrr": 1.0,
+        "verdict": "tie"
+      },
+      {
+        "suite": "json",
+        "system": "overall",
+        "class": "paraphrase",
+        "n": 25,
+        "margin": 0.05933299999999997,
+        "nessoMrr": 0.61,
+        "bestOther": "vecgrep",
+        "otherMrr": 0.550667,
+        "verdict": "tie"
+      },
+      {
+        "suite": "json",
+        "system": "overall",
+        "class": "overall",
+        "n": 75,
+        "margin": 0.08955599999999997,
+        "nessoMrr": 0.636667,
+        "bestOther": "bm25",
+        "otherMrr": 0.547111,
+        "verdict": "tie"
+      },
+      {
+        "suite": "bundle",
+        "system": "support-bundle",
+        "class": "cause",
+        "n": 18,
+        "margin": -0.09166699999999994,
+        "nessoMrr": 0.597222,
+        "bestOther": "vecgrep",
+        "otherMrr": 0.688889,
+        "verdict": "tie"
+      },
+      {
+        "suite": "bundle",
+        "system": "support-bundle",
+        "class": "exact_id",
+        "n": 18,
+        "margin": 0.0,
+        "nessoMrr": 1.0,
+        "bestOther": "xerj",
+        "otherMrr": 1.0,
+        "verdict": "tie"
+      },
+      {
+        "suite": "bundle",
+        "system": "support-bundle",
+        "class": "paraphrase",
+        "n": 18,
+        "margin": 0.04166700000000001,
+        "nessoMrr": 0.763889,
+        "bestOther": "xerj-neural",
+        "otherMrr": 0.722222,
+        "verdict": "tie"
+      },
+      {
+        "suite": "bundle",
+        "system": "support-bundle",
+        "class": "overall",
+        "n": 54,
+        "margin": 0.04166700000000001,
+        "nessoMrr": 0.787037,
+        "bestOther": "xerj",
+        "otherMrr": 0.74537,
+        "verdict": "tie"
+      },
+      {
+        "suite": "bundle",
+        "system": "overall",
+        "class": "cause",
+        "n": 18,
+        "margin": -0.09166699999999994,
+        "nessoMrr": 0.597222,
+        "bestOther": "vecgrep",
+        "otherMrr": 0.688889,
+        "verdict": "tie"
+      },
+      {
+        "suite": "bundle",
+        "system": "overall",
+        "class": "exact_id",
+        "n": 18,
+        "margin": 0.0,
+        "nessoMrr": 1.0,
+        "bestOther": "xerj",
+        "otherMrr": 1.0,
+        "verdict": "tie"
+      },
+      {
+        "suite": "bundle",
+        "system": "overall",
+        "class": "paraphrase",
+        "n": 18,
+        "margin": 0.04166700000000001,
+        "nessoMrr": 0.763889,
+        "bestOther": "xerj-neural",
+        "otherMrr": 0.722222,
+        "verdict": "tie"
+      },
+      {
+        "suite": "bundle",
+        "system": "overall",
+        "class": "overall",
+        "n": 54,
+        "margin": 0.04166700000000001,
+        "nessoMrr": 0.787037,
+        "bestOther": "xerj",
+        "otherMrr": 0.74537,
+        "verdict": "tie"
+      },
+      {
+        "suite": "bgl-needle-100k",
+        "system": "bgl-needle-100k",
+        "class": "keyword",
+        "n": 17,
+        "margin": 0.0,
+        "nessoMrr": 1.0,
+        "bestOther": "xerj",
+        "otherMrr": 1.0,
+        "verdict": "tie"
+      },
+      {
+        "suite": "bgl-needle-100k",
+        "system": "bgl-needle-100k",
+        "class": "symptom",
+        "n": 17,
+        "margin": 0.138381,
+        "nessoMrr": 0.20374,
+        "bestOther": "bm25",
+        "otherMrr": 0.065359,
+        "verdict": "win"
+      },
+      {
+        "suite": "bgl-needle-100k",
+        "system": "bgl-needle-100k",
+        "class": "overall",
+        "n": 34,
+        "margin": 0.06918999999999997,
+        "nessoMrr": 0.60187,
+        "bestOther": "bm25",
+        "otherMrr": 0.53268,
+        "verdict": "win"
+      },
+      {
+        "suite": "bgl-needle-100k",
+        "system": "overall",
+        "class": "keyword",
+        "n": 17,
+        "margin": 0.0,
+        "nessoMrr": 1.0,
+        "bestOther": "xerj",
+        "otherMrr": 1.0,
+        "verdict": "tie"
+      },
+      {
+        "suite": "bgl-needle-100k",
+        "system": "overall",
+        "class": "symptom",
+        "n": 17,
+        "margin": 0.138381,
+        "nessoMrr": 0.20374,
+        "bestOther": "bm25",
+        "otherMrr": 0.065359,
+        "verdict": "win"
+      },
+      {
+        "suite": "bgl-needle-100k",
+        "system": "overall",
+        "class": "overall",
+        "n": 34,
+        "margin": 0.06918999999999997,
+        "nessoMrr": 0.60187,
+        "bestOther": "bm25",
+        "otherMrr": 0.53268,
+        "verdict": "win"
+      }
+    ]
+  }
+}
